@@ -17,7 +17,19 @@
 | 8 | `mdv1_contract.v1.json` + прод-копия + activation-блок | ✅ ЗАВЕРШЁН | `mdv1_contract.v1.json`, `deploy/config/mdv1_contract.production.json`, `deploy/config/mdv1_consumer_activation.v1.json` |
 | 9 | Тесты T1–T12 + прогон | ✅ ЗАВЕРШЁН | 64 tests OK (`python -m unittest discover -s tests -p "test_mdv1_*v1.py"`), 6 файлов: contract/store/lease (T10–T12), provider (T1/T3/T4/T5/T8/T9/T10), multiprocess (T2/T7), candle30 (T6), frozen fingerprints (T12) |
 | 10 | Нагрузочный тест + расчёт экономии REST (без двойного учёта #341) | ✅ ЗАВЕРШЁН | `reports/mdv1_load_test_v1_results.json` (steady 13 416 запросов → 1 REST, burst 16 потоков → 1 fill/15 coalesced, p95 4.4ms), `analysis/issue343_impl/issue343_rest_savings_v1.md` (E341 ≈ 60–66k/день отделён от E343 ≈ 95–130k/день) |
-| 11 | Rollout R0–R5 + rollback runbook + PR | 🔄 В РАБОТЕ | `docs/issue343_rollout_rollback_runbook_v1.md` готов; коммит/PR — следующий шаг |
+| 11 | Rollout R0–R5 + rollback runbook + PR | ✅ ЗАВЕРШЁН | `docs/issue343_rollout_rollback_runbook_v1.md`; ветка `feat/issue343-mdv1-clean` (коммит `1d6a90e`) запушена; PR creation URL: https://github.com/eignat88/trad_bot/pull/new/feat/issue343-mdv1-clean — **API-создание PR заблокировано 403 (PAT без PR-write scope)**, см. `reports/issue343_pr_v1.md` |
+
+## Блокировки окружения (зафиксированы)
+
+* **pytest + pg8000 не установлены** в песочнице; `pip install` отклонён
+  sandbox-политикой (запись вне workspace). Тесты написаны на stdlib
+  `unittest` и прогнаны через `python -m unittest discover` — 64/64 OK.
+  DB-зависимые регрессионные тесты репозитория здесь не запускались.
+* **Создание PR через GitHub API → HTTP 403** (`Resource not accessible by
+  personal access token`): хранимый PAT даёт push, но не PR-write. Ветки
+  запушены; PR создаётся по ссылке вручную либо токеном с PR-write scope.
+* Тело issue #330 недоступно из окружения (сеть) — параметры lookback
+  вынесены в конфигурацию (см. `candle30.required_warmup_bars`).
 
 ## Ревью частичной реализации против ADR / Data Contract
 
