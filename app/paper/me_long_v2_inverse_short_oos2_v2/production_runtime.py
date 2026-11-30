@@ -550,6 +550,7 @@ class ProductionRuntime:
             "freeze_ts": freeze_ts,
             "cycle_duration_ms": duration_ms,
             "market_data_age_ms": snapshot.max_price_age_ms,
+            "funding_provider": snapshot.funding_stats,
             "symbols_checked": len(price_symbols),
             "pending_events": result.get("pending_events"),
             "entries": result.get("entries", 0),
