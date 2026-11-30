@@ -1,0 +1,53 @@
+{
+  "config": {
+    "threads_steady": 8,
+    "duration_steady_s": 8.0,
+    "symbols": 8,
+    "rest_latency_s": 0.01
+  },
+  "warm": {
+    "requests": 1530,
+    "rest_calls": 17,
+    "hit_ratio": 0.9777777777777777,
+    "hits": 1496.0,
+    "misses": 34.0,
+    "coalesced": 17.0,
+    "lease_wait_ms_total": 418.63131523132324,
+    "p50_ms": 0.7516999903600663,
+    "p95_ms": 2.5991000002250075,
+    "p99_ms": 25.162399979308248,
+    "mean_ms": 1.4968656862133298
+  },
+  "steady": {
+    "requests": 13416,
+    "rest_calls": 1,
+    "hit_ratio": 0.9994782349433512,
+    "hits": 13409.0,
+    "misses": 7.0,
+    "coalesced": 6.0,
+    "lease_wait_ms_total": 190.9964084625244,
+    "p50_ms": 1.8441000138409436,
+    "p95_ms": 4.351099982159212,
+    "p99_ms": 6.161799974506721,
+    "mean_ms": 2.1298767067114546
+  },
+  "burst_stampede_16_threads_same_key": {
+    "requests": 5675,
+    "rest_calls": 1,
+    "hit_ratio": 0.9971806167400881,
+    "hits": 5659.0,
+    "misses": 16.0,
+    "coalesced": 15.0,
+    "lease_wait_ms_total": 1100.4762649536133,
+    "p50_ms": 2.382099977694452,
+    "p95_ms": 5.671200022334233,
+    "p99_ms": 8.398299978580326,
+    "mean_ms": 2.9174047050636576
+  },
+  "api_reduction": {
+    "requests_total": 14946,
+    "rest_without_cache_estimate": 14946,
+    "rest_with_cache": 18,
+    "reduction_ratio": 0.9987956643918106
+  }
+}
