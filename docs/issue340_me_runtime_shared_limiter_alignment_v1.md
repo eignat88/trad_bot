@@ -429,23 +429,60 @@ multiply the budget independently: EVERY attempt (≤3 per logical request;
 RL caps P1 2 / P2 2) is separately gated and counted, so the bucket
 invariant holds under any retry storm.
 
-### 7.2 Combined load
+### 7.2 Combined load — CONFIRMED arithmetic (review round 2)
 
-| Consumer | Sustained | 1-second peaks |
+**Measured baseline scope (2026-11-03, 30 min, trad-bot-01)** — per-consumer
+counts prove the 1.41 rps does **NOT** include any ME-family traffic (so
+the additive model has no double-count):
+
+| Baseline consumer | records/1800 s | rps |
 |---|---:|---:|
-| existing consumers (#253 baseline 2026-11-03) | ≈ 1.41 records/s | **16** (above G and B) |
-| ME oos2_v2 + v3 worst case | ≤ 5 rps | bursts at cycle boundaries |
-| **Combined worst case** | **≤ 6.4 rps < G = 8** | > B = 12 possible |
+| Scanner | 1221 | 0.68 |
+| Research evaluator | 1100 | 0.61 |
+| HTF Phase-2 V1 | 192 | 0.107 |
+| SRR evaluator | 20 | 0.011 |
+| Paper | 6 | 0.003 |
+| **TOTAL** | **2539** | **1.41** (1-sec peak **16**) |
 
-Peak-second deferral/denial is INTENDED behaviour of a shared budget (the
-#253 runbook already judges the rollout on `BYBIT_API_SKIP`, queue wait and
-consumer backlog — not on "no errors"). Class shares under saturation:
-P0 3.56 / P1 1.78 / P2 1.33 / P3 1.33 rps. ME marks+bars (P1) worst-case
-demand ≈ 2.6 rps across both services (only at 12 open positions in BOTH
-simultaneously) — above the static P1 share but covered by work-conserving
-borrowing whenever scanner/research are below curve; GO gates 3/4/5/8 are
-exactly the early-warning instruments if this ever materialises. Funding
-(P2, freshness window 3600 s) tolerates deferral; gate 6 watches it.
+| Add-on | logical sustained | attempt-level ceiling |
+|---|---:|---:|
+| ME oos2_v2 worst (N=12) | 2.5 rps | ×3 → 7.5 |
+| ME v3 worst (N=12) | 2.5 rps | ×3 → 7.5 |
+| **Combined worst (measured scope + ME pair)** | **1.41 + 5.0 = 6.41 ≈ 6.4 rps** ✓ | ~3× → ~19 rps demand |
+
+**The 6.4 RPS figure is confirmed** as the sustained LOGICAL worst case for
+the measured consumer scope plus the ME pair at its capacity ceiling
+(N=12 in BOTH services continuously — an extreme; typical 0–2 open
+positions gives ≈ 1.41 + 1.2 = 2.6 rps). Three named qualifications:
+
+1. **Scope exclusions** — the 2026-11-03 window contains NO ME-family
+   traffic. The consumer inventory (#343) lists further same-family
+   services (ME v1 / v2 / OOS2 v1 — 10 s cycles, identical request forms;
+   event/timer consumers #9–#11). Stage 0 enumerates the ACTUAL running set
+   (`systemctl list-units 'trad-bot-*' --state=running`) and the baseline
+   collector's `api.by_endpoint` captures everything in-window. If all five
+   ME-family services were simultaneously at their ceiling the demand would
+   be 1.41 + 12.5 = 13.9 rps — **above G=8 by design**, paced/denied at
+   peaks with priority shares (gates 2/7/8 detect it); at typical
+   open-position counts ≈ 4.4 rps.
+2. **Retries** — every attempt is separately gated and counted. Attempt
+   multiplier ≤ ×3 per logical request (`bybit_max_attempts=3`; RL retry
+   caps P0 3 / P1 2 / P2 2 / P3 1). A sustained error storm (~19 rps
+   attempt demand) exceeds G=8 **by design**: the shared limiter paces the
+   wire at G=8 and the breaker (5/30/120 s) stops hammering. Observed
+   error rate in the baseline: 5× `ret_code=10006` / 2539 = 0.2 %, so the
+   ×3 ceiling is a storm bound, not the sustained norm. Tripwires: gates
+   7–9 (attempts ≤ 440/min, deny rate ≤ 5 %, queue p95 ≤ 3 s, zero new
+   10006/429).
+3. **Priority shares under saturation** — P0 3.56 / P1 1.78 / P2 1.33 /
+   P3 1.33 rps guaranteed. P1 is the contested class: ME marks+bars worst
+   2.6 rps + Scanner klines ≈ 0.68 rps exceed the static P1 share —
+   work-conserving borrowing covers normal operation; gates 1–5 (latency,
+   freshness, exit coverage) are the early-warning instruments.
+
+Peak-second deferral/denial (baseline peak 16/s > G=8 and B=12) is
+INTENDED shared-budget behaviour (the #253 runbook judges rollouts on
+`BYBIT_API_SKIP`, queue wait and consumer backlog — not on "no errors").
 
 ### 7.3 Parallel task #341
 

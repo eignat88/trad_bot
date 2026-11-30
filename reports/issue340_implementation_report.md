@@ -233,17 +233,23 @@ implemented in `evaluate()`); before/after comparison with
 `test_baseline_criteria_go_no_go`,
 `test_baseline_missing_data_is_never_a_silent_pass`.
 
-### 9.4 Budget impact G=8/B=12 incl. #341 (item 4)
+### 9.4 Budget impact G=8/B=12 incl. #341 (item 4) — CONFIRMED arithmetic
 
-Full model in runbook §7. Summary: ME runtime cost is **0 requests when
-idle** and **1 tickers + N kline + N funding per 10 s cycle** when active
-(N ≤ 12) → ≤ 2.5 rps/service worst case (0.1–0.6 typical); combined with
-the #253 measured baseline (≈ 1.41 rps sustained, 1-sec peaks of 16) the
-sustained worst case is **≤ 6.4 rps < G = 8**; peak-second deferral above
-B = 12 is intended shared-budget behaviour and is judged by GO gates 1–9.
-Priority shares (P1 1.78 rps guaranteed) cover exit-monitoring demand in
-all but the extreme 12-positions-in-both-services case, where
-work-conserving borrowing applies and gates 3/4/5/8 warn early.
+**The sustained worst-case 6.4 RPS is confirmed** for the measured consumer
+scope + the ME pair at capacity ceiling: measured baseline (2026-11-03,
+30 min, 2539 records) = Scanner 0.68 + Research 0.61 + HTF 0.107 + SRR
+0.011 + Paper 0.003 = **1.41 rps** — the per-consumer table proves NO
+ME-family traffic is included (no double-count) — plus ME oos2_v2 + v3
+worst case (N=12 each, 1+2N req/10s) = 5.0 rps → **6.41 ≈ 6.4 rps <
+G = 8** (typical, 0–2 open positions: ≈ 2.6 rps). Qualifications: (a) the
+inventory's other ME-family services (v1/v2/OOS2 v1) and event consumers
+were NOT in the baseline window — Stage 0 enumerates the running set; all
+five at ceiling = 13.9 rps → paced at G=8 by design; (b) retry attempts
+(≤×3; RL caps P0 3/P1 2/P2 2/P3 1) make the storm ceiling ~19 rps ATTEMPT
+demand — bounded on the wire by G=8 pacing + breaker 5/30/120 s, observed
+10006 rate 5/2539 = 0.2 %; tripwires gates 7–9; (c) P1 is the contested
+class (worst demand 2.6+0.68 rps vs share 1.78 — work-conserving
+borrowing; gates 1–5 warn). Full derivation: runbook §7.2.
 **#341 evidence (finding F-1/F-2 below):** its in-flight change adds
 period-aware funding-history confirmations (`FundingFeedTelemetry.record_-
 history_call`, `_funding_rate_for`) — bounded extra P2 traffic; the Stage-2
@@ -283,20 +289,60 @@ limiter state is restart-safe by design and is never reset.
 
 ### 9.7 Git / PR delivery (item 6)
 
-Branch `issue-340-me-runtime-shared-limiter-alignment-v1` with the final
-commit and the saved diff (`reports/issue340_final.diff`); PR body
-prepared at `reports/issue340_pr_body.md`. GitHub connectivity from this
-workspace is closed (per `analysis/issue343/` findings), so the PR object
-itself is created from the prepared body by the operator/CI; the exact
-branch + commit SHA are in the delivery note.
+Branch `issue-340-me-runtime-shared-limiter-alignment-v1`, base commit
+**`00f513012c5ff22529566c68c3faedb88b4f9112`** (`feat(#340): ME runtime
+shared limiter alignment`, 8 files, +2948, based on `e80c872` = an
+ancestor of `origin/main`, so the PR-vs-main diff is exactly the #340
+work). Saved diff: `reports/issue340_final.diff`; PR body:
+`reports/issue340_pr_body.md`. GitHub connectivity from this workspace is
+closed (`git push` → `could not read Username for 'https://github.com'`) —
+push + PR creation are operator/CI steps from the prepared body.
 
-## 10. Verdict
+### 9.8 Regression in an isolated clean worktree at 00f5130 (round 2)
 
-**READY_FOR_STAGED_ROLLOUT** for Stage 1 (v3), with the runbook's GO/NO-GO
-gates as the execution contract. Stage 2 (oos2_v2) is **BLOCKED** until
-F-1/F-2 are cleared (parallel #341 change complete, committed, green; its
-request model folded into the baseline). Production remains unchanged;
-every host step requires a separate operator GO.
+Requirement: #340 regression on the exact SHA without the uncommitted #341
+changes. Method: `git worktree add --detach .review340_wt 00f5130...`
+(clean detached checkout, `git status` = 0 lines; the oos2_v2
+`market_data.py` there is the committed 28 KB version, not the #341 WIP).
+
+* **#340 suites: 38/38 PASS** — confirming the 2 earlier failures were
+  solely caused by the uncommitted #341 WIP in the shared worktree.
+* Adjacent limiter suites in the same clean worktree: `202 passed,
+  3 skipped, 1 failed` — the failure is the pre-existing
+  `test_issue253_limiter_deny_propagation_v1.py::
+  test_recovery_allows_the_same_entrypoint_after_cooldown`, a
+  timing-fragile test: its level-1 breaker cooldown window is **0.05 s**
+  while the observed trip→next-acquire scheduling gap on this dev box was
+  **0.139 s** (timestamped log evidence: trip `41.136`, send `41.275`), so
+  the breaker half-opens by design before the test's deny assertion. The
+  same test passed in the earlier quiet-machine run (203/203) and fails
+  identically on the pristine 00f5130 tree and in the main worktree —
+  environment scheduling jitter, not a code difference and not a #340
+  regression. Suggested follow-up (outside #340 scope): widen that test's
+  cooldowns or inject a clock.
+
+## 10. Verdict (round 2, per review decision)
+
+**`CONDITIONAL_GO_STAGE_1_V3`** — активация исключительно
+`trad-bot-me-inverse-short-v3-runtime` по плану
+`docs/issue340_stage1_v3_activation_plan_v1.md`, при условиях:
+
+1. Stage 0 выполнен на VPS по read-only командам
+   (`docs/issue340_stage0_vps_readonly_commands_v1.md`), вердикт GO/NO-GO
+   зафиксирован оператором;
+2. contract comparison `rc=0 compatible` → существующий контракт
+   **остаётся как есть** (не заменять); при `rc=1` — STOP;
+3. каждый шаг плана (бэкап, правка конфига, рестарт) — по отдельному GO.
+
+**Stage 2 (oos2_v2) — `BLOCKED`** до: завершения/коммита параллельной
+задачи #341 (устранение F-1 — незаконченный рефакторинг
+`oos2_v2/market_data.py`), зелёного real call-path прогона на деплоимом
+SHA, переснятия baseline на коде #341 (F-2) и повторного GO/NO-GO.
+
+**#340 НЕ ЗАКРЫВАТЬ** до production evidence по ОБОИМ runtime (оба PID в
+общем limiter state, оба набора GO/NO-GO зелёные). Production, scanner
+config, общий limiter state, G/B/TTL, frozen protocol, OOS registry и
+торговая логика не изменялись ни одним коммитом этой ветки.
 
 ## 11. Changed / added files
 
@@ -307,6 +353,8 @@ every host step requires a separate operator GO.
 * `tests/test_issue340_me_runtime_shared_limiter_alignment_v1.py` (new)
 * `tests/test_issue340_review_tools_and_routing_v1.py` (new)
 * `docs/issue340_me_runtime_shared_limiter_alignment_v1.md` (new — runbook)
+* `docs/issue340_stage0_vps_readonly_commands_v1.md` (new — Stage-0 VPS commands)
+* `docs/issue340_stage1_v3_activation_plan_v1.md` (new — v3-only activation plan)
 * `reports/issue340_implementation_report.md` (new — this report)
 
 No existing runtime/config file was modified.
