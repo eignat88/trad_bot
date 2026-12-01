@@ -1,0 +1,17 @@
+{
+  "_comment": "ME_RUNTIME_SHARED_LIMITER_ALIGNMENT_V1 (Issue #340) — PRODUCTION copy of the canonical shared-limiter parameter contract (BYBIT_SHARED_LIMITER_ALL_CONSUMERS_ALIGNMENT_V1, Issue #253). Install as /var/lib/trad_bot/state/limiter_contract.production.json (root:tradbot, mode 0644 or 0640 — must be READABLE by every service user, never writable at runtime). Differences from the git reference limiter_contract.v1.json: ONLY global_limiter_state_path, which is the ABSOLUTE shared path /var/lib/trad_bot/state/global_bybit_limiter_v1.json. This is mandatory for the two ME runtimes: they run from SEPARATE release trees (/opt/trad_bot_me_inverse_short_oos2_v2_release and /opt/trad_bot_me_inverse_short_v3_release), so a repository-root-relative state path would resolve to TWO different files — an independent limiter state per service, i.e. exactly the budget bypass Issue #340 exists to exclude. G/B/TTL and every other global_limiter_* value are byte-identical to the approved contract and must NOT be changed by this issue. Activation flags are never carried here (staged rollout stays per-consumer). This file is never mutated at runtime.",
+  "global_limiter_state_path": "/var/lib/trad_bot/state/global_bybit_limiter_v1.json",
+  "global_limiter_g_rps": 8.0,
+  "global_limiter_burst": 12.0,
+  "global_limiter_max_wait_s": 30.0,
+  "global_limiter_breaker_cooldowns_s": [5.0, 30.0, 120.0],
+  "global_limiter_recovery_success_target": 20,
+  "global_limiter_lock_timeout_s": 5.0,
+  "global_limiter_demand_ttl_s": 120.0,
+  "global_limiter_pending_liveness_ttl_s": 15.0,
+  "global_limiter_probe_lease_s": 30.0,
+  "global_limiter_registry_capacity": 8192,
+  "global_limiter_max_lifetime_s": 60.0,
+  "global_limiter_record_retry_attempts": 3,
+  "global_limiter_record_retry_backoff_s": 0.05
+}
