@@ -237,7 +237,25 @@ def _load_tool(name: str, filename: str):
     return module
 
 
-SAMPLE_LOG = """\
+# --- fixtures in the EXACT production log formats (verbatim VPS samples) ---
+# P4 first (06:00), then the 15:26-15:37 cluster — chronological order, one
+# journal hole between them (documented below).
+PROD_LOG = """\
+2026-11-30T06:00:46+0000 trad-bot-01 python[591016]: 2026-11-30 06:00:46,956 [WARNING] bybit_api_telemetry: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/context_builder.py symbol=SOXLUSDT interval=D limit=8 duration_ms=1138 result=BYBIT_API_SKIP retMsg=limiter\\x3dBREAKER_OPEN reason\\x3dbreaker_cooldown_exceeds_deadline queue_wait_ms\\x3d1131 status=0 telemetry_v=1 logical_request_id=0d7a9e3f5ebf4860 attempt_index=1 total_attempts=3 method=GET status_code=0 status_code_source=no_response ret_code=none retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:26:34+0000 trad-bot-01 trad-bot-me-inverse-short-oos2-v2-runtime[1079296]: 2026-11-30 15:26:34,742 [INFO] __main__: me inverse short oos2 v2 runtime cycle: {"accounting_consistent": true, "activation_status": "RUNNING", "api_errors": 0, "cycle": 3266, "cycle_duration_ms": 5868, "cycle_errors": 0, "db_errors": 0, "entry_refusals": [], "event": "me_inverse_short_oos2_v2_runtime_cycle", "exit_reasons": [], "exits": 0, "funding_pending": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "pending_closes": 0, "protocol_fingerprint": "6b091805b0a77fb0c241a9dc7275f7627f2ceebf421f64adc214635d534edbc7", "ts": "2026-11-30T15:26:29.742000+00:00"}
+2026-11-30T15:26:43+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1066247]: 2026-11-30 15:26:43,473 [INFO] bybit_api_telemetry: BYBIT_API_CALL service=market_data endpoint=/v5/market/tickers caller=app/paper/me_long_v2_inverse_short_v3/market_data.py symbol=/v5/market/tickers interval= limit=0 duration_ms=292 result=OK telemetry_v=1 logical_request_id=10ea0809d49a45f5 attempt_index=1 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=0 retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1066247]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"accounting_consistent": true, "activation_mode": "FULL", "activation_reason": "ACTIVE", "activation_status": "RUNNING", "api_errors": 0, "balance": 10035.928485965795, "cycle": 4063, "cycle_duration_ms": 4869, "cycle_errors": 0, "db_errors": 0, "durability_risk": false, "entries": 0, "entry_refusals": ["ENTRY_CAP"], "equity": 10082.570691360921, "event": "me_inverse_short_v3_runtime_cycle", "exit_reasons": [], "exits": 0, "experiment_id": "ME_LONG_V2_INVERSE_SHORT_V3", "freeze_ts": "2026-11-18T15:56:32+00:00", "funding_pending": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 14}, "open_positions": 12, "pending_closes": 0, "pending_events": 2, "protocol_fingerprint": "c10eb00f2777c2ca9b42d465ccbad4dc7908d86676b678fddcff5722f6f80aa4", "symbols_checked": 14, "ts": "2026-11-30T15:26:43.175220+00:00"}
+2026-11-30T15:26:58+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1066247]: 2026-11-30 15:26:58,050 [INFO] __main__: me inverse short v3 runtime cycle: {"accounting_consistent": true, "activation_status": "RUNNING", "api_errors": 0, "cycle": 4064, "cycle_duration_ms": 1500, "cycle_errors": 0, "db_errors": 0, "entry_refusals": [], "event": "me_inverse_short_v3_runtime_cycle", "exit_reasons": [], "exits": 0, "funding_pending": 1, "market_data_age_ms": null, "market_data_statuses": {}, "open_positions": 12, "pending_closes": 0, "protocol_fingerprint": "c10eb00f2777c2ca9b42d465ccbad4dc7908d86676b678fddcff5722f6f80aa4", "ts": "2026-11-30T15:26:53.175220+00:00"}
+2026-11-30T15:27:08+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1066247]: 2026-11-30 15:27:08,050 [INFO] __main__: me inverse short v3 runtime cycle: {"accounting_consistent": true, "activation_status": "RUNNING", "api_errors": 0, "cycle": 4065, "cycle_duration_ms": 2100, "cycle_errors": 0, "db_errors": 0, "entry_refusals": [], "event": "me_inverse_short_v3_runtime_cycle", "exit_reasons": ["TP1"], "exits": 1, "funding_pending": 0, "market_data_age_ms": 0, "market_data_statuses": {"BTCUSDT": {"price": "OK", "bar": "MISSING", "funding": "OK"}, "ETHUSDT": {"price": "STALE", "bar": "OK", "funding": "OK"}}, "open_positions": 2, "pending_closes": 0, "protocol_fingerprint": "c10eb00f2777c2ca9b42d465ccbad4dc7908d86676b678fddcff5722f6f80aa4", "ts": "2026-11-30T15:27:03.050000+00:00"}
+2026-11-30T15:27:30+0000 trad-bot-01 python[591016]: 2026-11-30 15:27:30,109 [INFO] scanner_runner: cycle #12 done: 50/50 symbols | status=COMPLETED | completion_status=COMPLETE | failed=0 skipped=1 | rate_limit_response=0 limiter_pre_send_skip=1 | 3 setups | 2 active signals | scan=41.20s total=42.30s
+2026-11-30T15:30:11+0000 trad-bot-01 trad-bot-me-inverse-short-oos2-v2-runtime[1079296]: 2026-11-30 15:30:11,824 [WARNING] bybit_api_telemetry: BYBIT_API_CALL service=market_data endpoint=/v5/market/kline caller=app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py symbol=CLUSDT interval=5 limit=3 duration_ms=182 result=RATE_LIMIT retMsg=Too many visits. Exceeded the API Rate Limit. telemetry_v=1 logical_request_id=699ece132dd14fc7 attempt_index=1 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=10006 retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:30:12+0000 trad-bot-01 trad-bot-me-inverse-short-oos2-v2-runtime[1079296]: 2026-11-30 15:30:12,011 [INFO] bybit_api_telemetry: BYBIT_API_CALL service=market_data endpoint=/v5/market/kline caller=app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py symbol=CLUSDT interval=5 limit=3 duration_ms=183 result=OK telemetry_v=1 logical_request_id=699ece132dd14fc7 attempt_index=2 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=0 retry_reason=rate_limit bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:32:31+0000 trad-bot-01 python[591016]: 2026-11-30 15:32:31,150 [INFO] scanner_runner: cycle #13 done: 49/50 symbols | status=PARTIAL | completion_status=PARTIAL | failed=1 skipped=2 | rate_limit_response=1 limiter_pre_send_skip=2 | 1 setups | 1 active signals | scan=50.00s total=51.00s
+2026-11-30T15:37:32+0000 trad-bot-01 python[591016]: 2026-11-30 15:37:32,000 [INFO] scanner_runner: cycle #14 incomplete: dropped=[X1 reason=deadline]
+"""
+
+# legacy syslog-format fixture (pre-hardening style) — must keep parsing
+LEGACY_LOG = """\
 Nov 23 10:00:01 host python[1]: BYBIT_API_CALL service=other endpoint=/v5/market/tickers caller=app/paper/x.py symbol=BTCUSDT interval= limit=0 duration_ms=58 result=BYBIT_API_CALL retMsg= telemetry_v=1 logical_request_id=a1 attempt_index=1 total_attempts=1 method=GET status_code=200 status_code_source=response ret_code=0 retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
 Nov 23 10:00:02 host python[1]: BYBIT_API_CALL service=other endpoint=/v5/market/kline caller=app/paper/x.py symbol=BTCUSDT interval=5 limit=3 duration_ms=120 result=BYBIT_API_CALL retMsg= telemetry_v=1 logical_request_id=a2 attempt_index=1 total_attempts=1 method=GET status_code=200 status_code_source=response ret_code=0 retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
 Nov 23 10:00:03 host python[1]: BYBIT_API_CALL service=other endpoint=/v5/market/kline caller=app/paper/x.py symbol=ETHUSDT interval=5 limit=3 duration_ms=90 result=BYBIT_API_SKIP retMsg=limiter\\x3dSKIPPED reason\\x3ddeadline queue_wait_ms\\x3d250 telemetry_v=1 logical_request_id=a3 attempt_index=1 total_attempts=3 method=GET status_code=0 status_code_source=no_response ret_code=none retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
@@ -250,30 +268,83 @@ Nov 23 10:05:31 host python[1]: cycle #13 done: 49/50 symbols | status=PARTIAL |
 Nov 23 10:10:32 host python[1]: cycle #14 incomplete: dropped=[X1 reason=deadline]
 """
 
+# 4 requests over 40 min with a 39.8-min journal HOLE -> incomplete window
+_WINDOW_LINE = ("2026-11-30T{T}+0000 trad-bot-01 python[1]: 2026-11-30 "
+                "{T},000 [INFO] bybit_api_telemetry: BYBIT_API_CALL "
+                "service=market_data endpoint=/v5/market/tickers "
+                "caller=app/paper/me_long_v2_inverse_short_v3/market_data.py "
+                "symbol=BTCUSDT interval= limit=0 duration_ms=100 result=OK "
+                "telemetry_v=1 logical_request_id=w{n} attempt_index=1 "
+                "total_attempts=1 method=GET status_code=200 "
+                "status_code_source=measured ret_code=0 retry_reason=none "
+                "bapi_limit=none bapi_limit_status=none "
+                "bapi_limit_reset_ms=none headers_absent=true")
+WINDOW_LOG = "\n".join(
+    _WINDOW_LINE.format(T=t, n=i) for i, t in enumerate((
+        "10:00:00", "10:00:10", "10:40:00", "10:40:10")))
 
-def test_baseline_collector_parses_all_three_sources():
+# a fully-measured complete window (dense capture, no holes) for the
+# positive coverage case — gaps stay under HOLE_S like a real journal
+WINDOW_OK_LOG = "\n".join(
+    _WINDOW_LINE.format(T=t, n=i) for i, t in enumerate((
+        "10:00:00", "10:09:00", "10:18:00", "10:27:00",
+        "10:36:00", "10:45:00", "10:54:00", "10:59:40")))
+
+# degraded cycles with ABSENT age measurement on both services
+ALL_NULL_LOG = """\
+2026-11-30T15:26:58+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:58,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1500, "cycle_errors": 0, "market_data_age_ms": null, "market_data_statuses": {}, "open_positions": 12, "exit_reasons": [], "exits": 0}
+2026-11-30T15:26:59+0000 trad-bot-01 trad-bot-me-inverse-short-oos2-v2-runtime[1]: 2026-11-30 15:26:59,050 [INFO] __main__: me inverse short oos2 v2 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1500, "cycle_errors": 0, "market_data_age_ms": null, "market_data_statuses": {}, "open_positions": 12, "exit_reasons": [], "exits": 0}
+"""
+
+# future telemetry shape (per the extension proposal): an authoritative
+# per-position exit-evaluation counter
+COUNTER_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_evaluated_positions": 12, "exit_reasons": [], "exits": 0}
+"""
+
+
+def test_baseline_parses_production_format():
     tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
-    metrics = tool.collect(SAMPLE_LOG.splitlines(), window_min=30.0,
+    metrics = tool.collect(PROD_LOG.splitlines(), window_min=60.0,
                            label="BEFORE")
 
     api = metrics["api"]
-    assert api["attempts"] == 4
+    # strict split: 3 HTTP attempts (OK, RATE_LIMIT, OK-retry) + 1 pre-send
+    assert api["http_attempts"] == 3
+    assert api["pre_send_skips"] == 1
+    assert api["attempts"] == 4                    # demand = http + skips
+    assert api["retries"] == 1                     # attempt_index > 1
+    assert api["logical_requests"] == 3
+    assert api["by_result"] == {"OK": 2, "RATE_LIMIT": 1, "BYBIT_API_SKIP": 1}
     assert api["ret_code_10006"] == 1
-    assert api["limiter_denies"]["total"] == 1
-    assert api["limiter_denies"]["by_reason"] == {"deadline": 1}
-    assert api["queue_wait_ms"]["max"] == 250.0
-    assert api["attempts_per_minute"] == pytest.approx(0.13, abs=1e-9)
-    assert api["deny_rate"] == pytest.approx(0.25)
+    assert api["http_429"] == 0
+    # the skip's duration_ms=1138 must NOT pollute HTTP latency stats
+    assert api["duration_ms"]["count"] == 3
+    assert api["duration_ms"]["max"] == 292.0
+    # queue wait observed on the skip line only (real \x3d escaping)
+    assert api["queue_wait_ms"]["count"] == 1
+    assert api["queue_wait_ms"]["max"] == 1131.0
+    assert api["deny_rate"] == pytest.approx(0.25)  # 1 / (1 + 3)
+
+    groups = api["by_caller_group"]
+    assert groups["me_v3"]["http_attempts"] == 1
+    assert groups["me_oos2_v2"]["http_attempts"] == 2
+    assert groups["me_oos2_v2"]["retries"] == 1
+    assert groups["me_oos2_v2"]["ret_code_10006"] == 1
+    assert groups["scanner"]["pre_send_skips"] == 1
 
     me = metrics["me"]
-    assert me["me_v3"]["cycles"] == 2
-    assert me["me_v3"]["cycle_duration_ms"]["max"] == 812.0
-    assert me["me_v3"]["cycle_duration_ms"]["p50"] == 120.0   # nearest-rank
-    assert me["me_v3"]["market_data_age_ms"]["max"] == 1500.0
-    assert me["me_v3"]["funding_pending_max"] == 1
-    assert me["me_v3"]["exits_total"] == 1
-    assert me["me_v3"]["exit_evaluation_coverage"] == 1.0
-    assert me["me_v3"]["protocol_fingerprints"] == {"fp-abc": 2}
+    v3 = me["me_v3"]
+    assert v3["cycles"] == 3
+    assert v3["cycle_duration_ms"]["p50"] == 2100.0   # nearest-rank
+    assert v3["cycle_duration_ms"]["max"] == 4869.0
+    assert v3["exits_total"] == 1
+    assert v3["open_positions_max"] == 12
+    assert v3["cycles_with_open_positions"] == 3
+    assert v3["funding_pending"] == {"max": 1, "last": 0}
+    assert v3["protocol_fingerprints"] == {
+        "c10eb00f2777c2ca9b42d465ccbad4dc7908d86676b678fddcff5722f6f80aa4": 3}
+    assert v3["activation_statuses"] == {"RUNNING": 3}
     assert me["me_oos2_v2"]["cycles"] == 1
 
     scanner = metrics["scanner"]
@@ -284,38 +355,218 @@ def test_baseline_collector_parses_all_three_sources():
     assert scanner["completion_status"] == {"COMPLETE": 1, "PARTIAL": 1}
     assert scanner["limiter_pre_send_skip_total"] == 3
 
+    # the fixture contains one journal hole (06:00 -> 15:26)
+    assert metrics["window"]["holes"] == [{"gap_s": 33948.0}]
+    assert metrics["window"]["coverage_complete"] is False
 
-def test_baseline_criteria_go_no_go():
+
+def test_market_data_statuses_flat_and_nested_aggregation():
     tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
-    before = tool.collect(SAMPLE_LOG.splitlines(), window_min=30.0)
-    # an "after" window that is clean and slightly slower — GO
-    after = tool.collect(SAMPLE_LOG.splitlines(), window_min=30.0)
-    # (the sample window is tiny and its 1 deny/4 attempts skews the deny
-    # rate; a healthy production window is what the criterion grades)
-    after["api"]["deny_rate"] = 0.02
-    results = tool.evaluate(before, after)
-    by_id = {r["id"]: r for r in results}
-    assert by_id["scanner_cycle_latency_p95_s"]["status"] == "PASS"
-    assert by_id["me_cycle_latency_p95_ms"]["status"] == "PASS"
-    assert by_id["me_exit_evaluation_coverage"]["status"] == "PASS"
-    assert by_id["ret_code_10006_count"]["status"] == "PASS"
-    assert not any(r["status"] == "FAIL" for r in results)
+    metrics = tool.collect(PROD_LOG.splitlines(), window_min=60.0)
+    v3 = metrics["me"]["me_v3"]
+    # flat {"OK": 14} + nested {SYM: {stream: status}} — non-OK kept
+    assert v3["market_data_statuses"] == {"OK": 18, "MISSING": 1, "STALE": 1}
+    assert v3["market_data_status_formats"] == {"flat": 1, "nested": 1}
+    assert metrics["me"]["me_oos2_v2"]["market_data_statuses"] == {"OK": 12}
 
-    # a degraded "after": scanner latency blew up and a NEW 10006 appeared
-    degraded = tool.collect(SAMPLE_LOG.splitlines(), window_min=30.0)
+
+def test_legacy_syslog_fixture_still_parses():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(LEGACY_LOG.splitlines(), window_min=30.0)
+    api = metrics["api"]
+    assert api["http_attempts"] == 3
+    assert api["pre_send_skips"] == 1
+    assert api["attempts"] == 4
+    assert api["retries"] == 0
+    assert api["ret_code_10006"] == 1
+    assert api["queue_wait_ms"]["max"] == 250.0
+    assert api["deny_rate"] == pytest.approx(0.25)
+    me = metrics["me"]
+    assert me["me_v3"]["cycles"] == 2
+    assert me["me_v3"]["market_data_age_ms"]["max"] == 1500.0
+    assert me["me_v3"]["market_data_statuses"] == {"OK": 5, "MISSING": 1}
+    assert me["me_v3"]["funding_pending"] == {"max": 1, "last": 1}
+    assert me["me_oos2_v2"]["cycles"] == 1
+    scanner = metrics["scanner"]
+    assert scanner["cycles"] == 2
+    assert scanner["incomplete_cycles"] == 1
+    # rate over the OBSERVED span (10:00:01 -> 10:10:32 = 631 s), not the
+    # requested 30 min — an incomplete window must never understate it
+    assert api["attempts_per_minute_basis"] == "observed_span"
+    assert api["attempts_per_minute"] == pytest.approx(4 / (631 / 60), abs=0.01)
+
+
+def test_exit_evaluation_coverage_requires_authoritative_counter():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(PROD_LOG.splitlines(), window_min=60.0)
+    for svc in ("me_v3", "me_oos2_v2"):
+        # cycle_errors == 0 everywhere — but that is NOT evaluation evidence
+        assert metrics["me"][svc]["cycle_errors"] == 0
+        assert metrics["me"][svc]["exit_evaluation_coverage"] is None
+        assert metrics["me"][svc]["exit_evaluation_source"] == "absent"
+
+    results = tool.evaluate(metrics, metrics)
+    row = {r["id"]: r for r in results}["me_exit_evaluation_coverage"]
+    assert row["status"] == "NO_DATA"              # never a silent pass
+
+    # the future counter shape is honoured when present
+    counter = tool.collect(COUNTER_LOG.splitlines(), window_min=60.0)
+    v3 = counter["me"]["me_v3"]
+    assert v3["exit_evaluation_coverage"] == 1.0
+    assert v3["exit_evaluation_source"] == "exit_evaluated_positions"
+
+
+def test_window_coverage_detects_holes_and_uses_observed_span():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(WINDOW_LOG.splitlines(), window_min=60.0)
+    window = metrics["window"]
+    assert window["observed_min"] == pytest.approx(2410 / 60, abs=0.02)
+    assert window["coverage_ratio"] == pytest.approx(2410 / 3600, abs=0.01)
+    assert window["coverage_complete"] is False
+    assert "observed_span_shorter_than_requested" in window["incomplete_reasons"]
+    assert "holes_in_journal" in window["incomplete_reasons"]
+    assert len(window["holes"]) == 1
+    assert window["holes"][0]["gap_s"] == pytest.approx(2390.0, abs=0.1)
+
+    api = metrics["api"]
+    assert api["attempts_per_minute_basis"] == "observed_span"
+    # 4 requests over the OBSERVED 40.17 min — NOT over the requested 60 min
+    assert api["attempts_per_minute"] == pytest.approx(4 / (2410 / 60), abs=0.01)
+    assert api["attempts_per_minute"] > 4 / 60.0
+
+    ok = tool.collect(WINDOW_OK_LOG.splitlines(), window_min=60.0)
+    assert ok["window"]["coverage_complete"] is True
+    assert ok["window"]["incomplete_reasons"] == []
+
+
+def test_freshness_distinguishes_measured_zero_from_absent():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(PROD_LOG.splitlines(), window_min=60.0)
+    v3 = metrics["me"]["me_v3"]
+    # age 0 is a REAL measured zero (same-cycle fetch), not "unmeasured"
+    assert v3["market_data_age_coverage"] == {
+        "measured": 2, "unmeasured": 1, "unmeasured_null": 1,
+        "unmeasured_absent": 0, "all_zero": True}
+    assert v3["market_data_age_ms"]["count"] == 2
+    # v3 has an unmeasured cycle -> excluded from freshness; oos2 measured
+    assert tool._freshness_p95(metrics) == 0.0
+
+    # fully unmeasured windows can never PASS freshness
+    nulls = tool.collect(ALL_NULL_LOG.splitlines(), window_min=60.0)
+    assert tool._freshness_p95(nulls) is None
+    results = tool.evaluate(nulls, nulls)
+    row = {r["id"]: r for r in results}["me_price_bar_age_p95_ms"]
+    assert row["status"] == "NO_DATA"
+
+
+def test_api_scope_restricts_accounting_only():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(PROD_LOG.splitlines(), window_min=60.0,
+                           api_scope=["me_v3", "scanner"])
+    api = metrics["api"]
+    assert api["http_attempts"] == 1               # oos2 lines excluded
+    assert api["pre_send_skips"] == 1
+    assert api["ret_code_10006"] == 0
+    assert set(api["by_caller_group"]) == {"me_v3", "scanner"}
+    # ME cycle telemetry is NOT filtered by api scope
+    assert set(metrics["me"]) == {"me_v3", "me_oos2_v2"}
+
+
+def _metrics() -> dict:
+    return {
+        "scanner": {"cycle_total_s": {"p50": 23.0, "p95": 24.0, "max": 24.0,
+                                      "count": 12},
+                    "skipped_per_cycle_avg": 0.0, "incomplete_cycles": 0},
+        "me": {"me_v3": {
+            "cycle_duration_ms": {"p50": 5000.0, "p95": 6000.0, "max": 8000.0,
+                                  "count": 100},
+            "market_data_age_ms": {"p50": 0.0, "p95": 0.0, "max": 0.0,
+                                   "count": 100},
+            "market_data_age_coverage": {"measured": 100, "unmeasured": 0},
+            "exit_evaluation_coverage": 1.0,
+            "funding_pending": {"max": 0, "last": 0}}},
+        "api": {"attempts_per_minute": 230.0, "deny_rate": 0.01,
+                "queue_wait_ms": {"p50": 100.0, "p95": 200.0, "max": 200.0,
+                                  "count": 10},
+                "ret_code_10006": 5, "http_429": 0},
+        "window": {"coverage_complete": True},
+    }
+
+
+def test_verdict_go_requires_every_criterion_to_pass():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    clean = _metrics()
+    results = tool.evaluate(clean, clean)
+    assert [r["status"] for r in results] == ["PASS"] * len(results)
+    assert tool.verdict_of(results) == "GO"
+
+    degraded = _metrics()
     degraded["scanner"]["cycle_total_s"] = {"p50": 120.0, "p95": 130.0,
                                             "max": 140.0, "count": 2}
     degraded["api"]["ret_code_10006"] = 7
-    results = tool.evaluate(before, degraded)
+    results = tool.evaluate(clean, degraded)
     by_id = {r["id"]: r for r in results}
     assert by_id["scanner_cycle_latency_p95_s"]["status"] == "FAIL"
     assert by_id["ret_code_10006_count"]["status"] == "FAIL"
+    assert tool.verdict_of(results) == "NO_GO"
+
+    # a NO_DATA criterion downgrades the verdict — never a silent GO
+    partial = _metrics()
+    partial["api"]["queue_wait_ms"] = None
+    results = tool.evaluate(clean, partial)
+    assert {r["id"]: r for r in results}[
+        "limiter_queue_wait_p95_ms"]["status"] == "NO_DATA"
+    assert tool.verdict_of(results) == "INSUFFICIENT_DATA"
+
+
+def test_absence_of_observations_is_never_pass():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    after = _metrics()
+    before_empty: dict = {}
+    results = tool.evaluate(before_empty, after)
+    by_id = {r["id"]: r for r in results}
+    # a before-referencing rule without BEFORE data -> NO_DATA, not PASS
+    assert by_id["ret_code_10006_count"]["status"] == "NO_DATA"
+    assert by_id["ret_code_10006_count"]["needs_before_missing"] is True
+    assert by_id["me_exit_evaluation_coverage"]["status"] == "NO_DATA"
+    # absolute rules remain evaluable without BEFORE
+    assert by_id["me_cycle_latency_max_ms"]["status"] == "PASS"
+    assert by_id["me_cycle_latency_max_ms"]["no_regression"] is None
+
+    # zero observed queue waits (no skips at all) -> NO_DATA
+    quiet = _metrics()
+    quiet["api"]["queue_wait_ms"] = None
+    results = tool.evaluate(_metrics(), quiet)
+    assert {r["id"]: r for r in results}[
+        "limiter_queue_wait_p95_ms"]["status"] == "NO_DATA"
+
+
+def test_preexisting_cycle_max_violation_flagged_not_weakened():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    before = _metrics()
+    before["me"]["me_v3"]["cycle_duration_ms"]["max"] = 21747.0   # real BEFORE
+    after = _metrics()
+    after["me"]["me_v3"]["cycle_duration_ms"]["max"] = 12000.0
+
+    results = tool.evaluate(before, after)
+    row = {r["id"]: r for r in results}["me_cycle_latency_max_ms"]
+    # the 9000 ms threshold is STRICT — an improvement is still a FAIL
+    assert row["status"] == "FAIL"
+    assert row["preexisting_before_violation"] is True
+    assert row["no_regression"] == "PASS"           # 12000 <= 21747
+
+    # passing the strict gate flips the status but keeps the history flag
+    after["me"]["me_v3"]["cycle_duration_ms"]["max"] = 8000.0
+    results = tool.evaluate(before, after)
+    row = {r["id"]: r for r in results}["me_cycle_latency_max_ms"]
+    assert row["status"] == "PASS"
+    assert row["preexisting_before_violation"] is True
 
 
 def test_baseline_missing_data_is_never_a_silent_pass(tmp_path):
     tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
-    before = tool.collect(SAMPLE_LOG.splitlines(), window_min=30.0)
-    empty_after = tool.collect([], window_min=30.0)
+    before = tool.collect(PROD_LOG.splitlines(), window_min=60.0)
+    empty_after = tool.collect([], window_min=60.0)
     results = tool.evaluate(before, empty_after)
     assert all(r["status"] == "NO_DATA" for r in results)
 
@@ -323,7 +574,7 @@ def test_baseline_missing_data_is_never_a_silent_pass(tmp_path):
     baseline_path.write_text(json.dumps({"metrics": before}), encoding="utf-8")
     after_path = tmp_path / "after.log"
     after_path.write_text("", encoding="utf-8")
-    rc = tool.main(["--log", str(after_path), "--window-min", "30",
+    rc = tool.main(["--log", str(after_path), "--window-min", "60",
                     "--baseline", str(baseline_path), "--criteria"])
     assert rc == 1                          # INSUFFICIENT_DATA is not GO
 
