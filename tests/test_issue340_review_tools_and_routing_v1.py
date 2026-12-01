@@ -142,7 +142,13 @@ def test_me_runtime_real_call_path_priority_routing(tmp_path, module_name):
 
     * ``/v5/market/tickers``  (marks for STOP/TP)  -> P1
     * ``/v5/market/kline``    (closed-bar exits)   -> P1
+    * ``/v5/market/instruments-info`` (per-instrument funding period) -> P2
     * ``/v5/market/funding/history`` (funding)     -> P2
+
+    The Issue #340 priority contract is unchanged by #341: open-position
+    monitoring (P0 position/orders, P1 marks+bars) strictly outranks the
+    funding feed (P2), which now carries one extra P2 metadata request
+    (``instruments-info``) instead of per-cycle ``funding/history`` polls.
 
     Every HTTP call must pass the gate exactly once (no ungated attempt).
     """
@@ -165,19 +171,19 @@ def test_me_runtime_real_call_path_priority_routing(tmp_path, module_name):
     assert snapshot is not None
 
     # one session call per logical fetch, and one grant per HTTP attempt
-    assert len(session.calls) == 3
+    assert len(session.calls) == 4
     assert len(spy.acquires) == len(session.calls) == len(spy.records)
 
     # REAL endpoints of THIS call path, in execution order
     endpoints = [url.split("?")[0].rsplit("/", 1)[-1] for url, _ in session.calls]
-    assert endpoints == ["tickers", "kline", "history"], endpoints
+    assert endpoints == ["tickers", "kline", "instruments-info", "history"], endpoints
 
     priorities = [acq[0] for acq in spy.acquires]
-    assert priorities == ["P1", "P1", "P2"], priorities
+    assert priorities == ["P1", "P1", "P2", "P2"], priorities
 
     # every attempt terminated and was accounted exactly once
     assert all(outcome in ("OK", "ERROR") for _, _, outcome in spy.records)
-    assert len(set(spy.prepared)) == 3
+    assert len(set(spy.prepared)) == 4
 
 
 def test_me_runtime_idle_cycle_makes_zero_requests(tmp_path):
