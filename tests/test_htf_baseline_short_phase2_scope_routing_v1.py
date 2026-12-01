@@ -835,6 +835,15 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
         "tests/test_me_upstream_source_coverage_v1.py",
         "tests/test_me_inverse_short_v2_source_only.py",
         "docs/research/305_upstream_source_capture_v1.md",
+        # Issue #341 (ME runtime funding request optimization): the two ME
+        # market-data providers (period-aware funding feed) and the two
+        # production runtimes (one cycle-telemetry field) are NOT phase-2
+        # surfaces and must route the FULL PR gate (NO_PHASE2), exactly
+        # like the cross-PR paths above.
+        "app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py",
+        "app/paper/me_long_v2_inverse_short_v3/market_data.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
     }
     for path in (*frozen, *allowed_modified):
         expected = NO_PHASE2 if path in external_allowlisted else PHASE2_ONLY
