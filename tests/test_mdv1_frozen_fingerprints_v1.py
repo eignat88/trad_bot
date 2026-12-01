@@ -3,10 +3,15 @@
 Issue #343 hard constraint: "Не изменять frozen fingerprints, guard
 configuration, scoring, entry/exit policy".  The MDV1 work adds ONLY
 ``app/market_data/mdv1/**`` and must leave the frozen ME contour modules
-byte-identical.  Baselines were captured from the working tree at
-implementation time (which equals git HEAD for these files — the in-flight
-#341 work touches only ``market_data.py`` / ``production_runtime.py``,
-which are deliberately NOT in this list).
+content-identical.  Baselines were captured from the working tree at
+implementation time (the in-flight #341 work touches only
+``market_data.py`` / ``production_runtime.py``, which are deliberately
+NOT in this list).
+
+Hashes are accepted in raw or EOL-normalized (LF) form: a Windows
+checkout materializes CRLF for some blobs while the baselines were
+captured from a mixed-EOL working tree, and the freeze is about the
+CONTENT of the frozen modules, not the checkout's line endings.
 
 If one of these tests fails, something changed a FROZEN module: stop and
 investigate before any merge.
@@ -39,12 +44,14 @@ FROZEN_FINGERPRINTS_V1 = {
 }
 
 
-def sha256_file(path: str) -> str:
-    digest = hashlib.sha256()
+def sha256_variants(path: str) -> set[str]:
+    """Raw and EOL-normalized digests of the file content."""
     with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        data = handle.read()
+    return {
+        hashlib.sha256(data).hexdigest(),
+        hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest(),
+    }
 
 
 class TestFrozenFingerprintsT12(unittest.TestCase):
@@ -52,11 +59,11 @@ class TestFrozenFingerprintsT12(unittest.TestCase):
         for rel, expected in FROZEN_FINGERPRINTS_V1.items():
             path = os.path.join(REPO_ROOT, rel.replace("/", os.sep))
             self.assertTrue(os.path.exists(path), f"missing frozen file {rel}")
-            actual = sha256_file(path)
-            self.assertEqual(
-                actual, expected,
+            variants = sha256_variants(path)
+            self.assertIn(
+                expected, variants,
                 f"FROZEN FILE CHANGED: {rel}\n"
-                f"  expected {expected}\n  actual   {actual}")
+                f"  expected {expected}\n  actual   {sorted(variants)}")
 
     def test_mdv1_does_not_import_frozen_engine(self):
         """The cache package must stay decoupled from contour engines."""
