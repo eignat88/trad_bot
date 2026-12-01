@@ -115,6 +115,9 @@ class InverseShortPaperEngine:
 
         # ISOLATION: never shared with PaperTradingEngine.
         self.open_positions: dict[str, InverseShortPosition] = {}
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: authoritative per-cycle exit
+        # evaluation accounting (see check_exits).
+        self._last_exit_evaluation: dict[str, int] = {}
         # Durable close protocol (P1-3): terminal snapshots whose status flip
         # is not confirmed yet.  Retried with IDENTICAL facts, never
         # re-evaluated by STOP/TP/TIMEOUT; a symbol with an unfinished close
@@ -1023,6 +1026,12 @@ class InverseShortPaperEngine:
         ``None``) for it and ``_apply_funding`` leaves those intervals
         unsettled.  An UNKNOWN rate never blocks STOP/TP/TIMEOUT.
         """
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: provisional accounting from the
+        # CURRENT open set — if a recovery/retry call below aborts, the
+        # record reflects the positions about to be checked (0 evaluated,
+        # all NOT REACHED) and can never replay a stale cycle.
+        self._record_exit_evaluation(
+            list(self.open_positions.keys()), set(), set(), set())
         # First finish any unfinished close (P1-3): its terminal snapshot is
         # replayed byte-for-byte and never re-evaluated below.
         self.flush_pending_closes()
@@ -1038,49 +1047,114 @@ class InverseShortPaperEngine:
 
         closed: list[InverseShortPosition] = []
 
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the EXPECTED set is fixed
+        # IMMEDIATELY before the evaluation loop — a close or open inside
+        # this cycle can never distort the denominator.  Each unique
+        # position_key gets EXACTLY ONE category per cycle: EVALUATED
+        # (every applicable exit condition tested — HOLD included),
+        # DEFERRED (no applicable condition could be tested this cycle),
+        # FAILED (evaluation raised) or NOT REACHED (the loop aborted
+        # before this key — e.g. an earlier key raised).  The accounting
+        # is OBSERVATIONAL ONLY — every trading branch below is untouched
+        # and an exception still propagates exactly as before.
+        expected_keys = list(self.open_positions.keys())
+        evaluated_keys: set[str] = set()
+        deferred_keys: set[str] = set()
+        failed_keys: set[str] = set()
+        failures = 0
+
         for position_key, position in list(self.open_positions.items()):
-            price = prices.get(position.symbol)
-            if price is None or price <= 0:
-                # Missing market data: hold, never guess an exit fill.
-                continue
+            try:
+                price = prices.get(position.symbol)
+                if price is None or price <= 0:
+                    # Missing market data: hold, never guess an exit fill.
+                    deferred_keys.add(position_key)
+                    continue
 
-            funding_rate = (funding_rates_percent or {}).get(position.symbol)
-            self._apply_funding(position, funding_rate)
+                funding_rate = (funding_rates_percent or {}).get(position.symbol)
+                self._apply_funding(position, funding_rate)
 
-            price = float(price)
-            position.highest_since_entry = max(position.highest_since_entry, price)
-            position.lowest_since_entry = min(position.lowest_since_entry, price)
-            # MFE/MAE measured on the market mid (the gross-PnL reference).
-            position.mfe = max(
-                position.mfe, position.entry_market_price - position.lowest_since_entry,
-            )
-            position.mae = max(
-                position.mae, position.highest_since_entry - position.entry_market_price,
-            )
+                price = float(price)
+                position.highest_since_entry = max(position.highest_since_entry, price)
+                position.lowest_since_entry = min(position.lowest_since_entry, price)
+                # MFE/MAE measured on the market mid (the gross-PnL reference).
+                position.mfe = max(
+                    position.mfe, position.entry_market_price - position.lowest_since_entry,
+                )
+                position.mae = max(
+                    position.mae, position.highest_since_entry - position.entry_market_price,
+                )
 
-            bar = (bars or {}).get(position.symbol) or {}
-            high = float(bar.get("high", price))
-            low = float(bar.get("low", price))
+                bar = (bars or {}).get(position.symbol) or {}
+                high = float(bar.get("high", price))
+                low = float(bar.get("low", price))
 
-            stop_touched = high >= position.stop_price
-            tp_touched = low <= position.target_price
+                stop_touched = high >= position.stop_price
+                tp_touched = low <= position.target_price
 
-            if stop_touched:
-                # STOP_FIRST: a protective stop always wins over TP/TIMEOUT.
-                gap = price > position.stop_price
-                reason = "STOP_LOSS_GAP" if gap else "STOP_LOSS"
-                result = self._close(position, position.stop_price, reason)
-            elif tp_touched:
-                result = self._close(position, position.target_price, "TAKE_PROFIT_1")
-            elif self._clock() >= position.deadline_at:
-                result = self._close(position, price, "TIMEOUT")
-            else:
-                continue
+                if stop_touched:
+                    # STOP_FIRST: a protective stop always wins over TP/TIMEOUT.
+                    gap = price > position.stop_price
+                    reason = "STOP_LOSS_GAP" if gap else "STOP_LOSS"
+                    result = self._close(position, position.stop_price, reason)
+                elif tp_touched:
+                    result = self._close(position, position.target_price, "TAKE_PROFIT_1")
+                elif self._clock() >= position.deadline_at:
+                    result = self._close(position, price, "TIMEOUT")
+                else:
+                    # HOLD decision: every applicable condition was tested.
+                    evaluated_keys.add(position_key)
+                    continue
 
-            self.open_positions.pop(position_key, None)
-            closed.append(result)
+                evaluated_keys.add(position_key)
+                self.open_positions.pop(position_key, None)
+                closed.append(result)
+            except Exception:
+                failures += 1
+                failed_keys.add(position_key)
+                self._record_exit_evaluation(
+                    expected_keys, evaluated_keys, deferred_keys,
+                    failed_keys, failures,
+                )
+                raise
 
+        self._record_exit_evaluation(
+            expected_keys, evaluated_keys, deferred_keys, failed_keys,
+            failures)
         return closed
+
+    def _record_exit_evaluation(
+        self,
+        expected_keys: list[str],
+        evaluated_keys: set[str],
+        deferred_keys: set[str],
+        failed_keys: set[str],
+        failures: int = 0,
+    ) -> None:
+        """Publish the cycle's exit-evaluation accounting (never raises).
+
+        Every expected ``position_key`` has EXACTLY ONE category and the
+        four counts always close: ``evaluated + deferred + failed + not
+        reached == expected``.  ``failures`` additionally counts failure
+        EVENTS (a cycle-level exception before/around the loop can fail
+        zero keys while still being an error).
+        """
+        expected = set(expected_keys)
+        not_reached = (
+            expected - evaluated_keys - deferred_keys - failed_keys)
+        self._last_exit_evaluation = {
+            "exit_expected_positions": len(expected),
+            "exit_evaluated_positions": len(evaluated_keys),
+            "exit_evaluation_failures": failures,
+            "exit_evaluation_failed_positions": len(failed_keys),
+            "exit_evaluation_deferred_positions": len(deferred_keys),
+            "exit_evaluation_not_reached_positions": len(not_reached),
+        }
+
+    @property
+    def last_exit_evaluation(self) -> dict[str, int]:
+        """Per-cycle exit-evaluation accounting of the last ``check_exits``."""
+        return dict(self._last_exit_evaluation)
 
     def _apply_funding(
         self,

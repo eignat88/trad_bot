@@ -1,0 +1,33 @@
+{
+  "proof": "ME_RUNTIME_TELEMETRY_EXTENSION_V1 trading equivalence",
+  "before_rev": "82d3179",
+  "note": "engine.py before/after compared across the scenario matrix; only the exit-evaluation accounting attributes differ",
+  "scenarios": {
+    "v3": [
+      "entry_hold",
+      "stop_loss_exact",
+      "stop_loss_gap",
+      "take_profit",
+      "timeout",
+      "funding_settlement",
+      "pending_close_recovery"
+    ],
+    "oos2_v2": [
+      "entry_hold",
+      "stop_loss",
+      "take_profit_ladder",
+      "timeout",
+      "funding_settlement",
+      "journal_block_hold"
+    ]
+  },
+  "tolerated_differences": [
+    "_exit_eval_current",
+    "_exit_eval_deferred",
+    "_exit_eval_evaluated",
+    "_exit_eval_expected",
+    "_exit_eval_failed",
+    "_exit_eval_failures",
+    "_last_exit_evaluation"
+  ]
+}

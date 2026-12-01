@@ -533,11 +533,25 @@ class ProductionRuntime:
             "freeze_ts": freeze_ts,
             "cycle_duration_ms": duration_ms,
             "market_data_age_ms": snapshot.max_price_age_ms,
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.2): freshness split —
+            # fetch age / source-event age / cache residency per kind.
+            "market_data_freshness": snapshot.freshness,
             "symbols_checked": len(price_symbols),
             "pending_events": result.get("pending_events"),
             "entries": result.get("entries", 0),
             "exits": result.get("exits", 0),
             "exit_reasons": result.get("exit_reasons", []),
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.1): authoritative exit
+            # evaluation coverage counters straight from the engine.
+            "exit_expected_positions": result.get("exit_expected_positions"),
+            "exit_evaluated_positions": result.get("exit_evaluated_positions"),
+            "exit_evaluation_failures": result.get("exit_evaluation_failures"),
+            "exit_evaluation_failed_positions": result.get(
+                "exit_evaluation_failed_positions"),
+            "exit_evaluation_deferred_positions": result.get(
+                "exit_evaluation_deferred_positions"),
+            "exit_evaluation_not_reached_positions": result.get(
+                "exit_evaluation_not_reached_positions"),
             "open_positions": result.get("open_positions", 0),
             "pending_closes": result.get("pending_closes", 0),
             "durability_risk": result.get("durability_risk", False),
@@ -561,6 +575,10 @@ class ProductionRuntime:
     def _failure_record(self, cycle: int, exc: BaseException) -> dict[str, Any]:
         """Best-effort telemetry for a cycle that raised (fields intact)."""
         identity = self.contour.activation
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the engine's ACTUAL partial
+        # exit-evaluation accounting at the abort (all None when the
+        # evaluation never started) — never a stale replay.
+        eval_state = getattr(self.contour.engine, "last_exit_evaluation", {}) or {}
         return {
             "event": "me_inverse_short_v3_runtime_cycle",
             "ts": self._clock().isoformat(),
@@ -580,6 +598,16 @@ class ProductionRuntime:
             "entries": 0,
             "exits": 0,
             "exit_reasons": [],
+            "exit_expected_positions": eval_state.get("exit_expected_positions"),
+            "exit_evaluated_positions": eval_state.get("exit_evaluated_positions"),
+            "exit_evaluation_failures": eval_state.get("exit_evaluation_failures"),
+            "exit_evaluation_failed_positions": eval_state.get(
+                "exit_evaluation_failed_positions"),
+            "exit_evaluation_deferred_positions": eval_state.get(
+                "exit_evaluation_deferred_positions"),
+            "exit_evaluation_not_reached_positions": eval_state.get(
+                "exit_evaluation_not_reached_positions"),
+            "market_data_freshness": None,
             "open_positions": len(self.contour.engine.open_positions),
             "pending_closes": len(self.contour.engine.pending_closes),
             "durability_risk": self.contour.engine.durability_risk,
