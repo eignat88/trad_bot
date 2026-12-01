@@ -346,6 +346,13 @@ class InverseShortPaperEngine:
 
         # ISOLATION: never shared with PaperTradingEngine.
         self.open_positions: dict[str, InverseShortPosition] = {}
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: authoritative per-cycle exit
+        # evaluation accounting (see check_exits / _publish_exit_evaluation).
+        self._last_exit_evaluation: dict[str, int] = {}
+        self._exit_eval_expected: list[str] = []
+        self._exit_eval_evaluated: set[str] = set()
+        self._exit_eval_deferred = 0
+        self._exit_eval_failures = 0
         # Durable close protocol (P1-3): terminal snapshots whose status flip
         # is not confirmed yet.  Retried with IDENTICAL facts, never
         # re-evaluated by STOP/TP/TIMEOUT; a symbol with an unfinished close
@@ -1579,6 +1586,11 @@ class InverseShortPaperEngine:
           * a position only leaves ``open_positions`` on a TERMINAL close —
             a partial leg keeps the row OPEN and keeps its capacity slot.
         """
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: provisional accounting from
+        # the CURRENT open set — if any of the recovery/retry calls below
+        # aborts, the record still reflects the positions that were about
+        # to be checked (0 evaluated) and can never replay a stale cycle.
+        self._begin_exit_evaluation(list(self.open_positions.keys()))
         # Codex P1 (Issue #286 review): FIRST bring any already-COMMITTED row
         # under protective management — completely independent of the entry
         # guards/capacity (the row already occupies its slot) and of EXIT_ONLY
@@ -1631,14 +1643,30 @@ class InverseShortPaperEngine:
                 "untouched rather than re-evaluated on fresh market data: %s",
                 len(self.open_positions), self._journal_read_failure,
             )
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: exits were SUSPENDED this
+            # cycle (fail-soft hold) — never counted as evaluated: every
+            # open position is DEFERRED and coverage reflects it honestly.
+            self._begin_exit_evaluation(list(self.open_positions.keys()))
+            self._exit_eval_deferred = len(self.open_positions)
+            self._publish_exit_evaluation()
             return []
 
         closed: list[InverseShortPosition] = []
 
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the EXPECTED set is fixed
+        # IMMEDIATELY before the evaluation loop — a close or open inside
+        # this cycle can never distort the denominator; each unique
+        # position_key counts at most once per cycle (EVALUATED = every
+        # applicable condition tested, HOLD included; DEFERRED = an
+        # applicable condition was not tested this cycle; FAILED = the
+        # evaluation raised).  Observational only — every trading branch
+        # below is untouched and exceptions still propagate.
+        self._begin_exit_evaluation(list(self.open_positions.keys()))
         for position_key, position in list(self.open_positions.items()):
             price = prices.get(position.symbol)
             if price is None or price <= 0:
                 # Missing market data: hold, never guess an exit fill.
+                self._defer_exit_evaluation()
                 continue
 
             funding_rate = (funding_rates_percent or {}).get(position.symbol)
@@ -1749,7 +1777,54 @@ class InverseShortPaperEngine:
                 self.open_positions.pop(position_key, None)
                 closed.append(terminal)
 
+            if terminal is None and position.position_key in self._dirty_legs:
+                # Ladder HELD over an unconfirmed partial leg: the applicable
+                # TP conditions were NOT tested this cycle -> DEFERRED
+                # (protective STOP/TIMEOUT ran and a terminal close would
+                # have counted the position as evaluated).
+                self._defer_exit_evaluation()
+            else:
+                self._evaluate_exit_position(position_key)
+
+        self._publish_exit_evaluation()
         return closed
+
+    # ------------------------------------------------------------------
+    # ME_RUNTIME_TELEMETRY_EXTENSION_V1: exit evaluation accounting
+    # ------------------------------------------------------------------
+    def _begin_exit_evaluation(self, expected_keys: list[str]) -> None:
+        self._exit_eval_expected = list(expected_keys)
+        self._exit_eval_evaluated = set()
+        self._exit_eval_deferred = 0
+        self._exit_eval_failures = 0
+        self._publish_exit_evaluation()
+
+    def _evaluate_exit_position(self, position_key: str) -> None:
+        """One UNIQUE position fully evaluated this cycle (HOLD included)."""
+        self._exit_eval_evaluated.add(position_key)
+
+    def _defer_exit_evaluation(self) -> None:
+        """An applicable condition was not tested this cycle for one position."""
+        self._exit_eval_deferred += 1
+
+    def note_exit_evaluation_failure(self) -> None:
+        """Record the IN-FLIGHT position as FAILED (called by the runner on
+        an exception escaping check_exits, before re-raising)."""
+        self._exit_eval_failures += 1
+        self._publish_exit_evaluation()
+
+    def _publish_exit_evaluation(self) -> None:
+        self._last_exit_evaluation = {
+            "exit_expected_positions": len(self._exit_eval_expected),
+            "exit_evaluated_positions": len(self._exit_eval_evaluated),
+            "exit_evaluation_failures": self._exit_eval_failures,
+            "exit_evaluation_deferred_positions": self._exit_eval_deferred,
+        }
+
+    @property
+    def last_exit_evaluation(self) -> dict[str, int]:
+        """Per-cycle exit-evaluation accounting of the last ``check_exits``."""
+        return dict(self._last_exit_evaluation)
 
     def _apply_funding(
         self,

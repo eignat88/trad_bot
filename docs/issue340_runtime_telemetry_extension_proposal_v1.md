@@ -1,5 +1,12 @@
 # Issue #340 — Предложение: расширение runtime-телеметрии ME (V1)
 
+> **СТАТУС: ВЫТЕСНЕН.** Реализация выполнена в ветке
+> `feat/issue340-me-runtime-telemetry-extension-v1`; авторитетное описание полей
+> и семантики — в `reports/issue340_me_runtime_telemetry_extension_v1_report_ru.md`
+> (EN: `reports/issue340_me_runtime_telemetry_extension_v1_report.md`).
+> Настоящий документ сохранён как мотивация; имена полей ниже могут отличаться от
+> реализованных (например, источник знаменателя покрытия — `exit_expected_positions`).
+
 **Статус:** PROPOSAL ONLY — **НЕ реализовывать без отдельного согласования.**
 Не входит в Stage 1; не меняет торговую логику, guard, protocol
 fingerprint, freeze-параметры. Документ нужен потому, что GO/NO-GO

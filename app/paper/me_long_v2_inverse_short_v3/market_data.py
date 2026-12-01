@@ -298,6 +298,11 @@ class MarketDataSnapshot:
     #: Issue #341 funding telemetry for this cycle (JSON-safe; see
     #: ``MarketDataProvider.funding_telemetry``).
     funding_stats: dict[str, Any] = field(default_factory=dict)
+    #: ME_RUNTIME_TELEMETRY_EXTENSION_V1: per-kind time provenance measured
+    #: at DECISION time (price / bar / funding) — fetch age, source-event
+    #: age, cache residency and the structural-zero marker.  A ``None``
+    #: measure is UNMEASURABLE (never a fabricated zero).
+    freshness: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def max_price_age_ms(self) -> int | None:
@@ -407,7 +412,26 @@ class FundingFeedTelemetry:
         self.publication_lag_ms_max: int | None = None
         self.served_age_ms_last: int | None = None
         self.source_age_ms_last: int | None = None
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: per-symbol provenance of the
+        # served observations (fetch age, source-event age), refreshed on
+        # every serve and folded into the cycle's freshness block.
+        self._served_by_symbol: dict[str, tuple[int | None, int | None]] = {}
         self._call_times: list[float] = []   # epoch seconds of history calls
+
+    def note_served(
+        self,
+        symbol: str,
+        age_ms: int | None,
+        source_age_ms: int | None,
+    ) -> None:
+        """Record one served rate: observation age + source-event age."""
+        self.served_age_ms_last = age_ms
+        self.source_age_ms_last = source_age_ms
+        self._served_by_symbol[symbol] = (age_ms, source_age_ms)
+
+    def served_by_symbol(self) -> dict[str, tuple[int | None, int | None]]:
+        """``symbol -> (observation age ms, source-event age ms)``."""
+        return dict(self._served_by_symbol)
 
     def record_history_call(self, now: datetime) -> None:
         self.history_calls += 1
@@ -663,10 +687,21 @@ class MarketDataProvider:
         api_errors = 0
 
         # ---- prices: ONE tickers request for every requested symbol ----
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: provenance capture rides the
+        # SAME request (no extra REST call): ``result.time`` is the quote
+        # SOURCE EVENT time; each served symbol's fetch instant comes from
+        # its cache entry.
+        price_provenance: dict[str, tuple[datetime, bool]] = {}
+        quote_event_ms: int | None = None
         if price_symbols:
             rows: list[dict[str, Any]] | None = None
             try:
-                rows = list(self.client.get_tickers("linear") or [])
+                timed_getter = getattr(self.client, "get_tickers_timed", None)
+                if timed_getter is not None:
+                    raw_rows, quote_event_ms = timed_getter("linear")
+                    rows = list(raw_rows or [])
+                else:
+                    rows = list(self.client.get_tickers("linear") or [])
             except Exception:
                 api_errors += 1
                 logger.warning(
@@ -704,6 +739,11 @@ class MarketDataProvider:
                 statuses[symbol][PRICE_STREAM] = status
                 if value is not None:
                     prices[symbol] = value
+                    cache_entry = self._price_cache.get(symbol)
+                    updated_at = cache_entry[1] if cache_entry else now
+                    price_provenance[symbol] = (
+                        updated_at, symbol not in fresh,
+                    )
                 if age is not None:
                     # Diagnostic age of the newest OBSERVATION of this
                     # symbol (stale ones included); usable prices only
@@ -711,6 +751,7 @@ class MarketDataProvider:
                     price_age_ms[symbol] = age
 
         # ---- bars: LAST CLOSED OHLC only (no lookahead) ---------------
+        bars_provenance: dict[str, tuple[datetime, int]] = {}
         for symbol in sorted(bar_symbols):
             try:
                 candles = self.client.get_klines(
@@ -726,6 +767,10 @@ class MarketDataProvider:
                 )
                 statuses[symbol][BAR_STREAM] = STATUS_API_ERROR
                 continue
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the fetch completion
+            # instant is captured here — decision-time fetch ages below
+            # never reuse the cycle-start ``now`` (no structural zero).
+            bars_fetched_at = _as_utc(self._clock()) or now
             now_ms = int(now.timestamp() * 1000)
             interval_ms = self.config.interval_ms
             closed = [
@@ -765,6 +810,7 @@ class MarketDataProvider:
                 "high": high, "low": low,
                 "open_ms": open_ms, "close_ms": close_ms,
             }
+            bars_provenance[symbol] = (bars_fetched_at, close_ms)
 
         # ---- funding: PERIOD-AWARE confirmed rate in PERCENT (Issue #341;
         # tri-state preserved — genuine 0.0 is a value, MISSING/INVALID/
@@ -807,6 +853,23 @@ class MarketDataProvider:
             statuses, prices, price_age_ms, bars, funding,
         )
 
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the freshness split (4.2) is
+        # computed at DECISION time (return gate), per kind and per source
+        # event — a same-``now`` structural zero can never stand alone as
+        # proof of freshness.
+        decision = final_now if final_now is not None else now
+        funding_stats = self.funding_telemetry(symbols=funding_symbols, now=decision)
+        freshness = self._freshness_block(
+            decision=decision,
+            prices=prices,
+            price_provenance=price_provenance,
+            quote_event_ms=quote_event_ms,
+            bars=bars,
+            bars_provenance=bars_provenance,
+            funding=funding,
+            served_by_symbol=self._funding_telemetry.served_by_symbol(),
+        )
+
         return MarketDataSnapshot(
             observed_at=now,
             prices=prices,
@@ -815,10 +878,104 @@ class MarketDataProvider:
             price_age_ms=price_age_ms,
             statuses=statuses,
             api_errors=api_errors,
-            funding_stats=self.funding_telemetry(
-                symbols=funding_symbols, now=final_now if final_now is not None else now,
-            ),
+            funding_stats=funding_stats,
+            freshness=freshness,
         )
+
+    @staticmethod
+    def _freshness_block(
+        *,
+        decision: datetime,
+        prices: dict[str, float],
+        price_provenance: dict[str, tuple[datetime, bool]],
+        quote_event_ms: int | None,
+        bars: dict[str, dict[str, float]],
+        bars_provenance: dict[str, tuple[datetime, int]],
+        funding: dict[str, float],
+        served_by_symbol: dict[str, tuple[int | None, int | None]],
+    ) -> dict[str, dict[str, Any]]:
+        """Per-kind time provenance of the data handed to the engine.
+
+        Four dimensions per kind (price / closed candles / funding), all
+        measured at the DECISION instant: ``fetch_age_ms`` (since the data
+        was received), ``event_age_ms`` (since the source market event),
+        ``cache_residency_ms`` (time spent in cache) and the
+        ``structural_zero_only`` marker (all-zero fetch ages without ANY
+        event-time evidence — never standalone proof of freshness).
+        ``None`` means unmeasurable, never zero.
+        """
+        decision_ms = int(decision.timestamp() * 1000.0)
+
+        def _age_ms(since: datetime) -> int:
+            return max(0, int((decision - since).total_seconds() * 1000.0))
+
+        def _kind(
+            fetch_ages: list[int],
+            event_ages: list[int],
+            residency_ages: list[int],
+            total: int,
+            cache_served: int,
+        ) -> dict[str, Any]:
+            return {
+                "symbols": total,
+                "symbols_measured": len(fetch_ages),
+                "event_measured": len(event_ages),
+                "cache_served": cache_served,
+                "fetch_age_ms_max": max(fetch_ages) if fetch_ages else None,
+                "event_age_ms_max": max(event_ages) if event_ages else None,
+                "cache_residency_ms_max": (
+                    max(residency_ages) if residency_ages else None
+                ),
+                "structural_zero_only": bool(fetch_ages)
+                and not event_ages
+                and all(age == 0 for age in fetch_ages),
+            }
+
+        price_fetch: list[int] = []
+        price_event: list[int] = []
+        price_residency: list[int] = []
+        price_cache_served = 0
+        for symbol, (updated_at, from_cache) in price_provenance.items():
+            if symbol not in prices:
+                continue  # expired at the return gate: not decision data
+            age = _age_ms(updated_at)
+            price_fetch.append(age)
+            if from_cache:
+                price_cache_served += 1
+                price_residency.append(age)  # a cache hit ages since fetch
+            else:
+                price_residency.append(0)  # handed over straight from fetch
+            if quote_event_ms is not None:
+                price_event.append(max(0, decision_ms - quote_event_ms))
+
+        bar_fetch: list[int] = []
+        bar_event: list[int] = []
+        for symbol, (fetched_at, close_ms) in bars_provenance.items():
+            if symbol not in bars:
+                continue
+            bar_fetch.append(_age_ms(fetched_at))
+            bar_event.append(max(0, decision_ms - int(close_ms)))
+
+        fund_fetch: list[int] = []
+        fund_event: list[int] = []
+        for symbol in funding:
+            served = served_by_symbol.get(symbol)
+            if served is None:
+                continue
+            fetch_age, event_age = served
+            if fetch_age is not None:
+                fund_fetch.append(int(fetch_age))
+            if event_age is not None:
+                fund_event.append(int(event_age))
+
+        return {
+            "price": _kind(
+                price_fetch, price_event, price_residency,
+                len(prices), price_cache_served,
+            ),
+            "bar": _kind(bar_fetch, bar_event, [], len(bars), 0),
+            "funding": _kind(fund_fetch, fund_event, [], len(funding), 0),
+        }
 
     @staticmethod
     def _valid_price_or_zero(value: Any) -> float | None:
@@ -1014,9 +1171,8 @@ class MarketDataProvider:
                         self._funding_telemetry.misses += 1
                     else:
                         self._funding_telemetry.hits += 1
-                    self._funding_telemetry.served_age_ms_last = age_ms
-                    self._funding_telemetry.source_age_ms_last = (
-                        now_ms - expected_ms
+                    self._funding_telemetry.note_served(
+                        symbol, age_ms, now_ms - expected_ms,
                     )
                     self._funding_cache[symbol] = (
                         obs.rate_percent, obs.observed_at,
@@ -1074,9 +1230,8 @@ class MarketDataProvider:
                 obs = self._funding_by_event.get(key)
                 if obs is not None:
                     age_ms = self._age_ms(obs.observed_at, now)
-                    self._funding_telemetry.served_age_ms_last = age_ms
-                    self._funding_telemetry.source_age_ms_last = (
-                        now_ms - expected_ms
+                    self._funding_telemetry.note_served(
+                        symbol, age_ms, now_ms - expected_ms,
                     )
                     self._funding_cache[symbol] = (
                         obs.rate_percent, obs.observed_at,

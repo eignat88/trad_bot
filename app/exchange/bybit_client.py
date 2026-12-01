@@ -191,6 +191,13 @@ def _record_attempt(
     ret_code: int | None = None,
     ret_msg: str = "",
     retry_reason: str = "none",
+    queue_state: str | None = None,
+    queue_wait_ms: float | None = None,
+    http_duration_ms: float | None = None,
+    retry_backoff_ms: float | None = None,
+    logical_total_ms: float | None = None,
+    limiter_result: str = "",
+    limiter_reason: str = "",
 ) -> None:
     """Record exactly one HTTP attempt as a BYBIT_API_TELEMETRY_V1 record.
 
@@ -199,6 +206,13 @@ def _record_attempt(
     allowlisted scalars reach telemetry — the response is reduced to its
     HTTP status and X-Bapi-Limit* headers, and request payloads, credentials
     and auth headers are never passed in.
+
+    ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): when ``queue_state`` is given,
+    ONE paired ``BYBIT_QUEUE_TELEMETRY`` record is emitted with the phase
+    split (shared-limiter wait / HTTP duration / retry backoff / logical
+    total) — a separate record type, the ``BYBIT_API_CALL`` line format is
+    untouched.  Without ``queue_state`` no queue record is emitted (paths
+    that never queue).
     """
     try:
         telemetry.record_http_attempt(
@@ -215,6 +229,23 @@ def _record_attempt(
         )
     except Exception:
         pass
+    if queue_state is not None:
+        try:
+            telemetry.record_queue_telemetry(
+                logical_request_id=logical_request_id,
+                attempt_index=attempt_index,
+                caller=caller,
+                endpoint=endpoint,
+                queue_state=queue_state,
+                queue_wait_ms=queue_wait_ms,
+                http_duration_ms=http_duration_ms,
+                retry_backoff_ms=retry_backoff_ms,
+                logical_total_ms=logical_total_ms,
+                limiter_result=limiter_result,
+                limiter_reason=limiter_reason,
+            )
+        except Exception:
+            pass
 
 
 def _safe_exc_category(exc: BaseException) -> str:
@@ -757,24 +788,50 @@ class BybitClient:
         # backoff or the number of attempts.
         last_rl_ret_code: int | None = None
 
-        def send_once(retry_reason: str, attempt_timeout: float):
+        def send_once(retry_reason: str, attempt_timeout: float,
+                      backoff_ms: float | None = None):
             """One HTTP attempt + exactly one telemetry record (Issue #228)."""
             nonlocal sends_made
             t_start = time.monotonic()
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): per-attempt queue
+            # accounting; ``rec`` below emits it paired with the attempt
+            # record.  ``state=DISABLED`` (limiter off) is explicit and
+            # NEVER mixed with a zero-wait grant; ``wait_ms`` is the SHARED
+            # limiter wait only; ``sent`` distinguishes a real HTTP attempt
+            # (measured duration) from a pre-send denial.
+            queue_info: dict[str, Any] = {
+                "state": "DISABLED",
+                "wait_ms": None,
+                "sent": False,
+                "backoff_ms": backoff_ms,
+                "limiter_result": "",
+                "limiter_reason": "",
+            }
 
             def rec(result: str, *, response: Any = None,
                     ret_code: int | None = None, ret_msg: str = "") -> None:
+                now_mono = time.monotonic()
                 _record_attempt(
                     telemetry, response=response,
                     endpoint=endpoint, caller=caller, symbol=symbol,
                     interval=interval, limit=limit,
-                    duration_ms=(time.monotonic() - t_start) * 1000,
+                    duration_ms=(now_mono - t_start) * 1000,
                     result=result, ret_msg=ret_msg,
                     logical_request_id=logical_request_id,
                     attempt_index=attempt_index,
                     total_attempts=budget,
                     ret_code=ret_code,
                     retry_reason=retry_reason,
+                    queue_state=queue_info["state"],
+                    queue_wait_ms=queue_info["wait_ms"],
+                    http_duration_ms=(
+                        (now_mono - t_start) * 1000 if queue_info["sent"]
+                        else None
+                    ),
+                    retry_backoff_ms=queue_info["backoff_ms"],
+                    logical_total_ms=(now_mono - anchor_mono) * 1000,
+                    limiter_result=queue_info["limiter_result"],
+                    limiter_reason=queue_info["limiter_reason"],
                 )
 
             def _deny_expired_before_send() -> None:
@@ -839,6 +896,11 @@ class BybitClient:
                         priority, deadline=acquire_deadline,
                         logical_request_id=logical_request_id)
                 except Exception as _limiter_exc:
+                    queue_info.update(
+                        state="ERROR",
+                        limiter_result="LIMITER_UNAVAILABLE",
+                        limiter_reason=f"limiter_error:{type(_limiter_exc).__name__}",
+                    )
                     rec("BYBIT_API_SKIP",
                         ret_msg=f"limiter_error:{type(_limiter_exc).__name__}")
                     raise BybitRateLimitError(
@@ -850,6 +912,12 @@ class BybitClient:
                         telemetry_result="BYBIT_API_SKIP",
                     ) from _limiter_exc
                 if not grant.granted:
+                    queue_info.update(
+                        state="DENIED",
+                        wait_ms=grant.waited_ms,
+                        limiter_result=grant.result.value,
+                        limiter_reason=grant.reason or "",
+                    )
                     rec("BYBIT_API_SKIP", ret_msg=_limiter_skip_label(grant))
                     raise BybitRateLimitError(
                         f"{symbol}: {endpoint} deferred by shared rate limiter "
@@ -863,6 +931,15 @@ class BybitClient:
                         queue_wait_ms=grant.waited_ms,
                         telemetry_result="BYBIT_API_SKIP",
                     )
+                # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the grant is real from
+                # here on — every later record of THIS attempt (including a
+                # pre-send deadline denial) reports the measured queue wait.
+                queue_info.update(
+                    state="GRANTED",
+                    wait_ms=grant.waited_ms,
+                    limiter_result=grant.result.value,
+                    limiter_reason=grant.reason or "",
+                )
                 # Codex P2 (PR #263 discussion r4479576051): re-check the
                 # absolute deadline right AFTER the blocking acquire and
                 # BEFORE preparing the send — an expired budget never
@@ -872,6 +949,12 @@ class BybitClient:
                     _deny_expired_before_send()
                 if not shared.prepare_send(grant.grant_id):
                     shared.record_result(grant.grant_id, priority, "REVOKED")
+                    queue_info.update(
+                        state="REVOKED",
+                        wait_ms=grant.waited_ms,
+                        limiter_result="REVOKED",
+                        limiter_reason="grant_revoked",
+                    )
                     rec("BYBIT_API_SKIP",
                         ret_msg="limiter grant revoked before send")
                     raise BybitRateLimitError(
@@ -900,6 +983,7 @@ class BybitClient:
                 attempt_timeout = min(attempt_timeout, remaining_s)
 
             sends_made += 1          # an actual HTTP attempt is about to go out
+            queue_info["sent"] = True
 
             def attempt_once():
                 # SCANNER_AC7 Phase A: remember the retCode of the last
@@ -1050,6 +1134,13 @@ class BybitClient:
                 logical_request_id=logical_request_id,
                 attempt_index=attempt_index, total_attempts=budget,
                 retry_reason=retry_reason,
+                # ME_RUNTIME_TELEMETRY_EXTENSION_V1: no gate was reached —
+                # explicit NOT_ATTEMPTED, never a fake zero-wait grant.
+                queue_state="NOT_ATTEMPTED",
+                queue_wait_ms=None,
+                http_duration_ms=None,
+                retry_backoff_ms=None,
+                logical_total_ms=(time.monotonic() - anchor_mono) * 1000,
             )
 
         def deny(reason: str) -> None:
@@ -1076,6 +1167,9 @@ class BybitClient:
                 f"{sends_made} attempt(s) ({reason})"
             ) from last_error
 
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: backoff slept BEFORE the next
+        # attempt (0 for the first one), reported on its queue record.
+        last_backoff_ms = 0.0
         while True:
             attempt_index += 1
             is_retry = attempt_index > 1
@@ -1116,7 +1210,8 @@ class BybitClient:
                 attempt_timeout = min(attempt_timeout, remaining_s)
 
             storm.note_attempt(is_retry=is_retry)
-            payload, classification, error = send_once(retry_reason, attempt_timeout)
+            payload, classification, error = send_once(
+                retry_reason, attempt_timeout, last_backoff_ms)
             if classification == retry_budget.CLASS_OK:
                 return payload
             last_class, last_error = classification, error
@@ -1146,6 +1241,7 @@ class BybitClient:
                     retry_budget.CLASS_TIMEOUT, timeout_retries_used)
                 logger.warning(
                     "%s: Bybit timeout, retry %d/%d", symbol, attempt_index, budget)
+            last_backoff_ms = delay * 1000.0
             time.sleep(delay)
 
     def get_klines(self, symbol: str, interval: str = "5", limit: int = 200) -> list[Candle]:
@@ -1283,10 +1379,32 @@ class BybitClient:
             cursor = next_cursor
         return instruments
 
+    def get_tickers_timed(
+        self, category: str = "linear",
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        """Return the category's 24h statistics rows AND the exchange's own
+        quote timestamp in ONE request (ME_RUNTIME_TELEMETRY_EXTENSION_V1).
+
+        The second element is ``result.time`` in milliseconds — the SOURCE
+        EVENT instant of the quotes — or ``None`` when the response did not
+        carry one (unmeasured; never fabricated).  No extra REST call is
+        made: the timestamp rides the existing tickers response.
+        """
+        payload = self._public_get("/v5/market/tickers", category=category)
+        result = payload["result"]
+        event_ms: int | None = None
+        try:
+            raw_time = result.get("time")
+            if raw_time is not None:
+                event_ms = int(raw_time)
+        except (TypeError, ValueError):
+            event_ms = None
+        return result.get("list", []), event_ms
+
     def get_tickers(self, category: str = "linear") -> list[dict[str, Any]]:
         """Return the latest 24-hour market statistics for a category."""
-        payload = self._public_get("/v5/market/tickers", category=category)
-        return payload["result"].get("list", [])
+        rows, _ = self.get_tickers_timed(category)
+        return rows
 
     def get_liquid_symbols(
         self,
@@ -1372,6 +1490,35 @@ class BybitClient:
         caller = _resolve_caller()
         t_start = time.monotonic()
 
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): exactly ONE gate-level
+        # queue record per order submission (this path is single-attempt and
+        # never retried).  ``DISABLED`` (limiter off) is explicit and never
+        # mixed with a zero-wait grant.
+        order_queue_state = "DISABLED"
+        order_queue_wait: float | None = None
+        order_t_send: float | None = None
+
+        def _emit_order_queue(http_ms: float | None) -> None:
+            try:
+                telemetry.record_queue_telemetry(
+                    logical_request_id=logical_request_id,
+                    attempt_index=1,
+                    caller=caller,
+                    endpoint="/v5/order/create",
+                    queue_state=order_queue_state,
+                    queue_wait_ms=order_queue_wait,
+                    http_duration_ms=http_ms,
+                    retry_backoff_ms=None,
+                    logical_total_ms=(time.monotonic() - t_start) * 1000,
+                    limiter_result=(
+                        "" if order_queue_state == "GRANTED"
+                        else order_queue_state
+                    ),
+                    limiter_reason="",
+                )
+            except Exception:  # pragma: no cover - telemetry is fail-open
+                pass
+
         # Phase 4 (GLOBAL_BYBIT_RATE_LIMITER_V1): shared acquire at P0 BEFORE
         # the durable guard reservation. DEFAULT-OFF ⇒ shared is None and this
         # whole block is skipped (Issue #229 parity). A limiter deny/error is
@@ -1385,6 +1532,8 @@ class BybitClient:
                     "P0", deadline=time.monotonic() + _ORDER_EXECUTION_TIMEOUT_S,
                     logical_request_id=logical_request_id)
             except Exception as _limiter_exc:
+                order_queue_state = "ERROR"
+                _emit_order_queue(None)
                 _record_attempt(
                     telemetry, response=None, endpoint="/v5/order/create",
                     caller=caller, symbol=symbol, interval="", limit=0,
@@ -1397,6 +1546,9 @@ class BybitClient:
                     f"unavailable ({type(_limiter_exc).__name__}) — not sent "
                     "(fail-closed)") from _limiter_exc
             if not grant.granted:
+                order_queue_state = "DENIED"
+                order_queue_wait = getattr(grant, "waited_ms", None)
+                _emit_order_queue(None)
                 _record_attempt(
                     telemetry, response=None, endpoint="/v5/order/create",
                     caller=caller, symbol=symbol, interval="", limit=0,
@@ -1410,6 +1562,10 @@ class BybitClient:
                     f"({grant.result.value}"
                     + (f": {grant.reason}" if grant.reason else "")
                     + ") — not sent (fail-closed)")
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the grant is real from here
+            # on (queue wait measured for it, denial or success alike).
+            order_queue_state = "GRANTED"
+            order_queue_wait = getattr(grant, "waited_ms", None)
 
         if not guard.begin(fingerprint, order_link_id=olink):
             # Phase 4: a guard-blocked duplicate never sends — close the (still
@@ -1418,6 +1574,7 @@ class BybitClient:
             if shared is not None and grant is not None:
                 shared.record_result(grant.grant_id, "P0", "NOT_SENT")
             state, blocking_link = guard.blocking_entry(fingerprint)
+            _emit_order_queue(None)
             raise BybitOrderUncertainError(
                 f"{symbol}: identical {side} {qty} {order_type} order submission "
                 f"blocked — previous identical submission state="
@@ -1439,6 +1596,8 @@ class BybitClient:
         if shared is not None and grant is not None:
             if not shared.prepare_send(grant.grant_id):
                 shared.record_result(grant.grant_id, "P0", "REVOKED")
+                order_queue_state = "REVOKED"
+                _emit_order_queue(None)
                 raise BybitRateLimitError(
                     f"{symbol}: order create limiter grant revoked before send "
                     "(epoch moved) — not sent (fail-closed)")
@@ -1446,6 +1605,7 @@ class BybitClient:
         # ONE non-idempotent HTTP attempt (never retried) wrapped with exactly
         # ONE shared-limiter record_result on EVERY exit (return OR raise).
         limiter_outcome = "ERROR"
+        order_t_send = time.monotonic()
         try:
             payload = self._create_order_attempt(
                 symbol=symbol, body=body, headers=headers, guard=guard,
@@ -1465,6 +1625,13 @@ class BybitClient:
                     logger.warning(  # already happened; accounting is secondary)
                         "%s: shared limiter record_result failed (outcome=%s)",
                         symbol, limiter_outcome)
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): the submission's ONE
+            # gate-level queue record — queue wait vs HTTP vs logical total
+            # stay strictly apart.
+            _emit_order_queue(
+                (time.monotonic() - order_t_send) * 1000
+                if order_t_send is not None else None,
+            )
 
     def _create_order_attempt(self, *, symbol: str, body: str,
                               headers: dict[str, str], guard: Any,

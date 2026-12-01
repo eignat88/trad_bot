@@ -1,0 +1,254 @@
+{
+  "metrics": {
+    "api": {
+      "accounting": {
+        "duplicate_records_same_caller_lid_attempt": 0,
+        "extras_explained_by_duplicates": 0,
+        "extras_explained_by_mixed_ids": 7,
+        "extras_explained_by_retries": 309,
+        "extras_unexplained": 0,
+        "first_attempts": 213125,
+        "http_attempts": 213434,
+        "logical_requests": 213276,
+        "logical_requests_by_source": 213276,
+        "logical_skip_only": 151,
+        "logical_with_both_http_and_skip": 7,
+        "logical_with_http": 213125,
+        "pre_send_skips": 158,
+        "reconciliation_ok": true,
+        "records_minus_logical": 316,
+        "records_total": 213592,
+        "retries": 309
+      },
+      "attempts": 213592,
+      "attempts_per_minute": 218.6,
+      "attempts_per_minute_basis": "observed_span",
+      "by_caller_group": {
+        "me_oos2_v2": {
+          "http_attempts": 88230,
+          "pre_send_skips": 0,
+          "ret_code_10006": 138,
+          "retries": 134
+        },
+        "me_v3": {
+          "http_attempts": 86320,
+          "pre_send_skips": 0,
+          "ret_code_10006": 146,
+          "retries": 141
+        },
+        "scanner": {
+          "http_attempts": 38884,
+          "pre_send_skips": 158,
+          "ret_code_10006": 41,
+          "retries": 34
+        }
+      },
+      "by_endpoint": {
+        "/v5/market/funding/history": 83280,
+        "/v5/market/instruments-info": 194,
+        "/v5/market/kline": 122053,
+        "/v5/market/tickers": 7907
+      },
+      "by_result": {
+        "BYBIT_API_SKIP": 158,
+        "OK": 213109,
+        "RATE_LIMIT": 325
+      },
+      "deny_rate": 0.0007,
+      "duration_ms": {
+        "count": 213434,
+        "max": 5895.0,
+        "p50": 185.0,
+        "p95": 341.0
+      },
+      "http_429": 0,
+      "http_attempts": 213434,
+      "http_attempts_per_minute": 218.44,
+      "limiter_denies": {
+        "by_reason": {
+          "?": 1,
+          "breaker_cooldown_exceeds_deadline": 157
+        },
+        "total": 158
+      },
+      "logical_requests": 213276,
+      "logical_requests_by_source": 213276,
+      "pre_send_skips": 158,
+      "queue_telemetry": {
+        "by_state": {},
+        "http_duration_ms": null,
+        "limiter_disabled_records": 0,
+        "logical_total_ms": null,
+        "queue_wait_ms": null,
+        "queue_wait_ms_denied": null,
+        "records": 0,
+        "retry_backoff_ms": null
+      },
+      "queue_wait_ms": {
+        "count": 60,
+        "max": 28345.0,
+        "p50": 698.0,
+        "p95": 28143.0
+      },
+      "queue_wait_observations": 60,
+      "ret_code_10006": 325,
+      "retries": 309
+    },
+    "label": "before_recon_full",
+    "me": {
+      "me_oos2_v2": {
+        "activation_statuses": {
+          "RUNNING": 3835
+        },
+        "api_errors_total": 4,
+        "cycle_duration_ms": {
+          "count": 3835,
+          "max": 18261.0,
+          "p50": 5160.0,
+          "p95": 6530.0
+        },
+        "cycle_errors": 0,
+        "cycles": 3835,
+        "cycles_with_open_positions": 3835,
+        "db_errors_total": 0,
+        "exit_evaluation_coverage": null,
+        "exit_evaluation_deferred": 0,
+        "exit_evaluation_failures": 0,
+        "exit_evaluation_note": "coverage = sum(exit_evaluated_positions) / sum(exit_expected_positions); a cycle without BOTH counters contributes nothing; failures/deferred are accounted apart",
+        "exit_evaluation_source": "absent",
+        "exits_total": 5,
+        "freshness_by_kind": {},
+        "freshness_evidence": "structural_zero_only",
+        "funding_pending": {
+          "last": 0,
+          "max": 0
+        },
+        "market_data_age_coverage": {
+          "all_zero": true,
+          "measured": 3835,
+          "unmeasured": 0,
+          "unmeasured_absent": 0,
+          "unmeasured_null": 0
+        },
+        "market_data_age_ms": {
+          "count": 3835,
+          "max": 0.0,
+          "p50": 0.0,
+          "p95": 0.0
+        },
+        "market_data_status_formats": {
+          "flat": 3835
+        },
+        "market_data_statuses": {
+          "OK": 43352
+        },
+        "open_positions_max": 12,
+        "price_freshness_age_ms": null,
+        "price_freshness_coverage": {
+          "measured": 0,
+          "unmeasured": 0
+        },
+        "protocol_fingerprints": {
+          "6b091805b0a77fb0c241a9dc7275f7627f2ceebf421f64adc214635d534edbc7": 3835
+        }
+      },
+      "me_v3": {
+        "activation_statuses": {
+          "RUNNING": 3879
+        },
+        "api_errors_total": 4,
+        "cycle_duration_ms": {
+          "count": 3879,
+          "max": 19430.0,
+          "p50": 5019.0,
+          "p95": 6478.0
+        },
+        "cycle_errors": 0,
+        "cycles": 3879,
+        "cycles_with_open_positions": 3879,
+        "db_errors_total": 0,
+        "exit_evaluation_coverage": null,
+        "exit_evaluation_deferred": 0,
+        "exit_evaluation_failures": 0,
+        "exit_evaluation_note": "coverage = sum(exit_evaluated_positions) / sum(exit_expected_positions); a cycle without BOTH counters contributes nothing; failures/deferred are accounted apart",
+        "exit_evaluation_source": "absent",
+        "exits_total": 6,
+        "freshness_by_kind": {},
+        "freshness_evidence": "structural_zero_only",
+        "funding_pending": {
+          "last": 0,
+          "max": 0
+        },
+        "market_data_age_coverage": {
+          "all_zero": true,
+          "measured": 3879,
+          "unmeasured": 0,
+          "unmeasured_absent": 0,
+          "unmeasured_null": 0
+        },
+        "market_data_age_ms": {
+          "count": 3879,
+          "max": 0.0,
+          "p50": 0.0,
+          "p95": 0.0
+        },
+        "market_data_status_formats": {
+          "flat": 3879
+        },
+        "market_data_statuses": {
+          "OK": 42357
+        },
+        "open_positions_max": 12,
+        "price_freshness_age_ms": null,
+        "price_freshness_coverage": {
+          "measured": 0,
+          "unmeasured": 0
+        },
+        "protocol_fingerprints": {
+          "c10eb00f2777c2ca9b42d465ccbad4dc7908d86676b678fddcff5722f6f80aa4": 3879
+        }
+      }
+    },
+    "scanner": {
+      "completion_status": {
+        "COMPLETE": 184,
+        "PARTIAL": 11
+      },
+      "cycle_total_s": {
+        "count": 195,
+        "max": 106.56,
+        "p50": 23.85,
+        "p95": 43.73
+      },
+      "cycles": 195,
+      "failed_total": 0,
+      "incomplete_cycles": 11,
+      "limiter_pre_send_skip_total": 158,
+      "rate_limit_response_total": 0,
+      "scan_s": {
+        "count": 195,
+        "max": 106.51,
+        "p50": 23.81,
+        "p95": 43.69
+      },
+      "skipped_per_cycle_avg": 0.81,
+      "skipped_total": 158
+    },
+    "window": {
+      "coverage_complete": false,
+      "coverage_ratio": 0.6785,
+      "first_ts": "2026-11-30T17:28:24+0000",
+      "hole_threshold_s": 600.0,
+      "holes": [],
+      "incomplete_reasons": [
+        "observed_span_shorter_than_requested"
+      ],
+      "last_ts": "2026-12-01T09:45:29+0000",
+      "max_gap_s": 12.0,
+      "observed_min": 977.08,
+      "requested_min": 1440.0,
+      "timestamped_lines": 238089
+    },
+    "window_min": 1440.0
+  }
+}

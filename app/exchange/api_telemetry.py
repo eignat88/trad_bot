@@ -650,6 +650,68 @@ class ApiTelemetry:
                 *base, *suffix,
             )
 
+    def record_queue_telemetry(
+        self,
+        *,
+        logical_request_id: str,
+        attempt_index: int,
+        caller: str,
+        endpoint: str,
+        queue_state: str,
+        queue_wait_ms: float | None,
+        http_duration_ms: float | None,
+        retry_backoff_ms: float | None,
+        logical_total_ms: float | None,
+        limiter_result: str = "",
+        limiter_reason: str = "",
+    ) -> None:
+        """Emit one ``BYBIT_QUEUE_TELEMETRY`` record (Issue #340 / 4.3).
+
+        A SEPARATE record type — the legacy ``BYBIT_API_CALL`` prefixes and
+        fields stay byte-compatible.  The four phase durations are kept
+        strictly apart per attempt:
+
+        * ``queue_wait_ms``      — the SHARED limiter wait only (grants,
+          denials and revoked grants alike).  ``None`` is emitted as
+          ``null`` and means UNMEASURED: an explicit ``queue_state=
+          DISABLED`` (limiter off) is never mixed with a zero-wait grant;
+        * ``http_duration_ms``   — the HTTP attempt alone (queue wait and
+          backoff excluded; ``null`` when no HTTP attempt left);
+        * ``retry_backoff_ms``   — the backoff slept BEFORE this attempt;
+        * ``logical_total_ms``   — the whole logical request so far.
+
+        Every free-form value is escaped via :func:`_sanitize`.  Fail-open
+        by contract: never raises into the request path.
+        """
+        try:
+            line = (
+                "BYBIT_QUEUE_TELEMETRY telemetry_v=1"
+                " logical_request_id=%s attempt_index=%d caller=%s endpoint=%s"
+                " queue_state=%s queue_wait_ms=%s http_duration_ms=%s"
+                " retry_backoff_ms=%s logical_total_ms=%s"
+                " limiter_result=%s limiter_reason=%s"
+            )
+            args = (
+                _sanitize(logical_request_id or _NONE, escape_spaces=True),
+                int(attempt_index),
+                _sanitize(caller, escape_spaces=True),
+                _sanitize(endpoint, escape_spaces=True),
+                _sanitize(queue_state or _NONE, escape_spaces=True),
+                _fmt_opt(None if queue_wait_ms is None
+                         else round(float(queue_wait_ms))),
+                _fmt_opt(None if http_duration_ms is None
+                         else round(float(http_duration_ms))),
+                _fmt_opt(None if retry_backoff_ms is None
+                         else round(float(retry_backoff_ms))),
+                _fmt_opt(None if logical_total_ms is None
+                         else round(float(logical_total_ms))),
+                _sanitize(_fmt_opt(limiter_result or None), escape_spaces=True),
+                _sanitize(_fmt_opt(limiter_reason or None), escape_spaces=True),
+            )
+            logger.info(line, *args)
+        except Exception:  # pragma: no cover - telemetry is fail-open
+            pass
+
     def end_cycle(self) -> CycleSummary:
         with self._lock:
             elapsed = time.monotonic() - self._cycle_start

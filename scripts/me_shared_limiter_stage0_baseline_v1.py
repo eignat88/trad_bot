@@ -95,6 +95,13 @@ _RE_STATUS = re.compile(r"status_code=(?P<code>-?\d+)")
 _RE_SKIP = re.compile(
     r"limiter=(?P<limiter>\S+)(?: reason=(?P<reason>\S+))?"
     r"(?: queue_wait_ms=(?P<wait>\d+))?")
+# ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): per-attempt queue-phase record
+_RE_QUEUE = re.compile(
+    r"BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=(?P<lid>\S+) "
+    r"attempt_index=(?P<idx>\d+) caller=(?P<caller>\S+) "
+    r"endpoint=(?P<endpoint>\S+) queue_state=(?P<state>\S+) "
+    r"queue_wait_ms=(?P<wait>\S+) http_duration_ms=(?P<http>\S+) "
+    r"retry_backoff_ms=(?P<backoff>\S+) logical_total_ms=(?P<total>\S+)")
 _RE_ME_CYCLE = re.compile(
     r"me inverse short (?P<svc>v3|oos2 v2) runtime cycle: (?P<body>\{.*)")
 _RE_SCANNER_DONE = re.compile(
@@ -208,8 +215,11 @@ CRITERIA: list[dict[str, Any]] = [
     {"id": "limiter_queue_wait_p95_ms", "needs_before": False,
      "direction": "lower", "absolute_max": 3000.0,
      "rule": ("after <= 3000; NO_DATA when no queue wait was observed "
-              "(absence of observations is not PASS)"),
-     "get": lambda m: _get(m, "api", "queue_wait_ms", "p95")},
+              "(absence of observations is not PASS) and when the limiter "
+              "was DISABLED; measured as the WORST of the full wait "
+              "distribution, the denial-only distribution and the legacy "
+              "skip-line distribution (never weakened by grant waits)"),
+     "get": lambda m: _queue_p95(m)},
     {"id": "ret_code_10006_count", "needs_before": True,
      "direction": "lower",
      "rule": "after <= before (no NEW rate limits)",
@@ -248,15 +258,55 @@ def _freshness_p95(m: dict) -> Any:
     A service whose window contains any cycle without an age measurement
     (``market_data_age_ms: null`` or absent) contributes nothing: partial
     measurement must not masquerade as a PASS on freshness.
+
+    ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.2): a window whose ONLY evidence
+    is a same-``now`` structural zero is NOT standalone proof of freshness
+    and contributes NO_DATA instead of a fake 0 — real evidence is an
+    independent source-event age (``market_data_freshness``) or at least
+    one NON-zero measured age.  Stale data (large event/fetch age) can
+    never be classified as fresh: it stays in the distribution and fails
+    the threshold.
     """
     values: list[float] = []
     for svc in _me_services(m):
+        evidence = _get(m, "me", svc, "freshness_evidence")
+        if evidence in ("absent", "structural_zero_only"):
+            continue  # never a standalone PASS
+        fresh = _get(m, "me", svc, "price_freshness_age_ms")
+        fresh_cov = _get(m, "me", svc, "price_freshness_coverage") or {}
+        if isinstance(fresh, dict) and fresh.get("count"):
+            # new provenance (4.2): max(fetch, event) per cycle — partial
+            # windows (any unmeasured cycle) contribute nothing
+            if fresh_cov.get("measured") and not fresh_cov.get("unmeasured"):
+                values.append(float(fresh["p95"]))
+            continue
         coverage = _get(m, "me", svc, "market_data_age_coverage") or {}
         if coverage.get("measured", 0) and not coverage.get("unmeasured", 0):
             p95 = _get(m, "me", svc, "market_data_age_ms", "p95")
             if isinstance(p95, (int, float)):
                 values.append(float(p95))
     return max(values) if values else None
+
+
+def _queue_p95(m: dict) -> Any:
+    """Queue-wait p95 — strictly non-weakening (Issue #340 / 4.3).
+
+    When ``BYBIT_QUEUE_TELEMETRY`` is present the metric is the WORSE of
+    the full measured-wait distribution, the denial-only distribution and
+    the legacy skip-line distribution — so adding grant-wait observations
+    can never HIDE a denial tail (the legacy population measured denials
+    only).  Old logs keep their exact legacy value; a window whose limiter
+    was DISABLED throughout reports NO_DATA, never a fake zero.
+    """
+    q = _get(m, "api", "queue_telemetry") or {}
+    candidates = [
+        v for v in (
+            (q.get("queue_wait_ms") or {}).get("p95"),
+            (q.get("queue_wait_ms_denied") or {}).get("p95"),
+            _get(m, "api", "queue_wait_ms", "p95"),
+        ) if isinstance(v, (int, float))
+    ]
+    return max(candidates) if candidates else None
 
 
 def _me_services(m: dict) -> list[str]:
@@ -316,6 +366,17 @@ def collect(lines, window_min: float | None = None,
     durations: list[float] = []
     waits: list[float] = []
     logical_ids: set[str] = set()
+    # 4.4 source-identity accounting: (caller, lid) pairs and per-record
+    # dedup keys (caller, lid, attempt_index) for the reconciliation block.
+    logical_sources: set[tuple[str, str]] = set()
+    logical_records: dict[str, dict[str, int]] = {}
+    dup_keys: dict[tuple[str, str, str], int] = {}
+    # 4.3 queue-phase telemetry (BYBIT_QUEUE_TELEMETRY)
+    queue: dict[str, Any] = {
+        "records": 0, "by_state": {},
+        "_waits": [], "_waits_denied": [], "_http": [], "_backoff": [],
+        "_logical_total": [],
+    }
     me: dict[str, dict[str, Any]] = {}
     scanner: dict[str, Any] = {
         "cycles": 0, "incomplete_cycles": 0, "failed_total": 0,
@@ -337,6 +398,15 @@ def collect(lines, window_min: float | None = None,
 
     def _api_scope_ok(caller: str) -> bool:
         return not api_scope or _caller_group(caller) in api_scope
+
+    def _qnum(raw: str) -> float | None:
+        """``none`` (unmeasured) -> None; anything else -> float (None on junk)."""
+        if raw == "none":
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
 
     for raw_line in lines:
         line = raw_line.replace("\\x3d", "=").rstrip("\n")
@@ -372,13 +442,29 @@ def collect(lines, window_min: float | None = None,
                 "http_attempts": 0, "pre_send_skips": 0, "retries": 0,
                 "ret_code_10006": 0})
             api["by_result"][result] = api["by_result"].get(result, 0) + 1
+            # 4.4 identity accounting: one logical_request_id may legitimately
+            # carry several RECORDS (retries, or a skip line sharing the id of
+            # a later HTTP attempt) — the reconciliation block below keeps the
+            # global id count and the (caller, id) source count APART and
+            # classifies every extra record instead of hiding it.
+            lid_m = _RE_LOGICAL.search(line)
+            lid = lid_m.group("lid") if lid_m else ""
+            idx_m = _RE_RETRIES.search(line)
+            idx = int(idx_m.group("idx")) if idx_m else 1
+            if lid:
+                logical_ids.add(lid)
+                logical_sources.add((caller, lid))
+                # a duplicate is the SAME (caller, id, attempt_index, kind)
+                # recorded twice — a skip and an HTTP record of one attempt
+                # slot are different records, not duplicates
+                rec_key = (caller, lid, str(idx), "skip" if is_skip else "http")
+                dup_keys[rec_key] = dup_keys.get(rec_key, 0) + 1
+                info = logical_records.setdefault(lid, {"http": 0, "skip": 0})
+                info["skip" if is_skip else "http"] += 1
             if is_skip:
                 api["pre_send_skips"] += 1
                 group["pre_send_skips"] += 1
                 api["limiter_denies"]["total"] += 1
-                lid = _RE_LOGICAL.search(line)
-                if lid:
-                    logical_ids.add(lid.group("lid"))
                 skip = _RE_SKIP.search(line)
                 reason = (skip.group("reason") or "?") if skip else "?"
                 by_reason = api["limiter_denies"]["by_reason"]
@@ -391,11 +477,7 @@ def collect(lines, window_min: float | None = None,
                 api["by_endpoint"][endpoint] = \
                     api["by_endpoint"].get(endpoint, 0) + 1
                 durations.append(float(match.group("duration")))
-                lid = _RE_LOGICAL.search(line)
-                if lid:
-                    logical_ids.add(lid.group("lid"))
-                retry = _RE_RETRIES.search(line)
-                if retry and int(retry.group("idx")) > 1:
+                if idx > 1:
                     api["retries"] += 1
                     group["retries"] += 1
                 if "ret_code=10006" in line:
@@ -404,6 +486,29 @@ def collect(lines, window_min: float | None = None,
                 status = _RE_STATUS.search(line)
                 if status and status.group("code") == "429":
                     api["http_429"] += 1
+            continue
+
+        # 4.3 queue-phase record (BYBIT_QUEUE_TELEMETRY) — kept strictly
+        # apart from the attempt records above.
+        match = _RE_QUEUE.search(line)
+        if match:
+            state = match.group("state")
+            queue["records"] += 1
+            queue["by_state"][state] = queue["by_state"].get(state, 0) + 1
+            wait = _qnum(match.group("wait"))
+            if wait is not None:
+                queue["_waits"].append(wait)
+                if state in ("DENIED", "REVOKED"):
+                    queue["_waits_denied"].append(wait)
+            http_ms = _qnum(match.group("http"))
+            if http_ms is not None:
+                queue["_http"].append(http_ms)
+            backoff = _qnum(match.group("backoff"))
+            if backoff is not None:
+                queue["_backoff"].append(backoff)
+            total = _qnum(match.group("total"))
+            if total is not None:
+                queue["_logical_total"].append(total)
             continue
 
         match = _RE_ME_CYCLE.search(line)
@@ -425,13 +530,76 @@ def collect(lines, window_min: float | None = None,
                 "_age_measured": 0, "_age_unmeasured": 0,
                 "_age_unmeasured_null": 0, "_age_unmeasured_absent": 0,
                 "_eval_num": 0, "_eval_den": 0, "_eval_counter": False,
+                "_eval_failures": 0, "_eval_deferred": 0,
+                "_freshness": {}, "_freshness_age": [],
+                "_freshness_event_cycles": 0,
+                "_freshness_measured": 0, "_freshness_unmeasured": 0,
             })
             slot["cycles"] += 1
 
             value = record.get("cycle_duration_ms")
             if isinstance(value, (int, float)):
                 slot["_durations"].append(float(value))
-            if "market_data_age_ms" not in record:
+            # 4.2 freshness split (ME_RUNTIME_TELEMETRY_EXTENSION_V1): the
+            # price criterion age comes from the separated provenance when
+            # present — max(fetch age, source-QUOTE-event age) per cycle —
+            # and the legacy ``market_data_age_ms`` is only a FALLBACK (never
+            # counted twice).  Closed-candle and funding ages are accounted
+            # SEPARATELY (their periodicity differs) and never gate the
+            # price threshold.
+            freshness = record.get("market_data_freshness")
+            price_age_value: float | None = None
+            if isinstance(freshness, dict) and freshness:
+                for kind in ("price", "bar", "funding"):
+                    block = freshness.get(kind)
+                    if not isinstance(block, dict):
+                        continue
+                    bucket = slot["_freshness"].setdefault(kind, {
+                        "_fetch": [], "_event": [], "_residency": [],
+                        "cycles_measured": 0, "structural_zero_only": 0,
+                    })
+                    fetch_max = block.get("fetch_age_ms_max")
+                    event_max = block.get("event_age_ms_max")
+                    resid_max = block.get("cache_residency_ms_max")
+                    measured = False
+                    if isinstance(fetch_max, (int, float)) \
+                            and not isinstance(fetch_max, bool):
+                        bucket["_fetch"].append(float(fetch_max))
+                        measured = True
+                    if isinstance(event_max, (int, float)) \
+                            and not isinstance(event_max, bool):
+                        bucket["_event"].append(float(event_max))
+                        measured = True
+                    if isinstance(resid_max, (int, float)) \
+                            and not isinstance(resid_max, bool):
+                        bucket["_residency"].append(float(resid_max))
+                    if measured:
+                        bucket["cycles_measured"] += 1
+                    if block.get("structural_zero_only"):
+                        bucket["structural_zero_only"] += 1
+                price_block = freshness.get("price")
+                if isinstance(price_block, dict):
+                    p_fetch = price_block.get("fetch_age_ms_max")
+                    p_event = price_block.get("event_age_ms_max")
+                    values = [
+                        float(v) for v in (p_fetch, p_event)
+                        if isinstance(v, (int, float))
+                        and not isinstance(v, bool)]
+                    if values:
+                        price_age_value = max(values)
+                        slot["_freshness_age"].append(price_age_value)
+                        # REAL evidence: an independent source-event clock
+                        # (quote timestamp) or a NON-zero measurement.  A
+                        # same-``now`` structural zero alone proves nothing.
+                        if p_event is not None or any(v > 0 for v in values):
+                            slot["_freshness_event_cycles"] += 1
+
+            if price_age_value is not None:
+                slot["_freshness_measured"] += 1
+            elif isinstance(freshness, dict) and freshness:
+                # new format but the price age is unmeasurable this cycle
+                slot["_freshness_unmeasured"] += 1
+            elif "market_data_age_ms" not in record:
                 slot["_age_unmeasured"] += 1
                 slot["_age_unmeasured_absent"] += 1
             else:
@@ -463,13 +631,26 @@ def collect(lines, window_min: float | None = None,
                 formats = slot["market_data_status_formats"]
                 formats[tag] = formats.get(tag, 0) + 1
 
-            # authoritative per-position exit evaluation (R2): use ONLY an
-            # explicit counter; absence -> coverage stays None (NO_DATA)
+            # authoritative per-position exit evaluation (R2 / Issue #340
+            # 4.1): the EXPECTED set fixed immediately before the exit check
+            # is the ONLY admissible denominator — never open_positions (an
+            # in-cycle close/open distorts it) and never cycle-error absence.
+            # evaluated > expected can only come from a malformed record and
+            # is clamped per cycle (a position counts AT MOST once).
             evaluated = record.get("exit_evaluated_positions")
-            if isinstance(evaluated, int) and not isinstance(evaluated, bool):
+            expected = record.get("exit_expected_positions")
+            if (isinstance(evaluated, int) and not isinstance(evaluated, bool)
+                    and isinstance(expected, int)
+                    and not isinstance(expected, bool)):
                 slot["_eval_counter"] = True
-                slot["_eval_num"] += evaluated
-                slot["_eval_den"] += open_positions
+                slot["_eval_num"] += min(evaluated, expected)
+                slot["_eval_den"] += expected
+                failures = record.get("exit_evaluation_failures")
+                if isinstance(failures, int) and not isinstance(failures, bool):
+                    slot["_eval_failures"] += failures
+                deferred = record.get("exit_evaluation_deferred_positions")
+                if isinstance(deferred, int) and not isinstance(deferred, bool):
+                    slot["_eval_deferred"] += deferred
 
             fingerprint = record.get("protocol_fingerprint")
             if fingerprint:
@@ -542,6 +723,52 @@ def collect(lines, window_min: float | None = None,
     api["duration_ms"] = _pct(durations)          # HTTP attempts only
     api["queue_wait_ms"] = _pct(waits)            # observed on skip lines
     api["queue_wait_observations"] = len(waits)
+
+    # 4.3 queue-phase roll-up (BYBIT_QUEUE_TELEMETRY) — kept strictly apart
+    # from the legacy skip-line distribution above.
+    qt_waits = queue.pop("_waits")
+    qt_denied = queue.pop("_waits_denied")
+    queue["queue_wait_ms"] = _pct(qt_waits)
+    queue["queue_wait_ms_denied"] = _pct(qt_denied)
+    queue["http_duration_ms"] = _pct(queue.pop("_http"))
+    queue["retry_backoff_ms"] = _pct(queue.pop("_backoff"))
+    queue["logical_total_ms"] = _pct(queue.pop("_logical_total"))
+    queue["limiter_disabled_records"] = queue["by_state"].get("DISABLED", 0)
+    api["queue_telemetry"] = queue
+
+    # 4.4 accounting reconciliation: every record is classified instead of
+    # silently absorbed — records = http (+ retries) + pre-send skips, and
+    # records minus distinct logical ids is explained item by item.
+    dup_records = sum(n - 1 for n in dup_keys.values() if n > 1)
+    logical_http = sum(1 for v in logical_records.values() if v["http"])
+    logical_skip_only = sum(
+        1 for v in logical_records.values() if v["skip"] and not v["http"])
+    logical_both = sum(
+        1 for v in logical_records.values() if v["skip"] and v["http"])
+    records_total = api["http_attempts"] + api["pre_send_skips"]
+    api["logical_requests_by_source"] = len(logical_sources)
+    api["accounting"] = {
+        "records_total": records_total,
+        "http_attempts": api["http_attempts"],
+        "first_attempts": api["http_attempts"] - api["retries"],
+        "retries": api["retries"],
+        "pre_send_skips": api["pre_send_skips"],
+        "logical_requests": len(logical_ids),
+        "logical_requests_by_source": len(logical_sources),
+        "logical_with_http": logical_http,
+        "logical_skip_only": logical_skip_only,
+        "logical_with_both_http_and_skip": logical_both,
+        "duplicate_records_same_caller_lid_attempt": dup_records,
+        "records_minus_logical": records_total - len(logical_ids),
+        "extras_explained_by_retries": api["retries"],
+        "extras_explained_by_mixed_ids": logical_both,
+        "extras_explained_by_duplicates": dup_records,
+        "extras_unexplained": (
+            records_total - len(logical_ids)
+            - api["retries"] - logical_both - dup_records),
+    }
+    api["accounting"]["reconciliation_ok"] = (
+        api["accounting"]["extras_unexplained"] == 0)
     denies = api["pre_send_skips"]
     demand = api["attempts"]
     api["deny_rate"] = round(denies / demand, 4) if demand else None
@@ -578,19 +805,58 @@ def collect(lines, window_min: float | None = None,
             "all_zero": bool(
                 measured and (slot["market_data_age_ms"] or {}).get("max") == 0),
         }
-        # R2: coverage ONLY from an authoritative counter
+        # R2 / 4.1: coverage ONLY from authoritative counters (the EXPECTED
+        # set as denominator); failures/deferred surfaced separately.
         eval_counter = slot.pop("_eval_counter")
         eval_num = slot.pop("_eval_num")
         eval_den = slot.pop("_eval_den")
+        eval_failures = slot.pop("_eval_failures")
+        eval_deferred = slot.pop("_eval_deferred")
         if eval_counter and eval_den > 0:
             slot["exit_evaluation_coverage"] = round(eval_num / eval_den, 4)
-            slot["exit_evaluation_source"] = "exit_evaluated_positions"
+            slot["exit_evaluation_source"] = "exit_expected_positions"
         else:
             slot["exit_evaluation_coverage"] = None
             slot["exit_evaluation_source"] = "absent"
+        slot["exit_evaluation_failures"] = eval_failures
+        slot["exit_evaluation_deferred"] = eval_deferred
         slot["exit_evaluation_note"] = (
-            "no authoritative per-position counter in runtime telemetry; "
-            "exits/exit_reasons report FIRED exits only; coverage is NO_DATA")
+            "coverage = sum(exit_evaluated_positions) / "
+            "sum(exit_expected_positions); a cycle without BOTH counters "
+            "contributes nothing; failures/deferred are accounted apart")
+        # 4.2 freshness roll-up (per kind; the price ages were already
+        # folded into the criterion list above)
+        fresh_age = slot.pop("_freshness_age")
+        fresh_blocks = slot.pop("_freshness")
+        fresh_event_cycles = slot.pop("_freshness_event_cycles")
+        slot["price_freshness_age_ms"] = _pct(fresh_age)
+        slot["price_freshness_coverage"] = {
+            "measured": slot.pop("_freshness_measured"),
+            "unmeasured": slot.pop("_freshness_unmeasured"),
+        }
+        slot["freshness_by_kind"] = {
+            kind: {
+                "fetch_age_ms": _pct(b.pop("_fetch")),
+                "event_age_ms": _pct(b.pop("_event")),
+                "cache_residency_ms": _pct(b.pop("_residency")),
+                **b,
+            }
+            for kind, b in sorted(fresh_blocks.items())
+        }
+        if fresh_event_cycles:
+            slot["freshness_evidence"] = "source_event_time"
+        elif fresh_age:
+            slot["freshness_evidence"] = (
+                "structural_zero_only"
+                if all(v == 0 for v in fresh_age) else "fetch_age_only")
+        else:
+            ages = slot.get("market_data_age_ms") or {}
+            if ages.get("count"):
+                slot["freshness_evidence"] = (
+                    "structural_zero_only"
+                    if ages.get("max") == 0 else "fetch_age_only")
+            else:
+                slot["freshness_evidence"] = "absent"
 
     scanner["cycle_total_s"] = _pct(totals)
     scanner["scan_s"] = _pct(scans)

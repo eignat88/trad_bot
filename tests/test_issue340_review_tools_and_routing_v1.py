@@ -296,10 +296,58 @@ ALL_NULL_LOG = """\
 2026-11-30T15:26:59+0000 trad-bot-01 trad-bot-me-inverse-short-oos2-v2-runtime[1]: 2026-11-30 15:26:59,050 [INFO] __main__: me inverse short oos2 v2 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1500, "cycle_errors": 0, "market_data_age_ms": null, "market_data_statuses": {}, "open_positions": 12, "exit_reasons": [], "exits": 0}
 """
 
-# future telemetry shape (per the extension proposal): an authoritative
-# per-position exit-evaluation counter
+# future telemetry shape (ME_RUNTIME_TELEMETRY_EXTENSION_V1): authoritative
+# per-position exit-evaluation counters — expected set as denominator
 COUNTER_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 12, "exit_evaluation_failures": 0, "exit_evaluation_deferred_positions": 0, "exit_reasons": [], "exits": 0}
+"""
+
+# 11 of 12 positions evaluated -> the coverage criterion must NOT pass
+EXIT_PARTIAL_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 11, "exit_evaluation_failures": 0, "exit_evaluation_deferred_positions": 1, "exit_reasons": [], "exits": 0}
+"""
+
+# evaluated WITHOUT the authoritative expected set: NO_DATA, never a pass
+EXIT_NO_EXPECTED_LOG = """\
 2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_evaluated_positions": 12, "exit_reasons": [], "exits": 0}
+"""
+
+# a malformed/re-checked cycle claiming evaluated > expected: clamped once
+EXIT_RECHECK_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 14, "exit_evaluation_failures": 1, "exit_evaluation_deferred_positions": 2, "exit_reasons": [], "exits": 0}
+"""
+
+# Issue #340 / 4.2 freshness split: stale source-event age is measured and
+# must never be classified as fresh
+FRESHNESS_STALE_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 10, "market_data_freshness": {"price": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 10, "event_age_ms_max": 45000, "cache_residency_ms_max": 0, "structural_zero_only": false}, "bar": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 3, "event_age_ms_max": 12000, "cache_residency_ms_max": 0, "structural_zero_only": false}, "funding": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 40, "event_age_ms_max": 900, "cache_residency_ms_max": 0, "structural_zero_only": false}}, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 12, "exit_evaluation_failures": 0, "exit_evaluation_deferred_positions": 0, "exit_reasons": [], "exits": 0}
+"""
+
+# healthy freshness: real source-event evidence near the decision time
+FRESHNESS_EVENT_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 30, "market_data_freshness": {"price": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 5, "event_age_ms_max": 30, "cache_residency_ms_max": 0, "structural_zero_only": false}, "bar": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 3, "event_age_ms_max": 4000, "cache_residency_ms_max": 0, "structural_zero_only": false}, "funding": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "cache_served": 0, "fetch_age_ms_max": 40, "event_age_ms_max": 900, "cache_residency_ms_max": 0, "structural_zero_only": false}}, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 12, "exit_evaluation_failures": 0, "exit_evaluation_deferred_positions": 0, "exit_reasons": [], "exits": 0}
+"""
+
+# Issue #340 / 4.3 queue telemetry: successful grants AND a denial, with the
+# four phase durations kept strictly apart
+QUEUE_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] bybit_api_telemetry: BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=q1 attempt_index=1 caller=app/paper/me_long_v2_inverse_short_v3/market_data.py endpoint=/v5/market/tickers queue_state=GRANTED queue_wait_ms=5 http_duration_ms=120 retry_backoff_ms=0 logical_total_ms=130 limiter_result=none limiter_reason=none
+2026-11-30T15:26:49+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:49,050 [INFO] bybit_api_telemetry: BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=q2 attempt_index=1 caller=app/paper/me_long_v2_inverse_short_v3/market_data.py endpoint=/v5/market/kline queue_state=GRANTED queue_wait_ms=8 http_duration_ms=200 retry_backoff_ms=0 logical_total_ms=215 limiter_result=none limiter_reason=none
+2026-11-30T15:26:50+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:50,050 [WARNING] bybit_api_telemetry: BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=q3 attempt_index=2 caller=app/paper/me_long_v2_inverse_short_v3/market_data.py endpoint=/v5/market/kline queue_state=DENIED queue_wait_ms=28000 http_duration_ms=none retry_backoff_ms=500 logical_total_ms=28600 limiter_result=BREAKER_OPEN limiter_reason=cooldown
+"""
+
+# limiter explicitly DISABLED: never mixed with zero-wait grants
+QUEUE_DISABLED_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] bybit_api_telemetry: BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=d1 attempt_index=1 caller=app/paper/me_long_v2_inverse_short_v3/market_data.py endpoint=/v5/market/tickers queue_state=DISABLED queue_wait_ms=none http_duration_ms=110 retry_backoff_ms=0 logical_total_ms=115 limiter_result=none limiter_reason=none
+"""
+
+# Issue #340 / 4.4 identity accounting: one logical id shared by a skip and
+# an HTTP record, one duplicate record, one retry
+DEDUP_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-01 scanner_runner.py[1]: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/x.py symbol=BTCUSDT interval=5 limit=200 duration_ms=100.0 result=BYBIT_API_SKIP retMsg=limiter=GLOBAL_BYBIT_RATE_LIMITER_V1 reason=BREAKER_OPEN queue_wait_ms=250 telemetry_v=1 logical_request_id=aa attempt_index=1 total_attempts=3 method=GET status_code=0 status_code_source=no_response ret_code=none retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:26:49+0000 trad-bot-01 trad-bot-01 scanner_runner.py[1]: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/x.py symbol=BTCUSDT interval=5 limit=200 duration_ms=100.0 result=BYBIT_API_SKIP retMsg=limiter=GLOBAL_BYBIT_RATE_LIMITER_V1 reason=BREAKER_OPEN queue_wait_ms=250 telemetry_v=1 logical_request_id=aa attempt_index=1 total_attempts=3 method=GET status_code=0 status_code_source=no_response ret_code=none retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:26:50+0000 trad-bot-01 trad-bot-01 scanner_runner.py[1]: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/x.py symbol=BTCUSDT interval=5 limit=200 duration_ms=200.0 result=OK telemetry_v=1 logical_request_id=aa attempt_index=1 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=0 retry_reason=none bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
+2026-11-30T15:26:51+0000 trad-bot-01 trad-bot-01 scanner_runner.py[1]: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/y.py symbol=BTCUSDT interval=5 limit=200 duration_ms=150.0 result=OK telemetry_v=1 logical_request_id=aa attempt_index=2 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=0 retry_reason=timeout bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
 """
 
 
@@ -409,11 +457,38 @@ def test_exit_evaluation_coverage_requires_authoritative_counter():
     row = {r["id"]: r for r in results}["me_exit_evaluation_coverage"]
     assert row["status"] == "NO_DATA"              # never a silent pass
 
-    # the future counter shape is honoured when present
+    # evaluated WITHOUT the authoritative expected denominator -> NO_DATA
+    no_expected = tool.collect(EXIT_NO_EXPECTED_LOG.splitlines(), window_min=60.0)
+    assert no_expected["me"]["me_v3"]["exit_evaluation_coverage"] is None
+    row = {r["id"]: r for r in tool.evaluate(no_expected, no_expected)}[
+        "me_exit_evaluation_coverage"]
+    assert row["status"] == "NO_DATA"
+
+    # the authoritative shape (12 open -> 12/12) passes the criterion
     counter = tool.collect(COUNTER_LOG.splitlines(), window_min=60.0)
     v3 = counter["me"]["me_v3"]
     assert v3["exit_evaluation_coverage"] == 1.0
-    assert v3["exit_evaluation_source"] == "exit_evaluated_positions"
+    assert v3["exit_evaluation_source"] == "exit_expected_positions"
+    row = {r["id"]: r for r in tool.evaluate(counter, counter)}[
+        "me_exit_evaluation_coverage"]
+    assert row["status"] == "PASS"
+
+    # 11 of 12 must NOT pass — and deferred/failures are accounted apart
+    partial = tool.collect(EXIT_PARTIAL_LOG.splitlines(), window_min=60.0)
+    v3 = partial["me"]["me_v3"]
+    assert v3["exit_evaluation_coverage"] == round(11 / 12, 4)
+    assert v3["exit_evaluation_deferred"] == 1
+    row = {r["id"]: r for r in tool.evaluate(partial, partial)}[
+        "me_exit_evaluation_coverage"]
+    assert row["status"] == "FAIL"
+
+    # re-check of a position never inflates coverage: evaluated > expected
+    # is clamped to the expected set (each position counts AT MOST once)
+    recheck = tool.collect(EXIT_RECHECK_LOG.splitlines(), window_min=60.0)
+    v3 = recheck["me"]["me_v3"]
+    assert v3["exit_evaluation_coverage"] == 1.0   # 12 clamped, not 14/12
+    assert v3["exit_evaluation_failures"] == 1
+    assert v3["exit_evaluation_deferred"] == 2
 
 
 def test_window_coverage_detects_holes_and_uses_observed_span():
@@ -448,8 +523,11 @@ def test_freshness_distinguishes_measured_zero_from_absent():
         "measured": 2, "unmeasured": 1, "unmeasured_null": 1,
         "unmeasured_absent": 0, "all_zero": True}
     assert v3["market_data_age_ms"]["count"] == 2
-    # v3 has an unmeasured cycle -> excluded from freshness; oos2 measured
-    assert tool._freshness_p95(metrics) == 0.0
+    # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.2): a window whose ONLY evidence
+    # is a same-``now`` structural zero is NOT standalone proof of freshness
+    # -> NO_DATA instead of a fake 0
+    assert v3["freshness_evidence"] == "structural_zero_only"
+    assert tool._freshness_p95(metrics) is None
 
     # fully unmeasured windows can never PASS freshness
     nulls = tool.collect(ALL_NULL_LOG.splitlines(), window_min=60.0)
@@ -457,6 +535,97 @@ def test_freshness_distinguishes_measured_zero_from_absent():
     results = tool.evaluate(nulls, nulls)
     row = {r["id"]: r for r in results}["me_price_bar_age_p95_ms"]
     assert row["status"] == "NO_DATA"
+
+    # a structural-zero legacy window is NO_DATA too (never a silent pass)
+    row = {r["id"]: r for r in tool.evaluate(metrics, metrics)}[
+        "me_price_bar_age_p95_ms"]
+    assert row["status"] == "NO_DATA"
+
+
+def test_freshness_split_measures_event_age_and_never_passes_stale():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+
+    # healthy window: independent source-event evidence -> measured
+    ok = tool.collect(FRESHNESS_EVENT_LOG.splitlines(), window_min=60.0)
+    v3 = ok["me"]["me_v3"]
+    assert v3["freshness_evidence"] == "source_event_time"
+    assert v3["price_freshness_age_ms"]["max"] == 30.0   # max(fetch 5, event 30)
+    kinds = v3["freshness_by_kind"]
+    # price / closed candles / funding accounted SEPARATELY
+    assert kinds["bar"]["event_age_ms"]["max"] == 4000.0
+    assert kinds["funding"]["event_age_ms"]["max"] == 900.0
+    assert tool._freshness_p95(ok) == 30.0
+    row = {r["id"]: r for r in tool.evaluate(ok, ok)}["me_price_bar_age_p95_ms"]
+    assert row["status"] == "PASS"
+
+    # a stale quote event (45000 ms) is MEASURED and must fail the gate
+    stale = tool.collect(FRESHNESS_STALE_LOG.splitlines(), window_min=60.0)
+    v3 = stale["me"]["me_v3"]
+    assert v3["freshness_evidence"] == "source_event_time"
+    assert v3["price_freshness_age_ms"]["max"] == 45000.0
+    row = {r["id"]: r for r in tool.evaluate(stale, stale)}[
+        "me_price_bar_age_p95_ms"]
+    assert row["status"] == "FAIL"
+
+
+def test_queue_telemetry_measures_grants_denials_and_keeps_phases_apart():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(QUEUE_LOG.splitlines(), window_min=60.0)
+    queue = metrics["api"]["queue_telemetry"]
+    assert queue["records"] == 3
+    assert queue["by_state"] == {"GRANTED": 2, "DENIED": 1}
+    # successful grants AND the denial all carry their measured queue wait
+    assert queue["queue_wait_ms"]["count"] == 3
+    assert queue["queue_wait_ms_denied"]["max"] == 28000.0
+    # HTTP latency / queue wait / retry backoff / logical total stay apart
+    assert queue["http_duration_ms"]["max"] == 200.0      # never 28000
+    assert queue["retry_backoff_ms"]["max"] == 500.0
+    assert queue["logical_total_ms"]["max"] == 28600.0
+    # the p95 rule is the WORST of the distributions: a denial tail can
+    # never be hidden behind many fast grants
+    assert tool._queue_p95(metrics) == 28000.0
+    row = {r["id"]: r for r in tool.evaluate(metrics, metrics)}[
+        "limiter_queue_wait_p95_ms"]
+    assert row["status"] == "FAIL"
+
+    # DISABLED is explicit and NEVER a zero-wait grant
+    disabled = tool.collect(QUEUE_DISABLED_LOG.splitlines(), window_min=60.0)
+    queue = disabled["api"]["queue_telemetry"]
+    assert queue["by_state"] == {"DISABLED": 1}
+    assert queue["limiter_disabled_records"] == 1
+    assert queue["queue_wait_ms"] is None
+    assert tool._queue_p95(disabled) is None
+    row = {r["id"]: r for r in tool.evaluate(disabled, disabled)}[
+        "limiter_queue_wait_p95_ms"]
+    assert row["status"] == "NO_DATA"
+
+    # old logs without queue records keep their EXACT legacy value
+    legacy = tool.collect(PROD_LOG.splitlines(), window_min=60.0)
+    assert legacy["api"]["queue_telemetry"]["records"] == 0
+    assert tool._queue_p95(legacy) == 1131.0
+
+
+def test_api_accounting_dedupes_logical_ids_and_reconciles():
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(DEDUP_LOG.splitlines(), window_min=60.0)
+    api = metrics["api"]
+    accounting = api["accounting"]
+    # one logical id seen from TWO source identities
+    assert accounting["logical_requests"] == 1
+    assert accounting["logical_requests_by_source"] == 2
+    assert api["logical_requests_by_source"] == 2
+    # 2 http records (1 retry) + 2 skip records = 4 records, 1 logical id
+    assert accounting["records_total"] == 4
+    assert accounting["http_attempts"] == 2
+    assert accounting["retries"] == 1
+    assert accounting["pre_send_skips"] == 2
+    assert accounting["records_minus_logical"] == 3
+    # every extra record is CLASSIFIED: 1 retry + 1 mixed id + 1 duplicate
+    # (the repeated skip line is caught by (caller, lid, attempt_index))
+    assert accounting["duplicate_records_same_caller_lid_attempt"] == 1
+    assert accounting["logical_with_both_http_and_skip"] == 1
+    assert accounting["reconciliation_ok"] is True
+    assert accounting["extras_unexplained"] == 0
 
 
 def test_api_scope_restricts_accounting_only():

@@ -13,6 +13,16 @@ checkout materializes CRLF for some blobs while the baselines were
 captured from a mixed-EOL working tree, and the freeze is about the
 CONTENT of the frozen modules, not the checkout's line endings.
 
+ME_RUNTIME_TELEMETRY_EXTENSION_V1 re-baseline (Issue #340, requirement
+4.1): ``engine.py`` of both runtimes gained OBSERVATIONAL-ONLY exit
+evaluation accounting (``exit_expected_positions`` /
+``exit_evaluated_positions`` / ``exit_evaluation_failures`` /
+``exit_evaluation_deferred_positions``).  No trading branch changed (see
+the replay-equivalence tests).  Only the two ``engine.py`` digests are
+re-baselined, and only to their LF-normalized form; ``protocol.py``,
+``models.py`` and ``config.py`` keep their ORIGINAL digests — the frozen
+protocol fingerprint and freeze timestamps are unchanged by design.
+
 If one of these tests fails, something changed a FROZEN module: stop and
 investigate before any merge.
 """
@@ -26,7 +36,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 FROZEN_FINGERPRINTS_V1 = {
     "app/paper/me_long_v2_inverse_short_v3/engine.py":
-        "391f7008c2a6766769ce4815aad93976248b55fe0cd92289c8d47306fd7e5a0d",
+        "a994da3d3ea6b668010c0473a28c9065600d7e7818177bf73188156162f5bc19",
     "app/paper/me_long_v2_inverse_short_v3/protocol.py":
         "dda356605a7ef83667399bfbcefbed7ffa19b33f1b760018b2340d419493d580",
     "app/paper/me_long_v2_inverse_short_v3/models.py":
@@ -34,7 +44,7 @@ FROZEN_FINGERPRINTS_V1 = {
     "app/paper/me_long_v2_inverse_short_v3/config.py":
         "5bedb3f1a8ace7dedcec5794497d83c6d1d329d36f6143f73b4edf446c40243b",
     "app/paper/me_long_v2_inverse_short_oos2_v2/engine.py":
-        "203186dd1a2e1caca6a049cc57ebca67aa369b659f2d244ba86c9106aa732fe1",
+        "087042509e2c7c9252b24b1fc1d924cb55d8ea1a8c329296aec08c2fad0c73d6",
     "app/paper/me_long_v2_inverse_short_oos2_v2/protocol.py":
         "c443979c86dea7885144e5dc1bb24c7433eac00bf526305fdcf8b8c7d7813109",
     "app/paper/me_long_v2_inverse_short_oos2_v2/models.py":
