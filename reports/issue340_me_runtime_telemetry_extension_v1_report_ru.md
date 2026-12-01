@@ -7,7 +7,12 @@
 
 Ветка: `feat/issue340-me-runtime-telemetry-extension-v1`
 (worktree `.telemetry_wt`, integration base `744ad38`, поверх — merge collector
-hardening `7f116a38`). SHA коммитов — в конце документа.
+hardening `82d3179`).
+
+* integration base: `744ad38` (REBUILT stack: MDV1 + #341 funding + материал #340)
+* merge collector hardening: `82d3179` ("test(#340): merge collector hardening 7f116a38 into integration base")
+* **коммит-деливерабл: `52cbed994ea7e87d2196f426160138abf46a9ea9`** ("feat(#340): ME runtime telemetry extension v1 (exit eval, freshness, queue, accounting)")
+* запушено в `origin/feat/issue340-me-runtime-telemetry-extension-v1`
 
 Документ `docs/issue340_runtime_telemetry_extension_proposal_v1.md` **вытеснен
 настоящим отчётом** (кроме мотивации); имена полей ниже — авторитетны.
@@ -308,4 +313,7 @@ CRITERIA `scripts/me_shared_limiter_stage0_baseline_v1.py`, продакшн-д�
 
 ## 7. SHA коммитов
 
-(см. итог git-коммитов в ветке — заполняется при пуше)
+См. блок «Ветка» в шапке: deliverable commit — `52cbed994ea7e87d2196f426160138abf46a9ea9`
+(запушено в `origin/feat/issue340-me-runtime-telemetry-extension-v1`).
+Замечание: отчёты обновлены после коммита; финальный SHA отчётов фиксируется
+follow-up коммитом в той же ветке.

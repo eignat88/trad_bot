@@ -7,7 +7,12 @@ wait, API accounting) without touching any frozen threshold.
 
 Branch: `feat/issue340-me-runtime-telemetry-extension-v1`
 (worktree `.telemetry_wt`, integration base `744ad38`, collector-hardening merge
-`7f116a38` on top). Commit SHAs are listed at the end.
+`82d3179` on top).
+
+* integration base: `744ad38` (REBUILT stack: MDV1 + #341 funding + #340 material)
+* collector hardening merge: `82d3179` ("test(#340): merge collector hardening 7f116a38 into integration base")
+* **deliverable commit: `52cbed994ea7e87d2196f426160138abf46a9ea9`** ("feat(#340): ME runtime telemetry extension v1 (exit eval, freshness, queue, accounting)")
+* pushed to `origin/feat/issue340-me-runtime-telemetry-extension-v1`
 
 The proposal document `docs/issue340_runtime_telemetry_extension_proposal_v1.md` is
 **superseded by this report** for everything except motivation; field names below are
