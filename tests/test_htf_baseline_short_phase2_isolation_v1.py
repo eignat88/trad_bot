@@ -890,6 +890,12 @@ def test_no_tracked_file_modified_against_base():
         "app/paper/me_long_v2_inverse_short_v3/market_data.py",
         "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
         "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
+        # Issue #340 (test material): the shared-limiter call-path routing
+        # suite tracks the REAL runtime call shape; the #341 funding feed
+        # adds one P2 instruments-info call, so its expectations move from
+        # three gated calls to four. Test expectation only: the Issue #340
+        # priority contract itself is unchanged.
+        "tests/test_issue340_review_tools_and_routing_v1.py",
     )
 
     unexpected = []

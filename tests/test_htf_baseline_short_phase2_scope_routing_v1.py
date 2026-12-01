@@ -844,6 +844,11 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
         "app/paper/me_long_v2_inverse_short_v3/market_data.py",
         "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
         "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
+        # Issue #340 (test material): the shared-limiter call-path routing
+        # suite (updated for the #341 call shape) is NOT a phase-2 surface
+        # and must route the FULL PR gate (NO_PHASE2), exactly like the
+        # cross-PR paths above.
+        "tests/test_issue340_review_tools_and_routing_v1.py",
     }
     for path in (*frozen, *allowed_modified):
         expected = NO_PHASE2 if path in external_allowlisted else PHASE2_ONLY
