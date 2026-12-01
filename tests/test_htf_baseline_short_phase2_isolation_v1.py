@@ -876,6 +876,20 @@ def test_no_tracked_file_modified_against_base():
         # …and the #305 research documentation, which records the SOURCE_ONLY
         # routing defect, its fix and the deployment-gap accounting plan.
         "docs/research/305_upstream_source_capture_v1.md",
+        # Issue #341 (ME runtime funding request optimization): the two ME
+        # market-data providers replace the funding fetch block with the
+        # period-aware feed (per-instant provenance, bounded retry on late
+        # publication, funding telemetry) and the two production runtimes
+        # add ONE telemetry field ("funding_provider") to the cycle record.
+        # Provider/telemetry only: engine, models, protocol, config and
+        # store stay byte-identical (frozen protocol_fingerprints pinned by
+        # test: oos2_v2 6b091805…, v3 c10eb00f…).  NOT phase-2 surfaces:
+        # they route the FULL PR gate (NO_PHASE2) like the cross-PR paths
+        # above.
+        "app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py",
+        "app/paper/me_long_v2_inverse_short_v3/market_data.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
     )
 
     unexpected = []
