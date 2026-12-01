@@ -114,7 +114,7 @@ def _before_engine_module(pkg: str):
     imports resolve against the CURRENT (frozen) package modules."""
     rel = f"app/paper/{pkg}/engine.py"
     exported = os.path.join(
-        REPO_ROOT, "reports", "equivalence_before",
+        REPO_ROOT, "reports", "issue340_equivalence_before",
         f"{pkg.replace(os.sep, '_')}_engine.py")
     if os.path.exists(exported):
         with open(exported, "r", encoding="utf-8") as handle:

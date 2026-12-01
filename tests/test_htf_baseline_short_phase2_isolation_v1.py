@@ -186,11 +186,12 @@ ALLOWED_NEW_PREFIXES = (
     # Issue #340 review-fix: telemetry/collector test + evidence artifacts
     # (pre-instrumentation engine exports, trading-equivalence report,
     # dependency matrix, PR/validate documentation).  Research/evidence
-    # surface only — no runtime module added.
+    # surface only — no runtime module added.  All entries stay PREFIX form
+    # (trailing underscore) so the workflow's PHASE2_EXACT_PATHS drift guard
+    # is untouched.
     "tests/test_issue340_",
-    "tests/test_mdv1_frozen_fingerprints_v1.py",
+    "tests/test_mdv1_frozen_fingerprints_",
     "reports/issue340_",
-    "reports/equivalence_before/",
 )
 
 

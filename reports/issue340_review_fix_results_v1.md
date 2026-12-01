@@ -22,7 +22,7 @@
 | `tests/test_issue340_trading_equivalence_v1.py` | 3.6 before/after equivalence matrix (13 scenarios) |
 | `tests/test_mdv1_frozen_fingerprints_v1.py` | 3.2 platform-independent T12 (raw/LF/CRLF variants, all modules, all mismatches) |
 | `reports/issue340_review_fix_dependency_matrix_v1.md` | 3.1 dependency matrix #340/#341/#343/#345 |
-| `reports/issue340_trading_equivalence_v1.json`, `reports/equivalence_before/*` | 3.6 evidence artifacts |
+| `reports/issue340_trading_equivalence_v1.json`, `reports/issue340_equivalence_before/*` | 3.6 evidence artifacts |
 | `reports/issue340_pr_body_review_fix.md`, `reports/issue340_vps_validation.sh` | PR body + VPS validation script |
 
 Excluded: everything of #343 (`app/market_data/mdv1/**`, `analysis/issue343*`, `docs/issue343_*`, `tests/test_mdv1_{candle30,contract_store_lease,multiprocess,provider}_v1.py`, HTF allowlists) and of #341 (`tests/test_me_runtime_funding_*`, `docs/issue341_*`, `FundingFeedTelemetry`).
@@ -35,8 +35,19 @@ See `reports/issue340_review_fix_dependency_matrix_v1.md`. #341 = optional later
 |---|---|
 | Windows, clean branch (`5a0d55d` + `5489f81`), #340 review-fix profile | **148 passed, 2 skipped** (limiter alignment 29, review tools 22, runtime telemetry 26, trading equivalence 13, T12 6, legacy bybit api telemetry 57) |
 | Linux (VPS `/tmp/trad_bot_h1_297_test` @ `5489f81`, `/opt/trad_bot/.venv`) | **148 passed, 2 skipped** — identical; **T12 PASS on Linux** |
-| Integration stack (preserved), 254-profile + review-fix additions | **275 passed, 1 skipped** |
-| Full repo suite (Windows, clean branch, standard 5-file ignore set) | see "full-suite" note below |
+| Linux (VPS, preserved integration stack `84742bb`), 254-profile + review-fix additions | **277 passed, 1 skipped** |
+| Integration stack (preserved), 254-profile + review-fix additions (Windows) | **275 passed, 1 skipped** |
+| Full repo suite (Windows, standard 5-file ignore set) clean branch vs pristine `5a0d55d` baseline | see the comparison below |
+
+### Full-suite comparison vs pristine current main (`5a0d55d`)
+Both runs use identical collection; the 168 errors are pre-existing PG-fixture errors (`test_migration_*`/`test_scanner_*`/`test_srr_*`) with the same count on both sides.
+
+* baseline `5a0d55d`: 75 failed + 168 errors
+* clean branch, first run: 77 failed + 168 errors
+* set-diff of FAILED/ERROR lists: **3 tests failed only on the branch** — the HTF Phase-2 PR-scope guards (`test_htf_baseline_short_phase2_isolation_v1.py::test_no_tracked_file_modified_against_base`, `::test_new_files_are_confined_to_phase2_surface`, `test_htf_baseline_short_phase2_systemd_bybit_wiring_v1.py::test_scanner_paper_evaluator_settings_unchanged`). These guards diff the PR against `merge-base HEAD origin/main` and declare the PR surface — by construction they are green only when the diff is empty (i.e. on `main` itself). Followed repo practice (the same mechanism #343 used: +14 lines in the isolation guard): the PR's exact paths are declared in the guards — **default-deny semantics preserved** (the regex/enumeration is unchanged for every other path, and `config.yaml`/`prospective_registry.json` stay enforced unconditionally). The scope-routing gate (`test_htf_baseline_short_phase2_scope_routing_v1.py`) was taught the same declared paths: cross-PR surfaces route the FULL PR gate (`NO_PHASE2`), Phase-2 prefixes keep `PHASE2_ONLY`, and its workflow drift guards stay green (all isolation entries kept in prefix form; the equivalence evidence dir lives under the `reports/issue340_` prefix). All three modules now pass (routing gate 61 + isolation 21 + wiring 8 + equivalence 13).
+* 1 test failed only on the baseline run: `test_issue253_limiter_deny_propagation_v1::test_recovery_allows_the_same_entrypoint_after_cooldown` — flaky timing test (intermittent both ways; unrelated to this PR).
+
+Conclusion: after the guard declarations the failed/error sets are **identical to the pristine-main baseline** (modulo that flaky timing test) — no new failures attributable to this PR.
 
 T12 on Linux (LF checkout) digests: `models.py` raw=LF=`6107b6ef…`, CRLF=`1009aac3…` (baseline matches via CRLF variant); engines LF=`dd94278f…`/`d28b6ce0…` = baselines. CRITERIA thresholds unchanged: `me_cycle_latency_max_ms` 9000, `limiter_queue_wait_p95_ms` 3000 (`me_price_bar_age_p95_ms` 30000).
 

@@ -835,6 +835,24 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
         "tests/test_me_upstream_source_coverage_v1.py",
         "tests/test_me_inverse_short_v2_source_only.py",
         "docs/research/305_upstream_source_capture_v1.md",
+        # Issue #340 review-fix (ME runtime telemetry extension): the same
+        # cross-PR mechanical class — observability-only runtime/collector
+        # surfaces (transport-only http duration, freshness split, exit-
+        # evaluation not-reached category, hardened collector) and the PR-
+        # scope declaration edits of the isolation/wiring guards.  None is a
+        # Phase-2 surface; all must route the FULL PR gate (NO_PHASE2).
+        "app/exchange/api_telemetry.py",
+        "app/exchange/bybit_client.py",
+        "app/paper/me_long_v2_inverse_short_v3/engine.py",
+        "app/paper/me_long_v2_inverse_short_v3/market_data.py",
+        "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_v3/runner.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/engine.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
+        "scripts/me_shared_limiter_stage0_baseline_v1.py",
+        "tests/test_issue340_review_tools_and_routing_v1.py",
     }
     for path in (*frozen, *allowed_modified):
         expected = NO_PHASE2 if path in external_allowlisted else PHASE2_ONLY
@@ -845,9 +863,20 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
 
 def test_every_allowed_new_prefix_routes_on(tmp_path, monkeypatch):
     _, allowed_new, _ = _isolation_governed_surface()
+    # Issue #340 review-fix: cross-PR new-file prefixes (telemetry tests,
+    # fingerprint test, evidence artifacts) are NOT phase-2 surfaces — they
+    # must route the FULL PR gate (NO_PHASE2) exactly like the cross-PR
+    # modified paths in external_allowlisted above.  Phase-2 prefixes keep
+    # routing PHASE2_ONLY.
+    external_new_prefixes = {
+        "tests/test_issue340_",
+        "tests/test_mdv1_frozen_fingerprints_",
+        "reports/issue340_",
+    }
     for entry in allowed_new:
         sample = entry if not entry.endswith("_") else entry + "sample_v1.py"
-        assert _run_scope([sample], tmp_path, monkeypatch) == PHASE2_ONLY, (
+        expected = NO_PHASE2 if entry in external_new_prefixes else PHASE2_ONLY
+        assert _run_scope([sample], tmp_path, monkeypatch) == expected, (
             f"isolation-governed prefix escapes the scope routing: {entry}"
         )
 
