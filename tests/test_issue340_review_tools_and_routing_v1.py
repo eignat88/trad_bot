@@ -147,11 +147,8 @@ def test_me_runtime_real_call_path_priority_routing(tmp_path, module_name):
 
     The Issue #340 priority contract is unchanged by #341: open-position
     monitoring (P0 position/orders, P1 marks+bars) strictly outranks the
-    funding feed (P2).  With #341 merged the funding feed carries one extra
-    P2 metadata request (``instruments-info``) before the history call;
-    without #341 the cycle is the plain three-call shape — both are the
-    same priority contract (and neither ever adds a REST call to the price
-    path).
+    funding feed (P2), which now carries one extra P2 metadata request
+    (``instruments-info``) instead of per-cycle ``funding/history`` polls.
 
     Every HTTP call must pass the gate exactly once (no ungated attempt).
     """
@@ -174,23 +171,19 @@ def test_me_runtime_real_call_path_priority_routing(tmp_path, module_name):
     assert snapshot is not None
 
     # one session call per logical fetch, and one grant per HTTP attempt
-    assert len(session.calls) in (3, 4)
+    assert len(session.calls) == 4
     assert len(spy.acquires) == len(session.calls) == len(spy.records)
 
     # REAL endpoints of THIS call path, in execution order
     endpoints = [url.split("?")[0].rsplit("/", 1)[-1] for url, _ in session.calls]
-    assert endpoints in (
-        ["tickers", "kline", "history"],
-        ["tickers", "kline", "instruments-info", "history"],
-    ), endpoints
+    assert endpoints == ["tickers", "kline", "instruments-info", "history"], endpoints
 
     priorities = [acq[0] for acq in spy.acquires]
-    assert priorities[:2] == ["P1", "P1"], priorities
-    assert all(p == "P2" for p in priorities[2:]), priorities
+    assert priorities == ["P1", "P1", "P2", "P2"], priorities
 
     # every attempt terminated and was accounted exactly once
     assert all(outcome in ("OK", "ERROR") for _, _, outcome in spy.records)
-    assert len(set(spy.prepared)) == len(session.calls)
+    assert len(set(spy.prepared)) == 4
 
 
 def test_me_runtime_idle_cycle_makes_zero_requests(tmp_path):

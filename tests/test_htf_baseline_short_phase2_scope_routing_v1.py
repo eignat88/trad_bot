@@ -852,6 +852,15 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
         "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
         "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
         "scripts/me_shared_limiter_stage0_baseline_v1.py",
+        # Issue #341 (ME runtime funding request optimization): the two ME
+        # market-data providers (period-aware funding feed) and the two
+        # production runtimes (one cycle-telemetry field) are NOT phase-2
+        # surfaces and must route the FULL PR gate (NO_PHASE2), exactly
+        # like the cross-PR paths above.
+        # Issue #340 (test material): the shared-limiter call-path routing
+        # suite (updated for the #341 call shape) is NOT a phase-2 surface
+        # and must route the FULL PR gate (NO_PHASE2), exactly like the
+        # cross-PR paths above.
         "tests/test_issue340_review_tools_and_routing_v1.py",
     }
     for path in (*frozen, *allowed_modified):
@@ -872,6 +881,13 @@ def test_every_allowed_new_prefix_routes_on(tmp_path, monkeypatch):
         "tests/test_issue340_",
         "tests/test_mdv1_frozen_fingerprints_",
         "reports/issue340_",
+        # Issue #341/#342 (funding request optimization) new-file prefixes:
+        # funding test material + its design document are NOT phase-2
+        # surfaces — they route the FULL PR gate (NO_PHASE2) exactly like the
+        # cross-PR prefixes above.
+        "tests/test_me_runtime_funding_",
+        "tests/_funding_replay_harness_",
+        "docs/issue341_runtime_funding_request_optimization_",
     }
     for entry in allowed_new:
         sample = entry if not entry.endswith("_") else entry + "sample_v1.py"
