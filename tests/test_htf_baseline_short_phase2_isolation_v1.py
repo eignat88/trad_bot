@@ -800,6 +800,11 @@ def test_no_tracked_file_modified_against_base():
         "app/research/htf_baseline_short_phase2_observer_runner_v1.py",
         "deploy/systemd/trad-bot-htf-baseline-short-observer.service",
         "tests/test_htf_baseline_short_phase2_isolation_v1.py",
+        # Issue #340 review-fix: …and the bybit-wiring guard, which gains the
+        # same exact-path PR-scope declaration for the observability-only
+        # runtime surfaces (default-deny regex preserved for every other
+        # path; protected artifacts enforced unconditionally).
+        "tests/test_htf_baseline_short_phase2_systemd_bybit_wiring_v1.py",
         # FIX-1 review 5615772746: the CP4 coverage-gap fixture needed more
         # synthetic history before its gap-resume point (causal lookback
         # contract); still strictly inside the Phase-2 test surface

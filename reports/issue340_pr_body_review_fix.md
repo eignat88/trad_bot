@@ -24,7 +24,7 @@ Both runtimes (V3 + OOS2 V2): each expected `position_key` gets EXACTLY ONE cate
 * Windows (`.clean_wt` on `5a0d55d`): #340 profile **148 passed, 2 skipped** (limiter alignment 29 + review tools 22 + runtime telemetry 26 + trading equivalence 13 + T12 6 + legacy bybit api telemetry 57 + …).
 * **Linux (VPS `/tmp/trad_bot_h1_297_test` @ `5489f81`): #340 profile 148 passed, 2 skipped — identical to Windows; T12 PASS on Linux.** T12 digests on the LF checkout: `models.py` raw=LF=`6107b6ef…`/CRLF=`1009aac3…` (baseline matched via the CRLF variant); engines LF=`dd94278f…`/`d28b6ce0…` = baselines. CRITERIA thresholds verified unchanged: 9000 / 3000 ms.
 * Integration profile (254 baseline + review-fix additions) on the preserved integration stack: **275 passed, 1 skipped**.
-* Full repo suite vs pristine `5a0d55d` baseline (standard 5-file ignore set): diff of failed/error sets — see `reports/issue340_review_fix_deliverables_v1.md` (no new failures attributable to this PR).
+* Full repo suite vs pristine `5a0d55d` baseline (standard 5-file ignore set): diff of failed/error sets — see `reports/issue340_review_fix_results_v1.md` (no new failures attributable to this PR).
 
 ## Acceptance mapping
 * isolated PR scope ✓ (19 files vs main; dependency matrix published)
