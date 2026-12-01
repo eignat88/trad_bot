@@ -475,7 +475,31 @@ def test_scanner_paper_evaluator_settings_unchanged():
         r"(scanner|paper|live|evaluator|config\.yaml|app/trading|app/execution)",
         re.IGNORECASE,
     )
-    offenders = [path for path in changed if forbidden.search(path)]
+    # Issue #340 review-fix (ME runtime telemetry extension, isolated scope):
+    # exact-path declarations for the observability-only runtime/collector
+    # surfaces this PR legitimately touches (same PR-scope contract as the
+    # isolation guard's allowlist).  The default-deny regex above stays
+    # intact for every other path, and the protected artifacts below are
+    # still enforced unconditionally.  Trading equivalence against the
+    # pre-instrumentation engines is proven by
+    # tests/test_issue340_trading_equivalence_v1.py.
+    declared_scope = {
+        "app/exchange/api_telemetry.py",
+        "app/exchange/bybit_client.py",
+        "app/paper/me_long_v2_inverse_short_v3/engine.py",
+        "app/paper/me_long_v2_inverse_short_v3/market_data.py",
+        "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_v3/runner.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/engine.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
+        "scripts/me_shared_limiter_stage0_baseline_v1.py",
+    }
+    offenders = [
+        path for path in changed
+        if forbidden.search(path) and path not in declared_scope
+    ]
     assert offenders == [], (
         f"files outside the allowed surface changed (scanner/paper/live/evaluator): {offenders}"
     )

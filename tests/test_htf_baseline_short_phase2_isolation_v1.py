@@ -183,6 +183,14 @@ ALLOWED_NEW_PREFIXES = (
     "sql/migrations/074_htf_baseline_short_phase2_registration.sql",
     "sql/migrations/075_htf_baseline_short_phase2_privilege_hardening.sql",
     "tools/research/htf_baseline_short_phase2_",
+    # Issue #340 review-fix: telemetry/collector test + evidence artifacts
+    # (pre-instrumentation engine exports, trading-equivalence report,
+    # dependency matrix, PR/validate documentation).  Research/evidence
+    # surface only — no runtime module added.
+    "tests/test_issue340_",
+    "tests/test_mdv1_frozen_fingerprints_v1.py",
+    "reports/issue340_",
+    "reports/equivalence_before/",
 )
 
 
@@ -876,6 +884,26 @@ def test_no_tracked_file_modified_against_base():
         # …and the #305 research documentation, which records the SOURCE_ONLY
         # routing defect, its fix and the deployment-gap accounting plan.
         "docs/research/305_upstream_source_capture_v1.md",
+        # Issue #340 review-fix (ME runtime telemetry extension, isolated
+        # scope): observability-only runtime/collector surfaces — transport-
+        # only http_duration_ms, the exchange-response/source-event freshness
+        # split, the exit-evaluation not-reached category, and the hardened
+        # collector.  Trading equivalence against the pre-instrumentation
+        # engines is proven by tests/test_issue340_trading_equivalence_v1.py
+        # (report artifact below).  No frozen strategy semantics change in
+        # any of them.
+        "app/exchange/api_telemetry.py",
+        "app/exchange/bybit_client.py",
+        "app/paper/me_long_v2_inverse_short_v3/engine.py",
+        "app/paper/me_long_v2_inverse_short_v3/market_data.py",
+        "app/paper/me_long_v2_inverse_short_v3/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_v3/runner.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/engine.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
+        "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
+        "scripts/me_shared_limiter_stage0_baseline_v1.py",
+        "tests/test_issue340_review_tools_and_routing_v1.py",
     )
 
     unexpected = []
