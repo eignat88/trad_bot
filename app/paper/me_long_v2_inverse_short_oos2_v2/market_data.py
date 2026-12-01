@@ -687,18 +687,22 @@ class MarketDataProvider:
         api_errors = 0
 
         # ---- prices: ONE tickers request for every requested symbol ----
-        # ME_RUNTIME_TELEMETRY_EXTENSION_V1: provenance capture rides the
-        # SAME request (no extra REST call): ``result.time`` is the quote
-        # SOURCE EVENT time; each served symbol's fetch instant comes from
-        # its cache entry.
+        # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (review 3.4): provenance capture
+        # rides the SAME request (no extra REST call).  The response's
+        # ``time`` is the EXCHANGE RESPONSE instant (server clock) — it is
+        # NEVER presented as the quote's source-event time; a per-quote
+        # source event stays unmeasured (None) while the V5 tickers payload
+        # carries no such field.
         price_provenance: dict[str, tuple[datetime, bool]] = {}
-        quote_event_ms: int | None = None
+        exchange_response_ms: int | None = None
+        quote_source_event_ms: int | None = None
         if price_symbols:
             rows: list[dict[str, Any]] | None = None
             try:
                 timed_getter = getattr(self.client, "get_tickers_timed", None)
                 if timed_getter is not None:
-                    raw_rows, quote_event_ms = timed_getter("linear")
+                    raw_rows, exchange_response_ms, quote_source_event_ms = (
+                        timed_getter("linear"))
                     rows = list(raw_rows or [])
                 else:
                     rows = list(self.client.get_tickers("linear") or [])
@@ -863,7 +867,8 @@ class MarketDataProvider:
             decision=decision,
             prices=prices,
             price_provenance=price_provenance,
-            quote_event_ms=quote_event_ms,
+            quote_event_ms=quote_source_event_ms,
+            exchange_response_ms=exchange_response_ms,
             bars=bars,
             bars_provenance=bars_provenance,
             funding=funding,
@@ -889,6 +894,7 @@ class MarketDataProvider:
         prices: dict[str, float],
         price_provenance: dict[str, tuple[datetime, bool]],
         quote_event_ms: int | None,
+        exchange_response_ms: int | None = None,
         bars: dict[str, dict[str, float]],
         bars_provenance: dict[str, tuple[datetime, int]],
         funding: dict[str, float],
@@ -896,12 +902,23 @@ class MarketDataProvider:
     ) -> dict[str, dict[str, Any]]:
         """Per-kind time provenance of the data handed to the engine.
 
-        Four dimensions per kind (price / closed candles / funding), all
-        measured at the DECISION instant: ``fetch_age_ms`` (since the data
-        was received), ``event_age_ms`` (since the source market event),
-        ``cache_residency_ms`` (time spent in cache) and the
-        ``structural_zero_only`` marker (all-zero fetch ages without ANY
-        event-time evidence — never standalone proof of freshness).
+        Five separated dimensions per kind (price / closed candles /
+        funding), all measured at the DECISION instant (review 3.4):
+
+        * ``fetch_age_ms``         — since the data was received;
+        * ``event_age_ms``         — since the SOURCE market event (a real
+          per-quote/bar/rate event time; ``None`` when unmeasurable —
+          never fabricated);
+        * ``exchange_response_age_ms`` — since the EXCHANGE's response
+          clock (``time`` of the response).  It is a server clock, NOT a
+          source-event time, and is labelled as such — the two are never
+          conflated;
+        * ``cache_residency_ms``   — time spent in cache;
+        * ``evidence``             — the strongest clock this kind carries:
+          ``source_event_time`` > ``exchange_response_time`` > ``fetch_only``
+          > ``structural_zero_only`` > ``absent``.  ``structural_zero_only``
+          (all-zero fetch ages without ANY independent clock) is never
+          standalone proof of freshness.
         ``None`` means unmeasurable, never zero.
         """
         decision_ms = int(decision.timestamp() * 1000.0)
@@ -915,24 +932,43 @@ class MarketDataProvider:
             residency_ages: list[int],
             total: int,
             cache_served: int,
+            exchange_ages: list[int] | None = None,
         ) -> dict[str, Any]:
+            exchange_ages = exchange_ages or []
+            if event_ages:
+                evidence = "source_event_time"
+            elif exchange_ages:
+                evidence = "exchange_response_time"
+            elif fetch_ages and any(age > 0 for age in fetch_ages):
+                evidence = "fetch_only"
+            elif fetch_ages:
+                evidence = "structural_zero_only"
+            else:
+                evidence = "absent"
             return {
                 "symbols": total,
                 "symbols_measured": len(fetch_ages),
                 "event_measured": len(event_ages),
+                "exchange_response_measured": len(exchange_ages),
                 "cache_served": cache_served,
                 "fetch_age_ms_max": max(fetch_ages) if fetch_ages else None,
                 "event_age_ms_max": max(event_ages) if event_ages else None,
+                "exchange_response_age_ms_max": (
+                    max(exchange_ages) if exchange_ages else None
+                ),
                 "cache_residency_ms_max": (
                     max(residency_ages) if residency_ages else None
                 ),
                 "structural_zero_only": bool(fetch_ages)
                 and not event_ages
+                and not exchange_ages
                 and all(age == 0 for age in fetch_ages),
+                "evidence": evidence,
             }
 
         price_fetch: list[int] = []
         price_event: list[int] = []
+        price_exchange: list[int] = []
         price_residency: list[int] = []
         price_cache_served = 0
         for symbol, (updated_at, from_cache) in price_provenance.items():
@@ -947,6 +983,9 @@ class MarketDataProvider:
                 price_residency.append(0)  # handed over straight from fetch
             if quote_event_ms is not None:
                 price_event.append(max(0, decision_ms - quote_event_ms))
+            if exchange_response_ms is not None:
+                price_exchange.append(
+                    max(0, decision_ms - exchange_response_ms))
 
         bar_fetch: list[int] = []
         bar_event: list[int] = []
@@ -972,6 +1011,7 @@ class MarketDataProvider:
             "price": _kind(
                 price_fetch, price_event, price_residency,
                 len(prices), price_cache_served,
+                exchange_ages=price_exchange,
             ),
             "bar": _kind(bar_fetch, bar_event, [], len(bars), 0),
             "funding": _kind(fund_fetch, fund_event, [], len(funding), 0),

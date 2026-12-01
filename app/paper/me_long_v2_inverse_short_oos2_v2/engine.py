@@ -348,11 +348,15 @@ class InverseShortPaperEngine:
         self.open_positions: dict[str, InverseShortPosition] = {}
         # ME_RUNTIME_TELEMETRY_EXTENSION_V1: authoritative per-cycle exit
         # evaluation accounting (see check_exits / _publish_exit_evaluation).
+        # Every expected key gets EXACTLY ONE category: evaluated, deferred,
+        # failed or not reached — the four counts always close.
         self._last_exit_evaluation: dict[str, int] = {}
         self._exit_eval_expected: list[str] = []
         self._exit_eval_evaluated: set[str] = set()
-        self._exit_eval_deferred = 0
+        self._exit_eval_deferred: set[str] = set()
+        self._exit_eval_failed: set[str] = set()
         self._exit_eval_failures = 0
+        self._exit_eval_current: str | None = None
         # Durable close protocol (P1-3): terminal snapshots whose status flip
         # is not confirmed yet.  Retried with IDENTICAL facts, never
         # re-evaluated by STOP/TP/TIMEOUT; a symbol with an unfinished close
@@ -1647,7 +1651,7 @@ class InverseShortPaperEngine:
             # cycle (fail-soft hold) — never counted as evaluated: every
             # open position is DEFERRED and coverage reflects it honestly.
             self._begin_exit_evaluation(list(self.open_positions.keys()))
-            self._exit_eval_deferred = len(self.open_positions)
+            self._exit_eval_deferred = set(self.open_positions)
             self._publish_exit_evaluation()
             return []
 
@@ -1663,10 +1667,13 @@ class InverseShortPaperEngine:
         # below is untouched and exceptions still propagate.
         self._begin_exit_evaluation(list(self.open_positions.keys()))
         for position_key, position in list(self.open_positions.items()):
+            # the IN-FLIGHT key: an exception escaping this loop is charged
+            # to it (FAILED) and every later key stays NOT REACHED
+            self._exit_eval_current = position_key
             price = prices.get(position.symbol)
             if price is None or price <= 0:
                 # Missing market data: hold, never guess an exit fill.
-                self._defer_exit_evaluation()
+                self._defer_exit_evaluation(position_key)
                 continue
 
             funding_rate = (funding_rates_percent or {}).get(position.symbol)
@@ -1782,7 +1789,7 @@ class InverseShortPaperEngine:
                 # TP conditions were NOT tested this cycle -> DEFERRED
                 # (protective STOP/TIMEOUT ran and a terminal close would
                 # have counted the position as evaluated).
-                self._defer_exit_evaluation()
+                self._defer_exit_evaluation(position_key)
             else:
                 self._evaluate_exit_position(position_key)
 
@@ -1795,30 +1802,51 @@ class InverseShortPaperEngine:
     def _begin_exit_evaluation(self, expected_keys: list[str]) -> None:
         self._exit_eval_expected = list(expected_keys)
         self._exit_eval_evaluated = set()
-        self._exit_eval_deferred = 0
+        self._exit_eval_deferred = set()
+        self._exit_eval_failed = set()
         self._exit_eval_failures = 0
+        self._exit_eval_current = None
         self._publish_exit_evaluation()
 
     def _evaluate_exit_position(self, position_key: str) -> None:
         """One UNIQUE position fully evaluated this cycle (HOLD included)."""
         self._exit_eval_evaluated.add(position_key)
+        self._exit_eval_current = None
 
-    def _defer_exit_evaluation(self) -> None:
+    def _defer_exit_evaluation(self, position_key: str) -> None:
         """An applicable condition was not tested this cycle for one position."""
-        self._exit_eval_deferred += 1
+        self._exit_eval_deferred.add(position_key)
+        self._exit_eval_current = None
 
     def note_exit_evaluation_failure(self) -> None:
         """Record the IN-FLIGHT position as FAILED (called by the runner on
         an exception escaping check_exits, before re-raising)."""
         self._exit_eval_failures += 1
+        if self._exit_eval_current is not None:
+            self._exit_eval_failed.add(self._exit_eval_current)
+            self._exit_eval_current = None
         self._publish_exit_evaluation()
 
     def _publish_exit_evaluation(self) -> None:
+        """Publish the cycle's accounting — observational only (never raises).
+
+        Every expected ``position_key`` has EXACTLY ONE category and the
+        four counts always close: ``evaluated + deferred + failed + not
+        reached == expected``.  ``exit_evaluation_failures`` counts failure
+        EVENTS (an exception before/around the loop fails zero keys while
+        still being an error).
+        """
+        expected = set(self._exit_eval_expected)
+        not_reached = (
+            expected - self._exit_eval_evaluated
+            - self._exit_eval_deferred - self._exit_eval_failed)
         self._last_exit_evaluation = {
-            "exit_expected_positions": len(self._exit_eval_expected),
+            "exit_expected_positions": len(expected),
             "exit_evaluated_positions": len(self._exit_eval_evaluated),
             "exit_evaluation_failures": self._exit_eval_failures,
-            "exit_evaluation_deferred_positions": self._exit_eval_deferred,
+            "exit_evaluation_failed_positions": len(self._exit_eval_failed),
+            "exit_evaluation_deferred_positions": len(self._exit_eval_deferred),
+            "exit_evaluation_not_reached_positions": len(not_reached),
         }
 
     @property

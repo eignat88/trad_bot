@@ -350,6 +350,24 @@ DEDUP_LOG = """\
 2026-11-30T15:26:51+0000 trad-bot-01 trad-bot-01 scanner_runner.py[1]: BYBIT_API_CALL service=scanner endpoint=/v5/market/kline caller=app/scanners/y.py symbol=BTCUSDT interval=5 limit=200 duration_ms=150.0 result=OK telemetry_v=1 logical_request_id=aa attempt_index=2 total_attempts=3 method=GET status_code=200 status_code_source=measured ret_code=0 retry_reason=timeout bapi_limit=none bapi_limit_status=none bapi_limit_reset_ms=none headers_absent=true
 """
 
+# review fix 3.5: every expected key keeps EXACTLY ONE category —
+# evaluated / failed / deferred / NOT REACHED — and the counts close
+EXIT_NOT_REACHED_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 1, "market_data_age_ms": 0, "market_data_statuses": {"OK": 12}, "open_positions": 4, "exit_expected_positions": 4, "exit_evaluated_positions": 2, "exit_evaluation_failures": 1, "exit_evaluation_failed_positions": 1, "exit_evaluation_deferred_positions": 0, "exit_evaluation_not_reached_positions": 1, "exit_reasons": [], "exits": 0}
+"""
+
+# review fix 3.4: the exchange RESPONSE clock is measured apart from the
+# source-event clock and can support freshness on its own
+FRESHNESS_EXCHANGE_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 40, "market_data_freshness": {"price": {"symbols": 12, "symbols_measured": 12, "event_measured": 0, "exchange_response_measured": 12, "cache_served": 0, "fetch_age_ms_max": 5, "event_age_ms_max": null, "exchange_response_age_ms_max": 40, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "exchange_response_time"}, "bar": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "exchange_response_measured": 0, "cache_served": 0, "fetch_age_ms_max": 3, "event_age_ms_max": 4000, "exchange_response_age_ms_max": null, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "source_event_time"}, "funding": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "exchange_response_measured": 0, "cache_served": 0, "fetch_age_ms_max": 40, "event_age_ms_max": 900, "exchange_response_age_ms_max": null, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "source_event_time"}}, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 12, "exit_evaluation_failures": 0, "exit_evaluation_failed_positions": 0, "exit_evaluation_deferred_positions": 0, "exit_evaluation_not_reached_positions": 0, "exit_reasons": [], "exits": 0}
+"""
+
+# review fix 3.4: OUR OWN fetch clock alone ("fetch_only") is never a
+# standalone freshness proof — the criterion is NO_DATA, never a pass
+FRESHNESS_FETCH_ONLY_LOG = """\
+2026-11-30T15:26:48+0000 trad-bot-01 trad-bot-me-inverse-short-v3-runtime[1]: 2026-11-30 15:26:48,050 [INFO] __main__: me inverse short v3 runtime cycle: {"cycle": 1, "cycle_duration_ms": 1000, "cycle_errors": 0, "market_data_age_ms": 10, "market_data_freshness": {"price": {"symbols": 12, "symbols_measured": 12, "event_measured": 0, "exchange_response_measured": 0, "cache_served": 0, "fetch_age_ms_max": 10, "event_age_ms_max": null, "exchange_response_age_ms_max": null, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "fetch_only"}, "bar": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "exchange_response_measured": 0, "cache_served": 0, "fetch_age_ms_max": 3, "event_age_ms_max": 4000, "exchange_response_age_ms_max": null, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "source_event_time"}, "funding": {"symbols": 12, "symbols_measured": 12, "event_measured": 12, "exchange_response_measured": 0, "cache_served": 0, "fetch_age_ms_max": 40, "event_age_ms_max": 900, "exchange_response_age_ms_max": null, "cache_residency_ms_max": 0, "structural_zero_only": false, "evidence": "source_event_time"}}, "market_data_statuses": {"OK": 12}, "open_positions": 12, "exit_expected_positions": 12, "exit_evaluated_positions": 12, "exit_evaluation_failures": 0, "exit_evaluation_failed_positions": 0, "exit_evaluation_deferred_positions": 0, "exit_evaluation_not_reached_positions": 0, "exit_reasons": [], "exits": 0}
+"""
+
 
 def test_baseline_parses_production_format():
     tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
@@ -806,3 +824,52 @@ def test_contract_compare_cli_exit_codes(tmp_path, capsys):
                       encoding="utf-8")
     rc = tool.main(["--contract-compare", str(path_a), str(path_c)])
     assert rc == 1
+
+
+# ---------------------------------------------------------------------------
+# review fixes 3.4 / 3.5 — exchange-response evidence, category closure
+# ---------------------------------------------------------------------------
+def test_exit_accounting_closes_with_failed_and_not_reached():
+    """Every expected key keeps EXACTLY ONE category and no unverified
+    position can ever vanish from the accounting (review 3.5)."""
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    metrics = tool.collect(EXIT_NOT_REACHED_LOG.splitlines(), window_min=60.0)
+    v3 = metrics["me"]["me_v3"]
+    assert v3["exit_evaluation_coverage"] == round(2 / 4, 4)
+    assert v3["exit_evaluation_source"] == "exit_expected_positions"
+    assert v3["exit_evaluation_failures"] == 1        # failure EVENTS
+    assert v3["exit_evaluation_failed_positions"] == 1
+    assert v3["exit_evaluation_deferred"] == 0
+    assert v3["exit_evaluation_not_reached"] == 1
+    # closure: evaluated + deferred + failed + not reached == expected
+    assert (
+        v3["exit_evaluation_evaluated"]
+        + v3["exit_evaluation_deferred"]
+        + v3["exit_evaluation_failed_positions"]
+        + v3["exit_evaluation_not_reached"]
+        == v3["exit_evaluation_expected"] == 4
+    )
+
+
+def test_exchange_response_evidence_supports_freshness_but_fetch_only_never_does():
+    """Review 3.4: the exchange RESPONSE clock is an independent clock and
+    may support freshness; OUR OWN fetch clock alone ("fetch_only") is
+    never a standalone proof — the criterion is NO_DATA, never a pass."""
+    tool = _load_tool("baseline_340", "me_shared_limiter_stage0_baseline_v1.py")
+    ok = tool.collect(FRESHNESS_EXCHANGE_LOG.splitlines(), window_min=60.0)
+    v3 = ok["me"]["me_v3"]
+    assert v3["freshness_evidence"] == "exchange_response_time"
+    # the price criterion age is the max over the separated clocks:
+    # fetch 5 ms / exchange-response 40 ms / source event unmeasured
+    assert v3["price_freshness_age_ms"]["max"] == 40.0
+    assert v3["freshness_by_kind"]["price"]["exchange_response_age_ms"][
+        "max"] == 40.0
+    assert v3["freshness_by_kind"]["price"]["event_age_ms"] is None
+    assert tool._freshness_p95(ok) == 40.0
+
+    fetch = tool.collect(
+        FRESHNESS_FETCH_ONLY_LOG.splitlines(), window_min=60.0)
+    v3f = fetch["me"]["me_v3"]
+    assert v3f["freshness_evidence"] == "fetch_only"
+    assert v3f["price_freshness_age_ms"]["max"] == 10.0
+    assert tool._freshness_p95(fetch) is None          # NO_DATA, never PASS

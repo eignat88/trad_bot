@@ -270,8 +270,13 @@ def _freshness_p95(m: dict) -> Any:
     values: list[float] = []
     for svc in _me_services(m):
         evidence = _get(m, "me", svc, "freshness_evidence")
-        if evidence in ("absent", "structural_zero_only"):
-            continue  # never a standalone PASS
+        # Review 3.4 / 4.2: only a SOURCE EVENT or the exchange RESPONSE
+        # clock can support a freshness PASS.  Our own fetch clock alone
+        # ("fetch_only"), a structural zero or absent data are NEVER a
+        # standalone proof -> NO_DATA, never a silent pass.
+        if evidence in ("absent", "structural_zero_only", "fetch_only",
+                        "fetch_age_only"):
+            continue
         fresh = _get(m, "me", svc, "price_freshness_age_ms")
         fresh_cov = _get(m, "me", svc, "price_freshness_coverage") or {}
         if isinstance(fresh, dict) and fresh.get("count"):
@@ -531,8 +536,11 @@ def collect(lines, window_min: float | None = None,
                 "_age_unmeasured_null": 0, "_age_unmeasured_absent": 0,
                 "_eval_num": 0, "_eval_den": 0, "_eval_counter": False,
                 "_eval_failures": 0, "_eval_deferred": 0,
+                "_eval_failed_positions": 0,
+                "_not_reached_explicit": None,
                 "_freshness": {}, "_freshness_age": [],
                 "_freshness_event_cycles": 0,
+                "_freshness_exchange_cycles": 0,
                 "_freshness_measured": 0, "_freshness_unmeasured": 0,
             })
             slot["cycles"] += 1
@@ -542,9 +550,11 @@ def collect(lines, window_min: float | None = None,
                 slot["_durations"].append(float(value))
             # 4.2 freshness split (ME_RUNTIME_TELEMETRY_EXTENSION_V1): the
             # price criterion age comes from the separated provenance when
-            # present — max(fetch age, source-QUOTE-event age) per cycle —
-            # and the legacy ``market_data_age_ms`` is only a FALLBACK (never
-            # counted twice).  Closed-candle and funding ages are accounted
+            # present — max(fetch age, exchange-response age, source-event
+            # age) per cycle — and the legacy ``market_data_age_ms`` is only
+            # a FALLBACK (never counted twice).  The three clocks are kept
+            # APART (review 3.4: an exchange response time is never a source
+            # event time).  Closed-candle and funding ages are accounted
             # SEPARATELY (their periodicity differs) and never gate the
             # price threshold.
             freshness = record.get("market_data_freshness")
@@ -556,10 +566,12 @@ def collect(lines, window_min: float | None = None,
                         continue
                     bucket = slot["_freshness"].setdefault(kind, {
                         "_fetch": [], "_event": [], "_residency": [],
+                        "_exchange": [],
                         "cycles_measured": 0, "structural_zero_only": 0,
                     })
                     fetch_max = block.get("fetch_age_ms_max")
                     event_max = block.get("event_age_ms_max")
+                    exchange_max = block.get("exchange_response_age_ms_max")
                     resid_max = block.get("cache_residency_ms_max")
                     measured = False
                     if isinstance(fetch_max, (int, float)) \
@@ -569,6 +581,10 @@ def collect(lines, window_min: float | None = None,
                     if isinstance(event_max, (int, float)) \
                             and not isinstance(event_max, bool):
                         bucket["_event"].append(float(event_max))
+                        measured = True
+                    if isinstance(exchange_max, (int, float)) \
+                            and not isinstance(exchange_max, bool):
+                        bucket["_exchange"].append(float(exchange_max))
                         measured = True
                     if isinstance(resid_max, (int, float)) \
                             and not isinstance(resid_max, bool):
@@ -581,18 +597,22 @@ def collect(lines, window_min: float | None = None,
                 if isinstance(price_block, dict):
                     p_fetch = price_block.get("fetch_age_ms_max")
                     p_event = price_block.get("event_age_ms_max")
+                    p_exchange = price_block.get("exchange_response_age_ms_max")
                     values = [
-                        float(v) for v in (p_fetch, p_event)
+                        float(v) for v in (p_fetch, p_exchange, p_event)
                         if isinstance(v, (int, float))
                         and not isinstance(v, bool)]
                     if values:
                         price_age_value = max(values)
                         slot["_freshness_age"].append(price_age_value)
-                        # REAL evidence: an independent source-event clock
-                        # (quote timestamp) or a NON-zero measurement.  A
-                        # same-``now`` structural zero alone proves nothing.
-                        if p_event is not None or any(v > 0 for v in values):
+                        # Evidence ranking (review 3.4/4.2): a real SOURCE
+                        # EVENT clock outranks the exchange RESPONSE clock,
+                        # which outranks our own fetch clock.  A same-``now``
+                        # structural zero alone proves nothing.
+                        if p_event is not None:
                             slot["_freshness_event_cycles"] += 1
+                        elif p_exchange is not None:
+                            slot["_freshness_exchange_cycles"] += 1
 
             if price_age_value is not None:
                 slot["_freshness_measured"] += 1
@@ -648,9 +668,21 @@ def collect(lines, window_min: float | None = None,
                 failures = record.get("exit_evaluation_failures")
                 if isinstance(failures, int) and not isinstance(failures, bool):
                     slot["_eval_failures"] += failures
+                failed_positions = record.get(
+                    "exit_evaluation_failed_positions")
+                if (isinstance(failed_positions, int)
+                        and not isinstance(failed_positions, bool)):
+                    slot["_eval_failed_positions"] += failed_positions
                 deferred = record.get("exit_evaluation_deferred_positions")
                 if isinstance(deferred, int) and not isinstance(deferred, bool):
                     slot["_eval_deferred"] += deferred
+                not_reached = record.get(
+                    "exit_evaluation_not_reached_positions")
+                if isinstance(not_reached, int) and not isinstance(
+                        not_reached, bool):
+                    if slot["_not_reached_explicit"] is None:
+                        slot["_not_reached_explicit"] = 0
+                    slot["_not_reached_explicit"] += not_reached
 
             fingerprint = record.get("protocol_fingerprint")
             if fingerprint:
@@ -806,12 +838,16 @@ def collect(lines, window_min: float | None = None,
                 measured and (slot["market_data_age_ms"] or {}).get("max") == 0),
         }
         # R2 / 4.1: coverage ONLY from authoritative counters (the EXPECTED
-        # set as denominator); failures/deferred surfaced separately.
+        # set as denominator); every expected key keeps EXACTLY ONE category
+        # (evaluated / failed / deferred / not reached) and the four counts
+        # always close.
         eval_counter = slot.pop("_eval_counter")
         eval_num = slot.pop("_eval_num")
         eval_den = slot.pop("_eval_den")
         eval_failures = slot.pop("_eval_failures")
+        eval_failed_positions = slot.pop("_eval_failed_positions")
         eval_deferred = slot.pop("_eval_deferred")
+        not_reached_explicit = slot.pop("_not_reached_explicit")
         if eval_counter and eval_den > 0:
             slot["exit_evaluation_coverage"] = round(eval_num / eval_den, 4)
             slot["exit_evaluation_source"] = "exit_expected_positions"
@@ -819,16 +855,31 @@ def collect(lines, window_min: float | None = None,
             slot["exit_evaluation_coverage"] = None
             slot["exit_evaluation_source"] = "absent"
         slot["exit_evaluation_failures"] = eval_failures
+        slot["exit_evaluation_failed_positions"] = eval_failed_positions
         slot["exit_evaluation_deferred"] = eval_deferred
+        slot["exit_evaluation_expected"] = eval_den
+        slot["exit_evaluation_evaluated"] = eval_num
+        if not_reached_explicit is not None:
+            not_reached = not_reached_explicit
+        else:
+            # older new-format logs: derive the residual category so the
+            # per-key closure still holds and no position can vanish
+            not_reached = max(
+                0,
+                eval_den - eval_num - eval_deferred - eval_failed_positions,
+            )
+        slot["exit_evaluation_not_reached"] = not_reached
         slot["exit_evaluation_note"] = (
             "coverage = sum(exit_evaluated_positions) / "
             "sum(exit_expected_positions); a cycle without BOTH counters "
-            "contributes nothing; failures/deferred are accounted apart")
+            "contributes nothing; every expected key is exactly one of "
+            "evaluated / failed / deferred / not reached")
         # 4.2 freshness roll-up (per kind; the price ages were already
         # folded into the criterion list above)
         fresh_age = slot.pop("_freshness_age")
         fresh_blocks = slot.pop("_freshness")
         fresh_event_cycles = slot.pop("_freshness_event_cycles")
+        fresh_exchange_cycles = slot.pop("_freshness_exchange_cycles")
         slot["price_freshness_age_ms"] = _pct(fresh_age)
         slot["price_freshness_coverage"] = {
             "measured": slot.pop("_freshness_measured"),
@@ -838,23 +889,29 @@ def collect(lines, window_min: float | None = None,
             kind: {
                 "fetch_age_ms": _pct(b.pop("_fetch")),
                 "event_age_ms": _pct(b.pop("_event")),
+                "exchange_response_age_ms": _pct(b.pop("_exchange")),
                 "cache_residency_ms": _pct(b.pop("_residency")),
                 **b,
             }
             for kind, b in sorted(fresh_blocks.items())
         }
+        # Evidence ranking (review 3.4): a SOURCE EVENT clock outranks the
+        # exchange RESPONSE clock, which outranks our own fetch clock.  Only
+        # the first two are strong enough for the freshness criterion.
         if fresh_event_cycles:
             slot["freshness_evidence"] = "source_event_time"
+        elif fresh_exchange_cycles:
+            slot["freshness_evidence"] = "exchange_response_time"
         elif fresh_age:
             slot["freshness_evidence"] = (
                 "structural_zero_only"
-                if all(v == 0 for v in fresh_age) else "fetch_age_only")
+                if all(v == 0 for v in fresh_age) else "fetch_only")
         else:
             ages = slot.get("market_data_age_ms") or {}
             if ages.get("count"):
                 slot["freshness_evidence"] = (
                     "structural_zero_only"
-                    if ages.get("max") == 0 else "fetch_age_only")
+                    if ages.get("max") == 0 else "fetch_only")
             else:
                 slot["freshness_evidence"] = "absent"
 

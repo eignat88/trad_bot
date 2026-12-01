@@ -547,8 +547,12 @@ class ProductionRuntime:
             "exit_expected_positions": result.get("exit_expected_positions"),
             "exit_evaluated_positions": result.get("exit_evaluated_positions"),
             "exit_evaluation_failures": result.get("exit_evaluation_failures"),
+            "exit_evaluation_failed_positions": result.get(
+                "exit_evaluation_failed_positions"),
             "exit_evaluation_deferred_positions": result.get(
                 "exit_evaluation_deferred_positions"),
+            "exit_evaluation_not_reached_positions": result.get(
+                "exit_evaluation_not_reached_positions"),
             "open_positions": result.get("open_positions", 0),
             "pending_closes": result.get("pending_closes", 0),
             "durability_risk": result.get("durability_risk", False),
@@ -598,8 +602,12 @@ class ProductionRuntime:
             "exit_expected_positions": eval_state.get("exit_expected_positions"),
             "exit_evaluated_positions": eval_state.get("exit_evaluated_positions"),
             "exit_evaluation_failures": eval_state.get("exit_evaluation_failures"),
+            "exit_evaluation_failed_positions": eval_state.get(
+                "exit_evaluation_failed_positions"),
             "exit_evaluation_deferred_positions": eval_state.get(
                 "exit_evaluation_deferred_positions"),
+            "exit_evaluation_not_reached_positions": eval_state.get(
+                "exit_evaluation_not_reached_positions"),
             "market_data_freshness": None,
             "open_positions": len(self.contour.engine.open_positions),
             "pending_closes": len(self.contour.engine.pending_closes),

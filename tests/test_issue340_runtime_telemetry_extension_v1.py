@@ -163,7 +163,9 @@ class TestExitEvaluationAccounting:
             "exit_expected_positions": 3,
             "exit_evaluated_positions": 3,
             "exit_evaluation_failures": 0,
+            "exit_evaluation_failed_positions": 0,
             "exit_evaluation_deferred_positions": 0,
+            "exit_evaluation_not_reached_positions": 0,
         }
         assert sorted(keys) == sorted(engine.open_positions)
 
@@ -176,6 +178,8 @@ class TestExitEvaluationAccounting:
         assert eval_state["exit_expected_positions"] == 3
         assert eval_state["exit_evaluated_positions"] == 2
         assert eval_state["exit_evaluation_deferred_positions"] == 1
+        assert eval_state["exit_evaluation_not_reached_positions"] == 0
+        assert eval_state["exit_evaluation_failed_positions"] == 0
 
     def test_in_cycle_close_does_not_distort_denominator(self):
         engine, _clock = _engine_with_positions(
@@ -199,7 +203,9 @@ class TestExitEvaluationAccounting:
             "exit_expected_positions": 1,
             "exit_evaluated_positions": 1,
             "exit_evaluation_failures": 0,
+            "exit_evaluation_failed_positions": 0,
             "exit_evaluation_deferred_positions": 0,
+            "exit_evaluation_not_reached_positions": 0,
         }
 
     def test_evaluation_failure_is_counted_and_reraised(self):
@@ -212,10 +218,39 @@ class TestExitEvaluationAccounting:
         with pytest.raises(RuntimeError):
             engine.check_exits({"BTCUSDT": 100.0, "ETHUSDT": 100.0})
         eval_state = engine.last_exit_evaluation
-        # the in-flight position is FAILED; nothing is silently dropped
+        # the IN-FLIGHT key is FAILED; the never-attempted ones are NOT
+        # REACHED — nothing is silently dropped and the counts always close
         assert eval_state["exit_expected_positions"] == 2
         assert eval_state["exit_evaluation_failures"] == 1
+        assert eval_state["exit_evaluation_failed_positions"] == 1
         assert eval_state["exit_evaluated_positions"] == 0
+        assert eval_state["exit_evaluation_not_reached_positions"] == 1
+
+    def test_exception_before_the_loop_leaves_every_key_not_reached(self):
+        engine, _clock = _engine_with_positions(["BTCUSDT", "ETHUSDT"])
+
+        def _boom():
+            raise RuntimeError("recovery exploded before the loop")
+
+        engine.flush_pending_closes = _boom
+        with pytest.raises(RuntimeError):
+            engine.check_exits({"BTCUSDT": 100.0, "ETHUSDT": 100.0})
+        eval_state = engine.last_exit_evaluation
+        # no key was ever attempted: every expected one is NOT REACHED and
+        # the unverified positions can never vanish from the accounting
+        assert eval_state["exit_expected_positions"] == 2
+        assert eval_state["exit_evaluated_positions"] == 0
+        assert eval_state["exit_evaluation_deferred_positions"] == 0
+        assert eval_state["exit_evaluation_failed_positions"] == 0
+        assert eval_state["exit_evaluation_not_reached_positions"] == 2
+        # closure: exactly one category per expected key
+        assert (
+            eval_state["exit_evaluated_positions"]
+            + eval_state["exit_evaluation_deferred_positions"]
+            + eval_state["exit_evaluation_failed_positions"]
+            + eval_state["exit_evaluation_not_reached_positions"]
+            == eval_state["exit_expected_positions"]
+        )
 
     def test_closed_and_held_positions_both_count_as_evaluated(self):
         engine, _clock = _engine_with_positions(["BTCUSDT", "ETHUSDT"])
@@ -244,7 +279,9 @@ class TestExitEvaluationAccounting:
         result = contour.run_cycle({"BTCUSDT": 100.0})
         for key in (
             "exit_expected_positions", "exit_evaluated_positions",
-            "exit_evaluation_failures", "exit_evaluation_deferred_positions",
+            "exit_evaluation_failures", "exit_evaluation_failed_positions",
+            "exit_evaluation_deferred_positions",
+            "exit_evaluation_not_reached_positions",
         ):
             assert key in result, key
         assert result["exit_expected_positions"] == 0
@@ -302,11 +339,17 @@ def _client_settings(tmp_path, **overrides) -> Settings:
 
 
 def _ticker_payload(event_ms, last_price="100.0"):
-    return {"retCode": 0, "retMsg": "OK", "result": {
+    """Bybit V5 unified response shape (review 3.4 — verified contract):
+    ``time`` is TOP LEVEL — the server's response-generation instant, an
+    EXCHANGE RESPONSE clock.  The ``/v5/market/tickers`` payload carries NO
+    per-symbol quote event timestamp; ``event_ms=None`` omits ``time``."""
+    payload = {"retCode": 0, "retMsg": "OK", "result": {
         "category": "linear",
         "list": [{"symbol": "BTCUSDT", "lastPrice": last_price}],
-        "time": event_ms,
     }}
+    if event_ms is not None:
+        payload["time"] = event_ms
+    return payload
 
 
 def _kline_payload(open_ms, close="100.5", high="101.0", low="99.0"):
@@ -333,7 +376,7 @@ class TestFreshnessSplit:
             funding_symbols=set(),
         )
 
-    def test_price_event_age_and_bar_event_age_are_separated(self, tmp_path):
+    def test_price_exchange_response_and_bar_event_are_separated(self, tmp_path):
         now = T0
         decision_ms = int(now.timestamp() * 1000)
         bar_open_ms = decision_ms - 600_000        # fully closed 5m bar
@@ -345,17 +388,24 @@ class TestFreshnessSplit:
         assert snapshot.prices == {"BTCUSDT": 100.0}
         freshness = snapshot.freshness
         price = freshness["price"]
-        # the SOURCE quote event age is measured apart from the fetch age
-        assert price["event_measured"] == 1
-        assert price["event_age_ms_max"] == 42
+        # review 3.4: the response's ``time`` is the EXCHANGE RESPONSE
+        # clock — measured and labelled as such.  The price SOURCE EVENT is
+        # unmeasurable in the V5 tickers payload and stays None — the
+        # exchange response time is NEVER mislabelled as a source event.
+        assert price["event_measured"] == 0
+        assert price["event_age_ms_max"] is None
+        assert price["exchange_response_measured"] == 1
+        assert price["exchange_response_age_ms_max"] == 42
+        assert price["evidence"] == "exchange_response_time"
         assert price["structural_zero_only"] is False
         bar = freshness["bar"]
         # closed-candle event time = the bar's close_ms (5m periodicity):
         # the bar closed one period before the decision
         assert bar["event_age_ms_max"] == 300_000
+        assert bar["evidence"] == "source_event_time"
         assert bar["cache_served"] == 0
 
-    def test_structural_zero_without_event_time_is_marked(self, tmp_path):
+    def test_structural_zero_without_any_independent_clock_is_marked(self, tmp_path):
         from app.exchange.bybit_client import BybitClient
         from app.paper.me_long_v2_inverse_short_v3.market_data import (
             MarketDataConfig,
@@ -364,9 +414,7 @@ class TestFreshnessSplit:
 
         class _NoTimeSession:
             def get(self, url, params=None, timeout=None, headers=None):
-                payload = _ticker_payload(event_ms=0)
-                del payload["result"]["time"]      # event time UNMEASURABLE
-                return _OkResponse(payload)
+                return _OkResponse(_ticker_payload(event_ms=None))
 
         now = T0
         client = BybitClient(
@@ -376,22 +424,26 @@ class TestFreshnessSplit:
         snapshot = provider.snapshot(
             price_symbols={"BTCUSDT"}, bar_symbols=set(), funding_symbols=set())
         price = snapshot.freshness["price"]
-        # same-``now`` fetch + age: zero is STRUCTURAL, never standalone proof
+        # same-``now`` fetch + age with NO independent clock at all: the
+        # zero is STRUCTURAL and never standalone proof of freshness
         assert price["event_measured"] == 0
+        assert price["exchange_response_measured"] == 0
         assert price["fetch_age_ms_max"] == 0
+        assert price["evidence"] == "structural_zero_only"
         assert price["structural_zero_only"] is True
 
     def test_cached_stale_price_is_not_classified_fresh(self, tmp_path):
         now = T0
         decision_ms = int(now.timestamp() * 1000)
-        stale_event_ms = decision_ms - 60_000     # quote one minute old
+        stale_ts = decision_ms - 60_000            # response clock one minute old
         session = ScriptedSession([
-            _OkResponse(_ticker_payload(event_ms=stale_event_ms)),
+            _OkResponse(_ticker_payload(event_ms=stale_ts)),
         ])
         snapshot = self._snapshot(tmp_path, session, now)
         price = snapshot.freshness["price"]
-        assert price["event_age_ms_max"] == 60_000
-        assert price["structural_zero_only"] is False
+        assert price["exchange_response_age_ms_max"] == 60_000
+        assert price["event_age_ms_max"] is None    # never fabricated
+        assert price["evidence"] == "exchange_response_time"
 
 
 # ---------------------------------------------------------------------------
@@ -412,9 +464,13 @@ class _SpyLimiter:
             logical_request_id=logical_request_id)
 
     def prepare_send(self, grant_id):
+        if self._grant is not None:
+            return True                 # a synthetic grant is always durable
         return self._real.prepare_send(grant_id)
 
     def record_result(self, grant_id, priority, outcome, **kw):
+        if self._grant is not None:
+            return None                 # nothing real to settle for a fake id
         return self._real.record_result(grant_id, priority, outcome, **kw)
 
 
@@ -500,6 +556,102 @@ class TestQueueTelemetry:
         assert http <= total
         assert wait <= total
 
+    def test_control_limiter_wait_2500_plus_http_500_reports_http_500(
+            self, tmp_path, caplog):
+        """Review 3.3 CONTROL scenario (real wall time): a 2500 ms limiter
+        wait followed by a 500 ms HTTP call must report
+        ``http_duration_ms`` ≈ 500 — NEVER 3000 — with the wait measured
+        apart in ``queue_wait_ms`` and both inside ``logical_total_ms``."""
+        import time as _time
+        from app.exchange.bybit_client import BybitClient
+
+        class _SlowGrant:
+            granted = True
+            waited_ms = 2500
+            grant_id = "g-control"
+            reason = ""
+
+            class _Result:
+                value = "GRANTED"
+            result = _Result()
+
+        class _SlowSession:
+            def get(self, url, params=None, timeout=None, headers=None):
+                _time.sleep(0.5)               # the HTTP call itself
+                return _OkResponse(_ticker_payload(event_ms=0))
+
+        settings = _client_settings(tmp_path)
+        client = BybitClient(settings, session=_SlowSession())
+        spy = _SpyLimiter(client._shared_limiter(), grant=_SlowGrant())
+        client._shared_limiter_obj = spy
+        # the queue wait is REAL wall time inside the limiter acquire
+        real_acquire = spy.acquire
+
+        def _slow_acquire(priority, deadline=None, logical_request_id=""):
+            _time.sleep(2.5)
+            return real_acquire(
+                priority, deadline=deadline,
+                logical_request_id=logical_request_id)
+
+        spy.acquire = _slow_acquire
+        with caplog.at_level(logging.INFO, logger="bybit_api_telemetry"):
+            rows = client.get_tickers("linear")
+        assert rows
+        lines = [r.getMessage() for r in caplog.records
+                 if "BYBIT_QUEUE_TELEMETRY" in r.getMessage()]
+        assert len(lines) == 1
+        line = lines[0]
+        assert "queue_wait_ms=2500" in line
+        http = int(line.split("http_duration_ms=")[1].split()[0])
+        total = int(line.split("logical_total_ms=")[1].split()[0])
+        # 500 ms transport, not 3000 ms (limiter wait never leaks into it)
+        assert 400 <= http <= 1500, http
+        assert total >= 3000                # the total DOES carry both
+        assert http + 2500 <= total + 250   # both components apart
+
+    def test_retry_backoff_never_leaks_into_http_duration(
+            self, tmp_path, caplog):
+        """Review 3.3: every attempt's ``http_duration_ms`` is its OWN
+        transport span — the queue wait re-acquired before a retry and the
+        backoff paid between attempts are recorded apart (``queue_wait_ms``
+        / ``retry_backoff_ms``) and only fold into ``logical_total_ms``."""
+        import time as _time
+        from app.exchange.bybit_client import BybitClient
+
+        class _SlowSession:
+            def __init__(self):
+                self.calls = 0
+
+            def get(self, url, params=None, timeout=None, headers=None):
+                self.calls += 1
+                _time.sleep(0.2)               # each transport call: 200 ms
+                if self.calls == 1:
+                    return _OkResponse({
+                        "retCode": 10006, "retMsg": "rate limit",
+                        "result": {}, "time": 0,
+                    })
+                return _OkResponse(_ticker_payload(event_ms=0))
+
+        settings = _client_settings(tmp_path)
+        session = _SlowSession()
+        client = BybitClient(settings, session=session)
+        spy = _SpyLimiter(client._shared_limiter())
+        client._shared_limiter_obj = spy
+        with caplog.at_level(logging.INFO, logger="bybit_api_telemetry"):
+            rows = client.get_tickers("linear")
+        assert rows
+        lines = [r.getMessage() for r in caplog.records
+                 if "BYBIT_QUEUE_TELEMETRY" in r.getMessage()]
+        assert len(lines) == 2                # one record per ATTEMPT
+        https = []
+        for line in lines:
+            http = int(line.split("http_duration_ms=")[1].split()[0])
+            https.append(http)
+            assert http < 1000, line          # never the whole logical span
+        # each attempt's HTTP is its own ~200 ms transport span even though
+        # the retry re-acquired the limiter (its wait lands in queue_wait_ms)
+        assert all(150 <= h <= 600 for h in https), lines
+
 
 # ---------------------------------------------------------------------------
 # frozen identity (protocol fingerprints unchanged)
@@ -578,8 +730,71 @@ class TestOos2V2Accounting:
             "exit_expected_positions": 2,
             "exit_evaluated_positions": 0,
             "exit_evaluation_failures": 0,
+            "exit_evaluation_failed_positions": 0,
             "exit_evaluation_deferred_positions": 2,
+            "exit_evaluation_not_reached_positions": 0,
         }
+
+    def test_mid_loop_abort_marks_failed_and_not_reached(self, tmp_path):
+        from app.paper.me_long_v2_inverse_short_oos2_v2.engine import (
+            InverseShortPaperEngine as Oos2Engine,
+        )
+        from app.paper.me_long_v2_inverse_short_oos2_v2.models import (
+            ActivationRecord as Oos2ActivationRecord,
+        )
+        from app.paper.me_long_v2_inverse_short_oos2_v2.protocol import (
+            EXPERIMENT_ID as OOS2_EXPERIMENT_ID,
+        )
+        from app.paper.me_long_v2_inverse_short_oos2_v2.protocol import (
+            protocol_fingerprint as oos2_fingerprint,
+        )
+        from app.paper.me_long_v2_inverse_short_oos2_v2.store import (
+            InMemoryInverseShortStore as Oos2Store,
+            InMemoryLegacyOos2Ledger,
+        )
+
+        clock = _Clock(T0)
+        record = Oos2ActivationRecord(
+            experiment_id=OOS2_EXPERIMENT_ID,
+            status="RUNNING",
+            protocol_fingerprint=oos2_fingerprint(),
+            freeze_ts=FREEZE_TS,
+        )
+        store = Oos2Store(
+            record, initial_balance=10_000.0,
+            legacy=InMemoryLegacyOos2Ledger(), now=clock,
+        )
+        engine = Oos2Engine(
+            _settings(), store, clock=clock, activation=None,
+            journal_dir=str(tmp_path),
+        )
+
+        class _StandIn:
+            symbol = "BTCUSDT"
+
+        engine.open_positions["k1"] = _StandIn()
+        engine.open_positions["k2"] = _StandIn()
+
+        def _boom(position, funding_rate_percent):
+            raise RuntimeError("evaluation exploded")
+
+        engine._apply_funding = _boom
+        with pytest.raises(RuntimeError):
+            engine.check_exits({"BTCUSDT": 100.0})
+        # the runner's failure hook marks the IN-FLIGHT key FAILED; the
+        # never-started key is NOT REACHED — the closure always holds
+        engine.note_exit_evaluation_failure()
+        eval_state = engine.last_exit_evaluation
+        assert eval_state["exit_expected_positions"] == 2
+        assert eval_state["exit_evaluation_failed_positions"] == 1
+        assert eval_state["exit_evaluation_not_reached_positions"] == 1
+        assert (
+            eval_state["exit_evaluated_positions"]
+            + eval_state["exit_evaluation_deferred_positions"]
+            + eval_state["exit_evaluation_failed_positions"]
+            + eval_state["exit_evaluation_not_reached_positions"]
+            == eval_state["exit_expected_positions"]
+        )
 
     def test_runner_result_carries_the_counters(self, tmp_path):
         from app.paper.me_long_v2_inverse_short_oos2_v2.runner import (
@@ -617,7 +832,9 @@ class TestOos2V2Accounting:
         result = contour.run_cycle({"BTCUSDT": 100.0})
         for key in (
             "exit_expected_positions", "exit_evaluated_positions",
-            "exit_evaluation_failures", "exit_evaluation_deferred_positions",
+            "exit_evaluation_failures", "exit_evaluation_failed_positions",
+            "exit_evaluation_deferred_positions",
+            "exit_evaluation_not_reached_positions",
         ):
             assert key in result, key
         assert result["exit_expected_positions"] == 0

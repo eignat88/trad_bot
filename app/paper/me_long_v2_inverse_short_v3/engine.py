@@ -1028,9 +1028,10 @@ class InverseShortPaperEngine:
         """
         # ME_RUNTIME_TELEMETRY_EXTENSION_V1: provisional accounting from the
         # CURRENT open set — if a recovery/retry call below aborts, the
-        # record reflects the positions about to be checked (0 evaluated)
-        # and can never replay a stale cycle.
-        self._record_exit_evaluation(list(self.open_positions.keys()), set(), 0, 0)
+        # record reflects the positions about to be checked (0 evaluated,
+        # all NOT REACHED) and can never replay a stale cycle.
+        self._record_exit_evaluation(
+            list(self.open_positions.keys()), set(), set(), set())
         # First finish any unfinished close (P1-3): its terminal snapshot is
         # replayed byte-for-byte and never re-evaluated below.
         self.flush_pending_closes()
@@ -1049,15 +1050,17 @@ class InverseShortPaperEngine:
         # ME_RUNTIME_TELEMETRY_EXTENSION_V1: the EXPECTED set is fixed
         # IMMEDIATELY before the evaluation loop — a close or open inside
         # this cycle can never distort the denominator.  Each unique
-        # position_key is counted at most once per cycle: EVALUATED (every
-        # applicable exit condition tested — HOLD included), DEFERRED (no
-        # applicable condition could be tested this cycle) or FAILED
-        # (evaluation raised).  The accounting is OBSERVATIONAL ONLY —
-        # every trading branch below is untouched and an exception still
-        # propagates exactly as before.
+        # position_key gets EXACTLY ONE category per cycle: EVALUATED
+        # (every applicable exit condition tested — HOLD included),
+        # DEFERRED (no applicable condition could be tested this cycle),
+        # FAILED (evaluation raised) or NOT REACHED (the loop aborted
+        # before this key — e.g. an earlier key raised).  The accounting
+        # is OBSERVATIONAL ONLY — every trading branch below is untouched
+        # and an exception still propagates exactly as before.
         expected_keys = list(self.open_positions.keys())
         evaluated_keys: set[str] = set()
-        deferred = 0
+        deferred_keys: set[str] = set()
+        failed_keys: set[str] = set()
         failures = 0
 
         for position_key, position in list(self.open_positions.items()):
@@ -1065,7 +1068,7 @@ class InverseShortPaperEngine:
                 price = prices.get(position.symbol)
                 if price is None or price <= 0:
                     # Missing market data: hold, never guess an exit fill.
-                    deferred += 1
+                    deferred_keys.add(position_key)
                     continue
 
                 funding_rate = (funding_rates_percent or {}).get(position.symbol)
@@ -1108,27 +1111,44 @@ class InverseShortPaperEngine:
                 closed.append(result)
             except Exception:
                 failures += 1
+                failed_keys.add(position_key)
                 self._record_exit_evaluation(
-                    expected_keys, evaluated_keys, deferred, failures,
+                    expected_keys, evaluated_keys, deferred_keys,
+                    failed_keys, failures,
                 )
                 raise
 
-        self._record_exit_evaluation(expected_keys, evaluated_keys, deferred, failures)
+        self._record_exit_evaluation(
+            expected_keys, evaluated_keys, deferred_keys, failed_keys,
+            failures)
         return closed
 
     def _record_exit_evaluation(
         self,
         expected_keys: list[str],
         evaluated_keys: set[str],
-        deferred: int,
-        failures: int,
+        deferred_keys: set[str],
+        failed_keys: set[str],
+        failures: int = 0,
     ) -> None:
-        """Publish the cycle's exit-evaluation accounting (never raises)."""
+        """Publish the cycle's exit-evaluation accounting (never raises).
+
+        Every expected ``position_key`` has EXACTLY ONE category and the
+        four counts always close: ``evaluated + deferred + failed + not
+        reached == expected``.  ``failures`` additionally counts failure
+        EVENTS (a cycle-level exception before/around the loop can fail
+        zero keys while still being an error).
+        """
+        expected = set(expected_keys)
+        not_reached = (
+            expected - evaluated_keys - deferred_keys - failed_keys)
         self._last_exit_evaluation = {
-            "exit_expected_positions": len(expected_keys),
+            "exit_expected_positions": len(expected),
             "exit_evaluated_positions": len(evaluated_keys),
             "exit_evaluation_failures": failures,
-            "exit_evaluation_deferred_positions": deferred,
+            "exit_evaluation_failed_positions": len(failed_keys),
+            "exit_evaluation_deferred_positions": len(deferred_keys),
+            "exit_evaluation_not_reached_positions": len(not_reached),
         }
 
     @property

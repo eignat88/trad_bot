@@ -803,6 +803,7 @@ class BybitClient:
                 "state": "DISABLED",
                 "wait_ms": None,
                 "sent": False,
+                "http_ms": None,
                 "backoff_ms": backoff_ms,
                 "limiter_result": "",
                 "limiter_reason": "",
@@ -824,10 +825,12 @@ class BybitClient:
                     retry_reason=retry_reason,
                     queue_state=queue_info["state"],
                     queue_wait_ms=queue_info["wait_ms"],
-                    http_duration_ms=(
-                        (now_mono - t_start) * 1000 if queue_info["sent"]
-                        else None
-                    ),
+                    # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (review 3.3):
+                    # http_duration is measured STRICTLY around the
+                    # transport call (see ``send`` below) — it never
+                    # includes the limiter wait, the retry backoff or the
+                    # post-response processing.
+                    http_duration_ms=queue_info["http_ms"],
                     retry_backoff_ms=queue_info["backoff_ms"],
                     logical_total_ms=(now_mono - anchor_mono) * 1000,
                     limiter_result=queue_info["limiter_result"],
@@ -991,17 +994,29 @@ class BybitClient:
                 nonlocal last_rl_ret_code
 
                 def send():
-                    if not signed:
+                    # Review 3.3: ``http_duration_ms`` is measured STRICTLY
+                    # around the transport call — limiter wait (already
+                    # spent), retry backoff (paid by the NEXT attempt) and
+                    # the response processing after this call are all
+                    # excluded.  The span is captured in ``finally`` so a
+                    # timeout/transport failure still reports the time the
+                    # transport actually consumed.
+                    t_http_start = time.monotonic()
+                    try:
+                        if not signed:
+                            return self.session.get(
+                                self.BASE_URL + endpoint, params=params,
+                                timeout=attempt_timeout)
+                        # Private endpoint (review R4-3): every HTTP attempt is
+                        # authenticated with a FRESH Bybit V5 signature computed over
+                        # exactly the query string the transport transmits.
                         return self.session.get(
                             self.BASE_URL + endpoint, params=params,
-                            timeout=attempt_timeout)
-                    # Private endpoint (review R4-3): every HTTP attempt is
-                    # authenticated with a FRESH Bybit V5 signature computed over
-                    # exactly the query string the transport transmits.
-                    return self.session.get(
-                        self.BASE_URL + endpoint, params=params,
-                        timeout=attempt_timeout,
-                        headers=self._sign_headers(urlencode(params)))
+                            timeout=attempt_timeout,
+                            headers=self._sign_headers(urlencode(params)))
+                    finally:
+                        queue_info["http_ms"] = (
+                            time.monotonic() - t_http_start) * 1000
 
                 try:
                     response = _send_audited(
@@ -1381,29 +1396,41 @@ class BybitClient:
 
     def get_tickers_timed(
         self, category: str = "linear",
-    ) -> tuple[list[dict[str, Any]], int | None]:
-        """Return the category's 24h statistics rows AND the exchange's own
-        quote timestamp in ONE request (ME_RUNTIME_TELEMETRY_EXTENSION_V1).
+    ) -> tuple[list[dict[str, Any]], int | None, int | None]:
+        """Return the category's 24h statistics rows plus the two distinct
+        timestamps (ME_RUNTIME_TELEMETRY_EXTENSION_V1, review 3.4 — checked
+        against the Bybit V5 unified response contract):
 
-        The second element is ``result.time`` in milliseconds — the SOURCE
-        EVENT instant of the quotes — or ``None`` when the response did not
-        carry one (unmeasured; never fabricated).  No extra REST call is
-        made: the timestamp rides the existing tickers response.
+        * ``exchange_response_ts_ms`` — the response's ``time`` field: the
+          SERVER's response-generation instant.  It is NOT the moment any
+          specific quote last changed and is never presented as one.
+        * ``source_event_ts_ms`` — the instant the returned quotes last
+          changed.  ``/v5/market/tickers`` carries NO per-symbol quote
+          timestamp in the V5 contract, so this is ALWAYS ``None`` here:
+          unmeasurable stays unmeasured, never fabricated.
+
+        No extra REST call is made: both ride the existing response.
         """
         payload = self._public_get("/v5/market/tickers", category=category)
         result = payload["result"]
-        event_ms: int | None = None
+        exchange_ms: int | None = None
         try:
-            raw_time = result.get("time")
+            # V5 unified contract: ``time`` is TOP LEVEL (sibling of
+            # retCode/result).  A ``result.time`` is tolerated as a variant
+            # of the same EXCHANGE-RESPONSE clock — still never a source
+            # event time.
+            raw_time = payload.get("time")
+            if raw_time is None:
+                raw_time = result.get("time")
             if raw_time is not None:
-                event_ms = int(raw_time)
+                exchange_ms = int(raw_time)
         except (TypeError, ValueError):
-            event_ms = None
-        return result.get("list", []), event_ms
+            exchange_ms = None
+        return result.get("list", []), exchange_ms, None
 
     def get_tickers(self, category: str = "linear") -> list[dict[str, Any]]:
         """Return the latest 24-hour market statistics for a category."""
-        rows, _ = self.get_tickers_timed(category)
+        rows, _exchange_ts, _event_ts = self.get_tickers_timed(category)
         return rows
 
     def get_liquid_symbols(
@@ -1497,6 +1524,10 @@ class BybitClient:
         order_queue_state = "DISABLED"
         order_queue_wait: float | None = None
         order_t_send: float | None = None
+        # Review 3.3: the submission's HTTP duration is measured STRICTLY
+        # around the transport call inside _create_order_attempt — never
+        # including the limiter wait or the pre/post processing.
+        order_http_span: dict[str, float] = {}
 
         def _emit_order_queue(http_ms: float | None) -> None:
             try:
@@ -1611,7 +1642,7 @@ class BybitClient:
                 symbol=symbol, body=body, headers=headers, guard=guard,
                 fingerprint=fingerprint, olink=olink, telemetry=telemetry,
                 caller=caller, logical_request_id=logical_request_id,
-                t_start=t_start)
+                t_start=t_start, http_span=order_http_span)
             limiter_outcome = "OK"   # definitive accepted submission
             return payload
         except Exception as _exc:
@@ -1627,17 +1658,17 @@ class BybitClient:
                         symbol, limiter_outcome)
             # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): the submission's ONE
             # gate-level queue record — queue wait vs HTTP vs logical total
-            # stay strictly apart.
-            _emit_order_queue(
-                (time.monotonic() - order_t_send) * 1000
-                if order_t_send is not None else None,
-            )
+            # stay strictly apart (review 3.3: the HTTP duration is the
+            # transport span, never the whole attempt).
+            _emit_order_queue(order_http_span.get("ms"))
 
     def _create_order_attempt(self, *, symbol: str, body: str,
                               headers: dict[str, str], guard: Any,
                               fingerprint: tuple, olink: str, telemetry: Any,
                               caller: str, logical_request_id: str,
-                              t_start: float) -> dict[str, Any]:
+                              t_start: float,
+                              http_span: dict[str, float] | None = None,
+                              ) -> dict[str, Any]:
         """ONE non-idempotent POST /v5/order/create HTTP attempt (never retried).
 
         Phase 4 extraction: the Issue #229 single-attempt send + durable-guard
@@ -1648,11 +1679,23 @@ class BybitClient:
         """
 
         try:
+            def _timed_post():
+                # Review 3.3: the HTTP duration is measured STRICTLY around
+                # the transport call (span recorded even when the POST
+                # raises a timeout/transport failure).
+                t_http_start = time.monotonic()
+                try:
+                    return self.session.post(
+                        self.BASE_URL + "/v5/order/create", data=body,
+                        headers=headers, timeout=_ORDER_EXECUTION_TIMEOUT_S,
+                    )
+                finally:
+                    if http_span is not None:
+                        http_span["ms"] = (
+                            time.monotonic() - t_http_start) * 1000
+
             response = _send_audited(
-                lambda: self.session.post(
-                    self.BASE_URL + "/v5/order/create", data=body,
-                    headers=headers, timeout=_ORDER_EXECUTION_TIMEOUT_S,
-                ),
+                _timed_post,
                 lambda exc: _record_attempt(
                     telemetry, response=None,
                     endpoint="/v5/order/create", caller=caller, symbol=symbol,
