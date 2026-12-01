@@ -143,7 +143,13 @@ class InverseShortContour:
         # reconciliation, outbox replay, pending-close recovery) — including
         # EXIT_ONLY (DRAINING) and fail-closed states, so an open position
         # is never stranded.
-        closed = self.engine.check_exits(prices, funding_rates_percent, bars)
+        try:
+            closed = self.engine.check_exits(prices, funding_rates_percent, bars)
+        except Exception:
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: account the IN-FLIGHT
+            # position as a FAILED evaluation, then propagate unchanged.
+            self.engine.note_exit_evaluation_failure()
+            raise
         opened: list[Any] = []
         if self.activated and not self.exit_only:
             opened = self.engine.open_entries(prices)
@@ -194,6 +200,9 @@ class InverseShortContour:
             "entries": len(opened),
             "exits": len(closed),
             "exit_reasons": [p.exit_reason for p in closed],
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: authoritative per-cycle
+            # exit-evaluation accounting straight from the engine.
+            **self.engine.last_exit_evaluation,
             "opened": opened,
             "closed": closed,
             "balance": account["balance"],

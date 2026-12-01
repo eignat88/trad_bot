@@ -168,6 +168,9 @@ class InverseShortContour:
             "entries": len(opened),
             "exits": len(closed),
             "exit_reasons": [p.exit_reason for p in closed],
+            # ME_RUNTIME_TELEMETRY_EXTENSION_V1: authoritative per-cycle
+            # exit-evaluation accounting straight from the engine.
+            **self.engine.last_exit_evaluation,
             "opened": opened,
             "closed": closed,
             "balance": account["balance"],
