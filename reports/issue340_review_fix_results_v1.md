@@ -2,7 +2,7 @@
 
 ## PR / SHAs
 * PR: https://github.com/eignat88/trad_bot/pull/345 (updated)
-* Head SHA: `4e8795d` (branch `feat/issue340-me-runtime-telemetry-extension-v1`)
+* Head SHA: `0d56d83` (branch `feat/issue340-me-runtime-telemetry-extension-v1`; test evidence collected at `4e8795d`, the delta to `0d56d83` is documentation only)
 * Base SHA: `5a0d55d072eea6756509107bc26043f29e265074` (current `origin/main`)
 * Preserved integration stack (reproducibility of the original 254-profile):
   `archive/issue340-integration-stack-6dd0da0` (`02c4f72 → 9a39e2f → f24a5f2 → bfd032c → 744ad38 → 82d3179 → 52cbed9 → 6dd0da0 → 84742bb`).
