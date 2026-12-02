@@ -1,7 +1,10 @@
 # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 — TELEMETRY GAP CLOSURE (Issue #341)
 
 **Статус:** точечное закрытие гэпов аудита покрытия (verdict аудита: `PARTIALLY_IMPLEMENTED`).
-**Ветка:** `feat/issue341-telemetry-gap-closure-v1`. **BASE:** `5c922098f62a0de77bae87b432e1db405c868e35` (GitHub `main` HEAD, merge PR #346).
+**Ветка:** `feat/issue341-telemetry-gap-closure-v1`.
+**BASE:** `5c922098f62a0de77bae87b432e1db405c868e35` (GitHub `main` HEAD, merge PR #346).
+**HEAD:** `72d8070da9ef69f111bd30228cc81bd48f338311` (`feat(#341): close BYBIT_LIMITER_TELEMETRY_HARDENING_V1 telemetry coverage gaps`).
+**Draft PR:** [#347](https://github.com/eignat88/trad_bot/pull/347) (draft, ссылается на #341).
 **Parent Issue:** #331. **Planning PR:** #341.
 **Принцип:** существующая инфраструктура НЕ пере-реализуется — закрываются только аудированные гэпы G-P1-1…G-P2-8. Существующие пороги `CRITERIA` не изменены и не ослаблены.
 
