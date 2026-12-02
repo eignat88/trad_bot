@@ -1,0 +1,18 @@
+Issue #341 - Full suite evidence archive
+Accepted source HEAD: 63e6f83a2c678debd05fb44d736640d8ef5a3d01
+Base SHA: 72e281da0e271fea1c057b1e038facaa59f34daa
+Archive host: trad-bot-01
+Archive path: /var/lib/trad_bot_acceptance/issue341/63e6f83a2c678debd05fb44d736640d8ef5a3d01/fullsuite_evidence.tar.gz
+
+Archive SHA256:
+9b7d1d6225e7f8b6c3aeebac2fb6414fab751c47355fceb038390f2d2634004d  fullsuite_evidence.tar.gz
+
+Original artifact SHA256:
+b2c9a4f57e33bcb8169c3d52b6960f55db583e91b3501f6c73c3860defd04d9c  reports/issue341_junit_base.xml
+5c5481fad93592747088ab7287042ed5506f179f6d9a966e48ba54ca74c34a78  reports/issue341_junit_head.xml
+
+Both original files were verified after extraction.
+Historical JUnit references in reports are preserved.
+Raw XML files are archived outside the final repository tree.
+These reports predate the final F07 acceptance.
+Restore from the verified archive or accepted source HEAD.
