@@ -126,6 +126,6 @@ All F01–F06 checks pass after the fix; every reproduced defect is closed by a 
 
 | Field | Value |
 |---|---|
-| Fix commit | recorded below after publication |
-| Remote HEAD | recorded below after publication |
+| Fix commit | `0cec4a17a47fc3927f49803ca556a4e7ecfe4ea6` — `fix(#341): final acceptance hardening of producer stream accounting (F01-F06)` |
+| Remote HEAD | `origin/feat/issue341-independent-acceptance-fix-v1` published and verified equal to the local branch head at publication; the exact remote SHA is the branch tip containing this report record (checked with `git ls-remote` at publication time, see the acceptance thread) |
 | PR #347 | OPEN (not closed by this work) |
