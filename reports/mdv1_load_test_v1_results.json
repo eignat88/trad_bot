@@ -1,0 +1,181 @@
+{
+  "schema_version": "mdv1_load_test_v2",
+  "model_disclaimer": "MODELED OFFLINE NUMBERS - NOT A CONFIRMED PRODUCTION ECONOMY. Simulated client, synthetic bars, fixed REST latency; the figures model the request-deduplication mechanics only. Production measurements are NOT included in this run.",
+  "workload": {
+    "seed": 343,
+    "trace_requests": 300,
+    "trace_replays": 2,
+    "symbols": 8,
+    "rest_latency_s": 0.01
+  },
+  "baseline_vs_optimized": {
+    "baseline_rest_modelled": 600,
+    "optimized_rest_measured": 33,
+    "api_savings_ratio_modelled": 0.945,
+    "second_pass_rest_calls": 0,
+    "rest_amplification_factor": 0.0,
+    "note": "baseline = no-cache model (1 logical request = 1 REST); optimized = measured client calls of the real cache; amplification = REST calls per logical request on the second pass of the same trace"
+  },
+  "pit": {
+    "klines": {
+      "requests": 318,
+      "violations": 0,
+      "rows_served": 28020
+    },
+    "tickers": {
+      "requests": 216,
+      "violations": 0,
+      "rows_served": 1728
+    },
+    "funding": {
+      "requests": 66,
+      "violations": 0,
+      "rows_served": 66
+    }
+  },
+  "masked_candles_measured": {
+    "dropped_by_source": 3,
+    "reported_as_missing": 3,
+    "masked_candles": 0,
+    "masked_timestamps": [],
+    "coverage_valid": false
+  },
+  "scenarios": {
+    "cold_start": {
+      "requests": 708,
+      "rest_calls": 17,
+      "hit_ratio": 0.9519774011299436,
+      "hits": 674.0,
+      "misses": 34.0,
+      "coalesced": 17.0,
+      "lease_wait_ms_total": 405.79795837402344,
+      "suppressed_rest_total": 0.0,
+      "cutoff_reject_total": 0.0,
+      "stale_reject_total": 0.0,
+      "incomplete_not_cached_total": 0.0,
+      "http_attempt_total": 17.0,
+      "p50_ms": 0.6531999679282308,
+      "p95_ms": 2.7054999954998493,
+      "p99_ms": 24.988299992401153,
+      "mean_ms": 1.8573439254005846
+    },
+    "steady": {
+      "requests": 4876,
+      "rest_calls": 0,
+      "hit_ratio": 1.0,
+      "hits": 4876.0,
+      "misses": 0.0,
+      "coalesced": 0.0,
+      "lease_wait_ms_total": 0.0,
+      "suppressed_rest_total": 0.0,
+      "cutoff_reject_total": 0.0,
+      "stale_reject_total": 0.0,
+      "incomplete_not_cached_total": 0.0,
+      "http_attempt_total": 0.0,
+      "p50_ms": 1.9536999752745032,
+      "p95_ms": 5.352599953766912,
+      "p99_ms": 8.10730003286153,
+      "mean_ms": 2.2194256156904912
+    },
+    "burst_16_threads_same_key": {
+      "requests": 3981,
+      "rest_calls": 1,
+      "hit_ratio": 0.9959809093192665,
+      "hits": 3965.0,
+      "misses": 16.0,
+      "coalesced": 15.0,
+      "lease_wait_ms_total": 531.442403793335,
+      "suppressed_rest_total": 0.0,
+      "cutoff_reject_total": 0.0,
+      "stale_reject_total": 0.0,
+      "incomplete_not_cached_total": 0.0,
+      "http_attempt_total": 1.0,
+      "p50_ms": 2.890300005674362,
+      "p95_ms": 6.122899998445064,
+      "p99_ms": 8.041399996727705,
+      "mean_ms": 3.219560637781305
+    },
+    "process_contention": {
+      "processes": 3,
+      "exit_codes": [
+        0,
+        0,
+        0
+      ],
+      "all_exited_zero": true,
+      "rest_calls_total": 1,
+      "rows_served_per_process": [
+        150,
+        150,
+        150
+      ],
+      "single_flight_holds": true
+    },
+    "expired_lease_reclaim": {
+      "reclaimed": true,
+      "lease_reclaims": 1,
+      "elapsed_ms": 146
+    },
+    "live_owner_timeout": {
+      "status": "busy",
+      "rest_calls": 0,
+      "busy_reported": true,
+      "no_fanout": true
+    },
+    "store_write_failure": {
+      "served_rows": 50,
+      "store_write_failed_marker": true,
+      "store_write_failure_total": 1.0,
+      "data_still_served": true
+    },
+    "lease_dir_unavailable": {
+      "served_rows": 50,
+      "degraded_marker": true,
+      "state_degraded_total": 1.0,
+      "bounded": true
+    },
+    "cache_corruption": {
+      "served_rows_after_corruption": 50,
+      "repair_fills": 1,
+      "corrupt_total": 1.0,
+      "exactly_one_repair_fill": true
+    },
+    "process_crash_recovery": {
+      "crasher_exit_code": 1,
+      "served_rows_after_crash": 50,
+      "recovered": true,
+      "rest_calls": 1
+    },
+    "incomplete_historical_range": {
+      "coverage_valid": false,
+      "missing_timestamps": [
+        1796121300000
+      ],
+      "fabricated_rows": [],
+      "cached_despite_incomplete": false
+    },
+    "valid_pit_nonzero_rows": {
+      "kline_rows_served": 50,
+      "ticker_rows_served": 8,
+      "funding_served": true,
+      "all_ok": true,
+      "pit_violations": 0
+    }
+  },
+  "selftest": {
+    "worker_exception_exit_code": 2,
+    "non_zero_on_worker_failure": true
+  },
+  "measurements_scope": {
+    "measured_simulated_calls": true,
+    "modeled_savings": true,
+    "production_measurements": false
+  },
+  "limitations": [
+    "offline simulated workload, not production traffic",
+    "REST latency is synthetic; p50/p95/p99 are model figures",
+    "modeled API savings must never be presented as confirmed",
+    "multi-process scenario uses real OS processes (spawn)",
+    "live-owner timeout / store failure / lease-dir outage are fault-injection stubs, not real outages"
+  ]
+}

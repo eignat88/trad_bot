@@ -888,6 +888,17 @@ def test_every_allowed_new_prefix_routes_on(tmp_path, monkeypatch):
         "tests/test_me_runtime_funding_",
         "tests/_funding_replay_harness_",
         "docs/issue341_runtime_funding_request_optimization_",
+        # Issue #343 (MDV1 final integration): the MDV1 test / evidence /
+        # docs / config prefixes are NOT phase-2 surfaces — same cross-PR
+        # mechanical class, route the FULL PR gate (NO_PHASE2).  The MDV1
+        # EXACT entries (app/market_data/mdv1/, analysis/issue343*/,
+        # mdv1_contract.v1.json) are governed exact paths mirrored in the
+        # workflow's PHASE2_EXACT_PATHS and keep routing PHASE2_ONLY.
+        "tests/test_mdv1_",
+        "reports/mdv1_",
+        "reports/issue343_",
+        "docs/issue343_",
+        "deploy/config/mdv1_",
     }
     for entry in allowed_new:
         sample = entry if not entry.endswith("_") else entry + "sample_v1.py"
