@@ -576,10 +576,25 @@ def _records_completeness_value(m: dict) -> Any:
       indistinguishable from edge truncation and stays ``None``;
     * window incomplete -> ``None`` (incomplete evidence is never PASS);
     * stream proven complete in a complete window -> ``1.0``.
+
+    INDEPENDENT ACCEPTANCE HARDENING (F02–F05):
+
+    * a proven stream-integrity violation (contradictory producer
+      counters, negative values, a repeated ``stream_seq``) is FAIL
+      (``0.0``) — contradictory data must NEVER reach PASS;
+    * an emitter whose completeness cannot be proven (missing boundary
+      anchors without an observable stream origin, an unproven tail past
+      the closing anchor) keeps the criterion at ``None`` (NO_DATA) —
+      insufficient evidence is never PASS and never a substitution of the
+      observed count for the expected count.
     """
     comp = _get(m, "api", "records_completeness") or {}
     stream = comp.get("stream") or {}
+    if stream.get("integrity_violations"):
+        return 0.0
     if stream.get("expected_source") != "producer_stream_counters":
+        return None
+    if stream.get("unprovable_emitters"):
         return None
     expected = stream.get("records_expected")
     if not expected:
@@ -815,15 +830,34 @@ def collect(lines, window_min: float | None = None,
 
     def _register_seq(emitter: str, seq: int, kind: str,
                       region: str) -> None:
-        """Record one producer event-sequence number (GAP-01)."""
+        """Record one producer event-sequence number (GAP-01).
+
+        INDEPENDENT ACCEPTANCE HARDENING (F03): the per-emitter
+        ``stream_seq`` is strictly monotonic and append-only — a REPEATED
+        sequence number (two process instances sharing one emitter id, or
+        forged/duplicated records) is tracked as a stream-integrity
+        violation and never silently collapsed: duplicates can not
+        compensate lost records and always exclude a positive verdict.
+        """
         block = stream_emitters.setdefault(emitter, {
             "seqs": set(), "kinds": {"api_call": 0, "api_skip": 0, "queue": 0},
             "regions": set(),
+            "duplicate_stream_seq_records": 0,
+            "duplicate_stream_seq_samples": [],
+            "origin_region": None,
         })
+        if seq in block["seqs"]:
+            block["duplicate_stream_seq_records"] += 1
+            if len(block["duplicate_stream_seq_samples"]) < 5:
+                block["duplicate_stream_seq_samples"].append(seq)
         block["seqs"].add(seq)
         if kind in block["kinds"]:
             block["kinds"][kind] += 1
         block["regions"].add(region)
+        if seq == 1 and block["origin_region"] is None:
+            # the observed stream origin (stream_seq=1) proves the START of
+            # the emitter's sequence space (F02/F05 segment proof)
+            block["origin_region"] = region
 
     # ---- semantic slot records (GAP-02) -------------------------------
     # (lid, attempt_index) -> {"api": [rec...], "queue": [rec...], "regions"}
@@ -1759,6 +1793,68 @@ def collect(lines, window_min: float | None = None,
     attempts_only = attempt_slot_keys - queue_slot_keys
     paired_ok = all_slots - set(slot_count_mismatches)
     pairing_authoritative = bool(attempt_slot_keys and queue_slot_keys)
+    # INDEPENDENT ACCEPTANCE HARDENING (F03/F04): stream-integrity
+    # validation of the PRODUCER evidence itself.  Producer anchors are
+    # CONTRADICTORY when their cumulative counters are negative, when
+    # ``last_seq`` disagrees with ``api_call + api_skip + queue`` or when
+    # they DECREASE along one emitter id (corrupted counters / counters of
+    # two process instances mixed into one emitter id); a REPEATED
+    # ``stream_seq`` inside one emitter id breaks the strictly-monotonic
+    # append-only sequence contract.  Contradictions are FAIL material —
+    # never PASS, never averaged away.  MISSING/mistyped anchor fields are
+    # absence of evidence, not contradiction: such an emitter becomes
+    # unprovable (NO_DATA) and never FAILs on the absence alone.
+    anchor_emitters = {a["emitter"] for a in stream_anchors}
+    anchor_violation_names: set[str] = set()
+    anchor_violation_details: list[dict[str, Any]] = []
+    anchors_valid: dict[str, bool] = {}
+
+    def _anchor_violation(kind: str, emitter: str,
+                          anchor: dict[str, Any]) -> None:
+        anchor_violation_names.add(kind)
+        if len(anchor_violation_details) < 8:
+            anchor_violation_details.append({
+                "kind": kind, "emitter": emitter,
+                "last_seq": anchor.get("last_seq"),
+                "counts": [anchor.get("api_call"), anchor.get("api_skip"),
+                           anchor.get("queue")],
+            })
+
+    for emitter in sorted(anchor_emitters):
+        alist = sorted(
+            (a for a in stream_anchors if a["emitter"] == emitter),
+            key=lambda a: (a["epoch"] is None, a["epoch"] or 0.0,
+                           a.get("last_seq") or 0))
+        prev_vals: tuple[int, ...] | None = None
+        valid = True
+        for anchor in alist:
+            vals = (anchor.get("api_call"), anchor.get("api_skip"),
+                    anchor.get("queue"), anchor.get("last_seq"))
+            if not all(isinstance(v, int) and not isinstance(v, bool)
+                       for v in vals):
+                valid = False
+                continue
+            if any(v < 0 for v in vals):
+                valid = False
+                _anchor_violation("anchor_negative_values", emitter, anchor)
+            elif sum(vals[:3]) != vals[3]:
+                valid = False
+                _anchor_violation(
+                    "anchor_counter_sum_mismatch", emitter, anchor)
+            if prev_vals is not None and any(
+                    v < p for v, p in zip(vals, prev_vals)):
+                valid = False
+                _anchor_violation(
+                    "anchor_counters_decreasing", emitter, anchor)
+            prev_vals = vals
+        anchors_valid[emitter] = valid
+    duplicate_stream_seq_records = sum(
+        block.get("duplicate_stream_seq_records", 0)
+        for block in stream_emitters.values())
+    if duplicate_stream_seq_records:
+        anchor_violation_names.add("duplicate_stream_seq")
+    stream_integrity_violations = sorted(anchor_violation_names)
+
     violations: list[str] = []
     for bad, name in (
             (dup_records, "duplicate_records"),
@@ -1801,6 +1897,10 @@ def collect(lines, window_min: float | None = None,
              "limiter_result_contradiction")):
         if bad:
             violations.append(name)
+    # INDEPENDENT ACCEPTANCE HARDENING (F03/F04): contradictory producer
+    # stream evidence (anchor invariants, duplicate stream_seq) is a FAIL.
+    for name in stream_integrity_violations:
+        violations.append(name)
     api["reconciliation"] = {
         "evaluable": bool(records_total or queue["records"]),
         "ok": not violations,
@@ -1866,6 +1966,21 @@ def collect(lines, window_min: float | None = None,
         pairing_completeness = None
 
     # ---- stream completeness (producer counters / event sequences) -----
+    # INDEPENDENT ACCEPTANCE HARDENING (F01/F02/F05): EVERY emitter that
+    # left ANY evidence — records OR anchors — is evaluated.  An emitter
+    # whose records were ALL lost while its anchors survived (F01) is never
+    # skipped: its anchor delta is still the independent expected count and
+    # the loss is proven.  Two counter-proof modes per emitter:
+    #   bracket — anchors at/before the window start AND at/after the
+    #             window end (the window is bracketed);
+    #   segment — a restart-style emitter (F02) whose stream CLOSES at its
+    #             final anchor: the closing anchor covers the last observed
+    #             record (no unproven tail) and the interval start is either
+    #             an anchor at/before the window start or the OBSERVED
+    #             stream origin (stream_seq=1 visible in the export).
+    # The expected count always matches the EVALUATED INTERVAL (t0, t1] —
+    # never the window, never the observed count (F05).  Anything that
+    # cannot be proven lands in ``unprovable_emitters`` -> NO_DATA.
     emitters_info: dict[str, Any] = {}
     stream_expected: int | None = None
     stream_observed: int | None = None
@@ -1874,52 +1989,94 @@ def collect(lines, window_min: float | None = None,
     stream_source = "absent"
     anchored_emitters = 0
     seq_only_emitters = 0
+    unprovable_emitters: list[str] = []
     anchors_bracket_window = False
-    if stream_emitters and not stream_unsequenced:
+    all_stream_emitters = sorted(set(stream_emitters) | anchor_emitters)
+    if all_stream_emitters and not stream_unsequenced:
         totals_expected = 0
         totals_observed = 0
         seq_expected = 0
         seq_observed = 0
-        for emitter, eblock in sorted(stream_emitters.items()):
-            seqs = eblock["seqs"]
-            if not seqs:
-                continue
+
+        def _anchor_usable(a: dict[str, Any]) -> bool:
+            """Admissible as expected-count evidence: complete, non-
+            negative, self-consistent counters (F04)."""
+            vals = (a.get("api_call"), a.get("api_skip"),
+                    a.get("queue"), a.get("last_seq"))
+            return (all(isinstance(v, int) and not isinstance(v, bool)
+                        for v in vals)
+                    and all(v >= 0 for v in vals)
+                    and sum(vals[:3]) == vals[3])
+
+        for emitter in all_stream_emitters:
+            eblock = stream_emitters.get(emitter)
+            seqs = eblock["seqs"] if eblock else set()
             e_anchors = sorted(
                 (a for a in stream_anchors
                  if a["emitter"] == emitter and a["epoch"] is not None),
-                key=lambda a: a["epoch"])
-            t0 = t1 = None
-            if explicit_bounds:
-                below = [a for a in e_anchors if a["epoch"] <= win_start_e]
-                above = [a for a in e_anchors if a["epoch"] >= win_end_e]
-                if below and above:
-                    t0, t1 = below[-1], above[0]
-            elif e_anchors:
-                t0, t1 = e_anchors[0], e_anchors[-1]
+                key=lambda a: (a["epoch"], a.get("last_seq") or 0))
+            usable = [a for a in e_anchors if _anchor_usable(a)]
             info: dict[str, Any] = {
-                "records": len(seqs), "kinds": dict(eblock["kinds"]),
+                "records": len(seqs),
+                "kinds": dict(eblock["kinds"]) if eblock
+                    else {"api_call": 0, "api_skip": 0, "queue": 0},
+                "anchor_bracketed": False,
+                "mode": "unprovable",
+                "duplicate_stream_seq_records":
+                    eblock.get("duplicate_stream_seq_records", 0)
+                    if eblock else 0,
             }
-            if t0 is not None and t1 is not None and t1 is not t0 \
+            below = [a for a in usable
+                     if explicit_bounds and a["epoch"] <= win_start_e]
+            above = [a for a in usable
+                     if explicit_bounds and a["epoch"] >= win_end_e]
+            t0 = t1 = None
+            mode = None
+            if explicit_bounds:
+                if below and above:
+                    t0, t1, mode = below[-1], above[0], "bracket"
+            elif len(usable) >= 2:
+                t0, t1, mode = usable[0], usable[-1], "bracket"
+            if mode is None and explicit_bounds and usable:
+                # F02/F05 segment-close proof: the emitter's LAST anchor
+                # closes its stream when it covers the last observed
+                # record (no unproven tail) and the interval start is
+                # anchored (an anchor at/before the window start or the
+                # observed stream origin).  Without both the segment is
+                # unprovable — NO_DATA, never a silent PASS.
+                closer = max(usable,
+                             key=lambda a: (a["epoch"], a["last_seq"]))
+                lo = below[-1] if below else None
+                if lo is None and 1 in seqs and (
+                        (eblock or {}).get("origin_region") or "") != "beyond":
+                    lo = {"api_call": 0, "api_skip": 0, "queue": 0,
+                          "last_seq": 0, "epoch": None,
+                          "source": "stream_origin"}
+                tail_unproven = bool(seqs) and closer["last_seq"] < max(seqs)
+                if lo is not None and closer["epoch"] > win_start_e \
+                        and not tail_unproven:
+                    t0, t1, mode = lo, closer, "segment"
+            if mode in ("bracket", "segment") and t0 is not None \
+                    and t1 is not None and t1 is not t0 \
                     and t1["last_seq"] >= t0["last_seq"]:
-                c0 = (t0["api_call"] or 0) + (t0["api_skip"] or 0) \
-                    + (t0["queue"] or 0)
-                c1 = (t1["api_call"] or 0) + (t1["api_skip"] or 0) \
-                    + (t1["queue"] or 0)
+                c0 = t0["api_call"] + t0["api_skip"] + t0["queue"]
+                c1 = t1["api_call"] + t1["api_skip"] + t1["queue"]
                 expected = max(0, c1 - c0)
-                lo, hi = t0["last_seq"], t1["last_seq"]
-                observed = sum(1 for s in seqs if lo < s <= hi)
+                lo_seq, hi_seq = t0["last_seq"], t1["last_seq"]
+                observed = sum(1 for s in seqs if lo_seq < s <= hi_seq)
                 info.update({
                     "expected": expected,
                     "observed_in_anchor_range": observed,
                     "lost_in_anchor_range": max(0, expected - observed),
                     "anchor_bracketed": True,
-                    "anchor_t0_seq": lo, "anchor_t1_seq": hi,
+                    "mode": mode,
+                    "anchor_t0_seq": lo_seq, "anchor_t1_seq": hi_seq,
                 })
                 totals_expected += expected
                 totals_observed += observed
                 anchored_emitters += 1
-            else:
-                # event-sequence-only evidence (no bracketing counters):
+            elif seqs:
+                # event-sequence-only evidence (no counter proof):
                 # internal gaps are provable, head/tail loss is NOT — this
                 # weaker source can FAIL on proven loss but never PASS.
                 s_min, s_max = min(seqs), max(seqs)
@@ -1929,13 +2086,21 @@ def collect(lines, window_min: float | None = None,
                     "observed_in_anchor_range": len(seqs),
                     "lost_in_anchor_range": max(0, expected_seq - len(seqs)),
                     "anchor_bracketed": False,
+                    "mode": "seq_only",
                     "seq_range": [s_min, s_max],
                 })
                 seq_expected += expected_seq
                 seq_observed += len(seqs)
                 seq_only_emitters += 1
+                unprovable_emitters.append(emitter)
+            else:
+                # anchor-only evidence without any counter proof (e.g. a
+                # lone anchor at/before the window start): the emitter's
+                # in-window emission is unknown — never GO (F01).
+                info.update({"expected": None, "mode": "unprovable"})
+                unprovable_emitters.append(emitter)
             emitters_info[emitter] = info
-        n_emitters = len(emitters_info)
+        n_emitters = len(all_stream_emitters)
         if n_emitters and anchored_emitters == n_emitters:
             stream_source = "producer_stream_counters"
             stream_expected = totals_expected
@@ -1993,12 +2158,22 @@ def collect(lines, window_min: float | None = None,
             "unsequenced_records": stream_unsequenced,
             "anchors_bracket_window": anchors_bracket_window,
             "emitters": emitters_info,
+            # INDEPENDENT ACCEPTANCE HARDENING (F03/F04): stream-integrity
+            # verdict inputs — contradictory producer evidence, repeated
+            # stream_seq values and emitters whose completeness cannot be
+            # proven (F02/F05).
+            "integrity_violations": stream_integrity_violations,
+            "duplicate_stream_seq_records": duplicate_stream_seq_records,
+            "anchor_violations": anchor_violation_details,
+            "unprovable_emitters": unprovable_emitters,
             "note": ("absolute expected counts come ONLY from the "
                      "independent producer stream counters (anchor deltas) "
                      "backed by per-record event sequences; the union of "
                      "observed records is never evidence of completeness; "
                      "sequence-only evidence can prove loss but never "
-                     "completeness"),
+                     "completeness; contradictory producer counters, "
+                     "negative values and repeated stream_seq are FAIL, "
+                     "unprovable emitters are NO_DATA"),
         },
         "note": ("expected records come ONLY from independent producer "
                  "telemetry (stream counters / event sequences); an unknown "

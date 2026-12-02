@@ -445,6 +445,7 @@ class ApiTelemetry:
         self._stream_seq = 0
         self._stream_counts = {"api_call": 0, "api_skip": 0, "queue": 0}
         self._anchor_every = _anchor_every_from_env()
+        self._pid = os.getpid()
         self._cycle_id = 0
         self._cycle_active = False
         self._cycle_start = 0.0
@@ -471,9 +472,31 @@ class ApiTelemetry:
     # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (Issue #341, GAP-01): producer
     # stream accounting — independent expected-count evidence.
     # ------------------------------------------------------------------
+    def _ensure_stream_identity(self) -> None:
+        """Re-key the stream after a process split (final acceptance F02).
+
+        Every PROCESS INSTANCE owns a unique emitter id and its own
+        ``stream_seq`` / cumulative-counter space.  The project launches
+        child processes with the ``multiprocessing`` ``spawn`` start method
+        (each child re-imports this module and draws a fresh emitter id),
+        but a ``fork``-inherited copy of this singleton would otherwise keep
+        the parent's emitter id AND its sequence counters — two processes
+        would then share one emitter id and interleave ``stream_seq``
+        values, mixing the counters of two process instances.  Detect the
+        pid change and start a FRESH per-instance stream: a new emitter id,
+        stream_seq=0 and zero counters.  Must run with ``self._lock`` held.
+        """
+        if self._pid == os.getpid():
+            return
+        self._pid = os.getpid()
+        self._emitter_id = uuid4().hex[:8]
+        self._stream_seq = 0
+        self._stream_counts = {"api_call": 0, "api_skip": 0, "queue": 0}
+
     def _register_stream(self, kind: str) -> tuple[str, int, bool]:
         """Count one emitted record: returns (emitter, seq, anchor_due)."""
         with self._lock:
+            self._ensure_stream_identity()
             self._stream_seq += 1
             self._stream_counts[kind] = self._stream_counts.get(kind, 0) + 1
             seq = self._stream_seq
@@ -484,6 +507,7 @@ class ApiTelemetry:
     def stream_anchor(self) -> dict[str, Any]:
         """Cumulative emission counters + last sequence of THIS process."""
         with self._lock:
+            self._ensure_stream_identity()
             return {
                 "emitter": self._emitter_id,
                 "api_call": self._stream_counts.get("api_call", 0),

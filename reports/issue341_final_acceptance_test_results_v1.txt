@@ -1,0 +1,450 @@
+BYBIT_LIMITER_TELEMETRY_HARDENING_V1 - FINAL ACCEPTANCE TEST RESULTS
+Issue #341 (acceptance hardening) - related: #331 #340 #347 #348
+Branch: feat/issue341-independent-acceptance-fix-v1
+BASE (task):            72e281da0e271fea1c057b1e038facaa59f34daa
+HEAD before fix:        2d754c3afe39c14d8566298a06c103195a530618
+Python: 3.13.17, pytest 9.2.0 - offline (no Bybit, no production PostgreSQL)
+
+Scenario set: tests/test_issue341_final_acceptance_hardening_v1.py (F01-F06)
+Environment override used for reproduction runs:
+  ISSUE341H_COLLECTOR_PATH - alternate collector module path
+
+================================================================================
+RUN 1/3 - F01-F06 BEFORE the hardening fix (code state = HEAD 2d754c3a)
+Result: 14 failed, 11 passed  <- the failing tests are the reproduced defects
+================================================================================
+============================= test session starts =============================
+collecting ... collected 25 items
+
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f00_full_correct_telemetry_reaches_go PASSED [  4%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f01_total_record_loss_of_one_emitter_is_detected FAILED [  8%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f01_absence_of_all_records_and_anchors_of_expected_service PASSED [ 12%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_proven_segments_passes_completeness FAILED [ 16%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_unproven_segment_is_no_data FAILED [ 20%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_same_emitter_id_two_instances_never_mix FAILED [ 24%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_emitter_ids_unique_across_spawned_process_instances PASSED [ 28%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters FAILED [ 32%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_stream_seq_strictly_monotonic_per_emitter PASSED [ 36%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_with_different_content_excludes_go FAILED [ 40%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_identical_record_excludes_go FAILED [ 44%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicates_never_compensate_lost_records FAILED [ 48%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_anchor_last_seq_sum_mismatch_is_fail FAILED [ 52%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_decreasing_cumulative_counters_is_fail FAILED [ 56%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_negative_anchor_values_are_fail FAILED [ 60%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_counter_vs_observed_discrepancy_is_fail PASSED [ 64%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven FAILED [ 68%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_without_origin_is_no_data FAILED [ 72%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_final_anchor_is_no_data FAILED [ 76%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_both_anchors_is_no_data PASSED [ 80%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_expected_count_matches_evaluated_interval_with_context_events PASSED [ 84%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_anchors_matched_to_real_window_bounds PASSED [ 88%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_concurrent_registration_loses_nothing_and_duplicates_nothing PASSED [ 92%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_out_of_order_write_vs_stream_seq_keeps_verdict_correct PASSED [ 96%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_telemetry_fail_open_never_blocks_the_request_path PASSED [100%]
+
+================================== FAILURES ===================================
+____________ test_f01_total_record_loss_of_one_emitter_is_detected ____________
+
+    def test_f01_total_record_loss_of_one_emitter_is_detected():
+        """F01: ALL API+Queue records of emitter X vanish while its control
+        anchors survive.  The collector must detect the loss (the anchors are
+        the independent expected-count evidence) and GO is forbidden.  The
+        records of emitter Y must NEVER compensate X's loss."""
+        tool = _tool()
+        lines, x, y = _two_emitter_window()
+        victim = [ln for ln in lines
+                  if f"emitter={x.emitter} " in ln
+                  and ("BYBIT_API_CALL" in ln or "BYBIT_QUEUE_TELEMETRY" in ln)]
+        assert len(victim) == 30                     # X's whole stream
+        kept = [ln for ln in lines if ln not in victim]
+        metrics = _collect(tool, kept)
+    
+        stream = _stream_block(metrics)
+        assert stream["expected_source"] == "producer_stream_counters"
+        # X's anchors are preserved -> its expected count is still provable
+>       assert stream["emitters"][x.emitter]["expected"] == 30
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'e51e1001'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:379: KeyError
+__________ test_f02_restart_with_proven_segments_passes_completeness __________
+
+    def test_f02_restart_with_proven_segments_passes_completeness():
+        """F02: a process restart inside the window changes the emitter id and
+        resets the sequence/counters.  Counters of the two instances are NEVER
+        mixed (strictly per-emitter accounting) and, when the completeness of
+        BOTH segments is proven by producer anchors, the completeness criterion
+        is PASS (GO is reachable)."""
+        tool = _tool()
+        metrics = _collect(tool, _restart_window(proven=True))
+        stream = _stream_block(metrics)
+>       assert stream["expected_source"] == "producer_stream_counters"
+E       AssertionError: assert 'producer_event_sequence' == 'producer_stream_counters'
+E         
+E         - producer_stream_counters
+E         + producer_event_sequence
+
+tests\test_issue341_final_acceptance_hardening_v1.py:424: AssertionError
+______________ test_f02_restart_with_unproven_segment_is_no_data ______________
+
+    def test_f02_restart_with_unproven_segment_is_no_data():
+        """F02: when the completeness of a segment cannot be proven (the
+        closing anchor of the dead instance is missing), the criterion is
+        NO_DATA — insufficient evidence is never PASS and never FAIL."""
+        tool = _tool()
+        metrics = _collect(tool, _restart_window(proven=False))
+        stream = _stream_block(metrics)
+>       assert stream.get("unprovable_emitters") == ["aaaa0101"]
+E       AssertionError: assert None == ['aaaa0101']
+E        +  where None = <built-in method get of dict object at 0x00000224712F1880>('unprovable_emitters')
+E        +    where <built-in method get of dict object at 0x00000224712F1880> = {'expected_source': 'producer_event_sequence', 'records_expected': 60, 'records_observed': 60, 'records_lost': 0, ...}.get
+
+tests\test_issue341_final_acceptance_hardening_v1.py:448: AssertionError
+______________ test_f02_same_emitter_id_two_instances_never_mix _______________
+
+    def test_f02_same_emitter_id_two_instances_never_mix():
+        """F02: two process instances that accidentally share one emitter id
+        (fork-inherited state / id collision) interleave their sequence spaces
+        and reset cumulative counters.  The collector must NEVER merge those
+        counters into one proven-complete stream — the duplicated sequence
+        numbers and the counter reset exclude any positive verdict."""
+        tool = _tool()
+        shared = "deadbee1"
+        lines: list[str] = [_anchor_line(_ts(14, 59, 55), shared, 0, 0, 0, 0)]
+        lines.extend(_window_scaffold())
+        for i in range(10):                       # instance A: seq 1..20
+            ts = _ts(15, i * 2, 5)
+            lid = f"areq{i:02d}"
+            lines.append(_api_line(ts, lid, 1, forced=(shared, 2 * i + 1)))
+            lines.append(_queue_line(ts, lid, 1, forced=(shared, 2 * i + 2)))
+        for i in range(10):                       # instance B: seq 1..20 AGAIN
+            ts = _ts(15, 30 + i * 2, 5)
+            lid = f"breq{i:02d}"
+            lines.append(_api_line(ts, lid, 1, forced=(shared, 2 * i + 1)))
+            lines.append(_queue_line(ts, lid, 1, forced=(shared, 2 * i + 2)))
+        # the closing anchor of instance B restarts the counters (seq 20)
+        lines.append(_anchor_line(_ts(16, 0, 5), shared, 10, 0, 10, 20))
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream["integrity_violations"], stream
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:479: KeyError
+____ test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters _____
+
+    def test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters():
+        """F02 producer contract: a copy of the telemetry singleton inherited
+        across a process split (POSIX ``fork`` copies the whole object graph,
+        including the emitter id and the sequence counters) must re-key its
+        stream on first use — a new emitter id and a sequence restart — so two
+        process instances can never share one emitter id or interleave their
+        stream_seq values."""
+        from app.exchange.api_telemetry import ApiTelemetry
+        parent = ApiTelemetry()
+        parent.record_call(
+            "/v5/market/tickers", "app/scanners/x.py", "S1", "15", 200,
+            12.0, "OK", "OK", 200,
+            logical_request_id="p1", attempt_index=1, total_attempts=1)
+    
+        # simulate the fork-inherited state: same object graph, foreign pid
+        child = ApiTelemetry.__new__(ApiTelemetry)
+        child.__dict__.update(
+            {k: v for k, v in parent.__dict__.items() if k != "_lock"})
+        child._lock = threading.Lock()
+        child._pid = os.getpid() - 1               # recorded in the PARENT process
+        assert child._emitter_id == parent._emitter_id   # state IS inherited
+    
+        child.record_call(
+            "/v5/market/tickers", "app/scanners/x.py", "S1", "15", 200,
+            12.0, "OK", "OK", 200,
+            logical_request_id="c1", attempt_index=1, total_attempts=1)
+        anchor = child.stream_anchor()
+>       assert anchor["emitter"] != parent._emitter_id   # re-keyed per instance
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert '7ba989f4' != '7ba989f4'
+E        +  where '7ba989f4' = <app.exchange.api_telemetry.ApiTelemetry object at 0x000002247114BC50>._emitter_id
+
+tests\test_issue341_final_acceptance_hardening_v1.py:560: AssertionError
+______ test_f03_duplicate_stream_seq_with_different_content_excludes_go _______
+
+    def test_f03_duplicate_stream_seq_with_different_content_excludes_go():
+        """F03: a repeated stream_seq inside one emitter id with DIFFERENT
+        content (a forged second logical request reusing two sequence numbers)
+        is an integrity violation of the append-only stream contract.  It must
+        exclude GO even though every logical level check is clean and the
+        sequence SET looks complete."""
+        tool = _tool()
+        lines = _full_clean_window()
+        # a forged request pair reusing stream_seq 41 (api) and 42 (queue)
+        lines.append(_api_line(_ts(15, 21, 5), "ghost1", 1,
+                               forced=("c0ffee42", 41)))
+        lines.append(_queue_line(_ts(15, 21, 5), "ghost1", 1,
+                                 forced=("c0ffee42", 42)))
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream["integrity_violations"], stream
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:606: KeyError
+_________ test_f03_duplicate_stream_seq_identical_record_excludes_go __________
+
+    def test_f03_duplicate_stream_seq_identical_record_excludes_go():
+        """F03: an identical duplicated record (same stream_seq, same content)
+        is an integrity violation and excludes GO."""
+        tool = _tool()
+        lines = _full_clean_window()
+        victim = [ln for ln in lines if "logical_request_id=req07 " in ln
+                  and "BYBIT_API_CALL" in ln][0]
+        lines.append(victim)                       # byte-identical duplicate
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream.get("duplicate_stream_seq_records") == 1
+E       AssertionError: assert None == 1
+E        +  where None = <built-in method get of dict object at 0x0000022471016580>('duplicate_stream_seq_records')
+E        +    where <built-in method get of dict object at 0x0000022471016580> = {'expected_source': 'producer_stream_counters', 'records_expected': 60, 'records_observed': 60, 'records_lost': 0, ...}.get
+
+tests\test_issue341_final_acceptance_hardening_v1.py:625: AssertionError
+______________ test_f03_duplicates_never_compensate_lost_records ______________
+
+    def test_f03_duplicates_never_compensate_lost_records():
+        """F03: duplicated stream_seq values never compensate lost records —
+        the observed count counts DISTINCT sequence numbers only, so a lost
+        record stays lost no matter how many duplicates appear."""
+        tool = _tool()
+        lines = _full_clean_window()
+        lost = [ln for ln in lines if "logical_request_id=req05 " in ln
+                and "BYBIT_QUEUE_TELEMETRY" in ln][0]
+        lines.remove(lost)                          # stream_seq=12 is lost
+        # duplicates of seq 41/42 try to pad the stream back to 60 records
+        lines.append(_api_line(_ts(15, 21, 5), "ghost1", 1,
+                               forced=("c0ffee42", 41)))
+        lines.append(_queue_line(_ts(15, 21, 5), "ghost1", 1,
+                                 forced=("c0ffee42", 42)))
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+        assert stream["records_observed"] == 59     # NOT 61, NOT 60
+        assert stream["records_lost"] == 1          # the loss is still visible
+>       assert stream["integrity_violations"], stream
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:649: KeyError
+________________ test_f04_anchor_last_seq_sum_mismatch_is_fail ________________
+
+    def test_f04_anchor_last_seq_sum_mismatch_is_fail():
+        """F04: an anchor whose ``last_seq`` disagrees with the sum of its
+        cumulative counters is contradictory evidence — it must be FAIL
+        (never a PASS built on mutually inconsistent numbers)."""
+        tool = _tool()
+        lines = _full_clean_window()
+        lines[-1] = _anchor_line(_ts(16, 0, 5), "c0ffee42",
+                                 api_call=30, api_skip=0, queue=29, last_seq=60)
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert "anchor_counter_sum_mismatch" in stream["integrity_violations"], \
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            stream
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:665: KeyError
+_______________ test_f04_decreasing_cumulative_counters_is_fail _______________
+
+    def test_f04_decreasing_cumulative_counters_is_fail():
+        """F04: cumulative producer counters must never decrease inside one
+        emitter id (they are monotone by contract).  A decreasing anchor — even
+        one that sits INSIDE the window and never joins the bracketing pair —
+        is a contradiction and must be FAIL."""
+        tool = _tool()
+        stream = _Stream()
+        lines: list[str] = []
+        lines.extend(_window_scaffold())
+        # two pre-window-context requests -> non-zero counter base at seq 4
+        lines.append(_api_line(_ts(14, 56, 5), "areq", 1, stream=stream))
+        lines.append(_queue_line(_ts(14, 56, 5), "areq", 1, stream=stream))
+        lines.append(_api_line(_ts(14, 58, 5), "breq", 1, stream=stream))
+        lines.append(_queue_line(_ts(14, 58, 5), "breq", 1, stream=stream))
+        lines.append(stream.anchor(_ts(14, 59, 55)))          # seq 4
+        for i in range(30):
+            ts = _ts(15, i * 2, 5)
+            lid = f"req{i:02d}"
+            lines.append(_api_line(ts, lid, 1, stream=stream))
+            lines.append(_queue_line(ts, lid, 1, stream=stream))
+        # a MID-WINDOW anchor whose counters DECREASE (corruption / mixing)
+        lines.append(_anchor_line(_ts(15, 30, 0), stream.emitter,
+                                  api_call=1, api_skip=0, queue=1, last_seq=2))
+        lines.append(stream.anchor(_ts(16, 0, 5)))            # seq 64
+        metrics = _collect(tool, lines)
+        block = _stream_block(metrics)
+>       assert "anchor_counters_decreasing" in block["integrity_violations"], \
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            block
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:698: KeyError
+__________________ test_f04_negative_anchor_values_are_fail ___________________
+
+    def test_f04_negative_anchor_values_are_fail():
+        """F04: negative producer counter values are contradictory data (the
+        counters are cumulative counts and can never be negative) — FAIL."""
+        tool = _tool()
+        lines = _full_clean_window()
+        lines.append(_me_line(
+            _ts(15, 30, 0), "v3",
+            _me_body(cycle=99, telemetry_stream={
+                "emitter": "c0ffee42", "api_call": -5, "api_skip": 0,
+                "queue": 0, "last_seq": -5})))
+        metrics = _collect(tool, lines)
+        block = _stream_block(metrics)
+>       assert "anchor_negative_values" in block["integrity_violations"], block
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'integrity_violations'
+
+tests\test_issue341_final_acceptance_hardening_v1.py:717: KeyError
+____ test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven _____
+
+    def test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven():
+        """F05: without an initial anchor the head of the stream is still
+        proven when the observed stream ORIGIN (stream_seq=1) is inside the
+        evaluated range — the expected count then matches the evaluated
+        interval (stream origin … closing anchor) exactly."""
+        tool = _tool()
+        lines = _full_clean_window()
+        lines = [ln for ln in lines if not (
+            "BYBIT_TELEMETRY_STREAM" in ln and "14:59" in ln)]
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream["expected_source"] == "producer_stream_counters"
+E       AssertionError: assert 'producer_event_sequence' == 'producer_stream_counters'
+E         
+E         - producer_stream_counters
+E         + producer_event_sequence
+
+tests\test_issue341_final_acceptance_hardening_v1.py:756: AssertionError
+__________ test_f05_missing_initial_anchor_without_origin_is_no_data __________
+
+    def test_f05_missing_initial_anchor_without_origin_is_no_data():
+        """F05: a missing initial anchor AND an unobservable stream origin (the
+        instance started before the window/export) is NOT proven — NO_DATA."""
+        tool = _tool()
+        # one closing anchor (cumulative since the instance start: 60 records,
+        # of which only seqs 25..60 are inside this export) and NO initial
+        # anchor — the stream head is unobservable (no seq 1)
+        lines: list[str] = [_anchor_line(_ts(16, 0, 5), "ab00cd00",
+                                         30, 0, 30, 60)]
+        lines.extend(_window_scaffold())
+        for i in range(18):                          # seqs 25..60 forced
+            ts = _ts(15, i * 2, 5)
+            lid = f"req{i:02d}"
+            lines.append(_api_line(ts, lid, 1, forced=("ab00cd00", 25 + 2 * i)))
+            lines.append(_queue_line(ts, lid, 1,
+                                     forced=("ab00cd00", 26 + 2 * i)))
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream.get("unprovable_emitters") == ["ab00cd00"]
+E       AssertionError: assert None == ['ab00cd00']
+E        +  where None = <built-in method get of dict object at 0x0000022470F7C780>('unprovable_emitters')
+E        +    where <built-in method get of dict object at 0x0000022470F7C780> = {'expected_source': 'producer_event_sequence', 'records_expected': 36, 'records_observed': 36, 'records_lost': 0, ...}.get
+
+tests\test_issue341_final_acceptance_hardening_v1.py:782: AssertionError
+__________________ test_f05_missing_final_anchor_is_no_data ___________________
+
+    def test_f05_missing_final_anchor_is_no_data():
+        """F05: without a closing anchor at/after the window end (and without
+        any anchor that closes the emitter's stream) completeness is unproven
+        — NO_DATA, never a silent PASS and never a substitution of the observed
+        count for the expected count."""
+        tool = _tool()
+        lines = _full_clean_window()
+        lines = [ln for ln in lines if not (
+            "BYBIT_TELEMETRY_STREAM" in ln and "16:00" in ln)]
+        metrics = _collect(tool, lines)
+        stream = _stream_block(metrics)
+>       assert stream.get("unprovable_emitters") == ["c0ffee42"]
+E       AssertionError: assert None == ['c0ffee42']
+E        +  where None = <built-in method get of dict object at 0x0000022472389700>('unprovable_emitters')
+E        +    where <built-in method get of dict object at 0x0000022472389700> = {'expected_source': 'producer_event_sequence', 'records_expected': 60, 'records_observed': 60, 'records_lost': 0, ...}.get
+
+tests\test_issue341_final_acceptance_hardening_v1.py:800: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f01_total_record_loss_of_one_emitter_is_detected
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_proven_segments_passes_completeness
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_unproven_segment_is_no_data
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_same_emitter_id_two_instances_never_mix
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_with_different_content_excludes_go
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_identical_record_excludes_go
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicates_never_compensate_lost_records
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_anchor_last_seq_sum_mismatch_is_fail
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_decreasing_cumulative_counters_is_fail
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_negative_anchor_values_are_fail
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_without_origin_is_no_data
+FAILED tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_final_anchor_is_no_data
+======================== 14 failed, 11 passed in 1.27s ========================
+
+
+================================================================================
+RUN 2/3 - F01-F06 AFTER the hardening fix (same test module, fixed code)
+Result: 25 passed, 0 failed
+================================================================================
+============================= test session starts =============================
+collecting ... collected 25 items
+
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f00_full_correct_telemetry_reaches_go PASSED [  4%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f01_total_record_loss_of_one_emitter_is_detected PASSED [  8%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f01_absence_of_all_records_and_anchors_of_expected_service PASSED [ 12%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_proven_segments_passes_completeness PASSED [ 16%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_restart_with_unproven_segment_is_no_data PASSED [ 20%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_same_emitter_id_two_instances_never_mix PASSED [ 24%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_emitter_ids_unique_across_spawned_process_instances PASSED [ 28%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters PASSED [ 32%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f02_stream_seq_strictly_monotonic_per_emitter PASSED [ 36%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_with_different_content_excludes_go PASSED [ 40%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicate_stream_seq_identical_record_excludes_go PASSED [ 44%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f03_duplicates_never_compensate_lost_records PASSED [ 48%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_anchor_last_seq_sum_mismatch_is_fail PASSED [ 52%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_decreasing_cumulative_counters_is_fail PASSED [ 56%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_negative_anchor_values_are_fail PASSED [ 60%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f04_counter_vs_observed_discrepancy_is_fail PASSED [ 64%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven PASSED [ 68%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_initial_anchor_without_origin_is_no_data PASSED [ 72%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_final_anchor_is_no_data PASSED [ 76%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_missing_both_anchors_is_no_data PASSED [ 80%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_expected_count_matches_evaluated_interval_with_context_events PASSED [ 84%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f05_anchors_matched_to_real_window_bounds PASSED [ 88%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_concurrent_registration_loses_nothing_and_duplicates_nothing PASSED [ 92%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_out_of_order_write_vs_stream_seq_keeps_verdict_correct PASSED [ 96%]
+tests/test_issue341_final_acceptance_hardening_v1.py::test_f06_telemetry_fail_open_never_blocks_the_request_path PASSED [100%]
+
+============================= 25 passed in 0.79s ==============================
+
+
+================================================================================
+RUN 3/3 - TARGETED REGRESSION after the fix (affected components):
+  - test_bybit_api_telemetry_v1.py                    (producer telemetry)
+  - test_issue340_runtime_telemetry_extension_v1.py   (queue telemetry)
+  - test_issue340_me_runtime_shared_limiter_alignment_v1.py (stage-0 collector)
+  - test_issue340_review_tools_and_routing_v1.py      (governance routing)
+  - test_issue340_trading_equivalence_v1.py           (protected paths)
+  - test_bybit_retry_budget_v1.py                     (retry budget)
+  - test_bybit_retry_budget_r4_v1.py                  (retry budget)
+  - test_issue341_independent_acceptance_fix_v1.py    (GAP-01..GAP-09 + producer contract)
+  - test_issue341_telemetry_gap_closure_v1.py         (GAP closure suite)
+  - test_issue341_final_acceptance_hardening_v1.py    (F01-F06)
+Result: 317 passed, 1 skipped, 0 failed
+  SKIPPED [1] tests\test_issue340_trading_equivalence_v1.py:442:
+    report generation is opt-in (artifact generation, not a check failure)
+The previously passed 376-test suite was NOT re-run in full on the unchanged
+HEAD per the task instructions; the targeted regression above covers every
+component touched by this change.
+================================================================================
+........................................................................ [ 22%]
+.......................................................................s [ 45%]
+........................................................................ [ 67%]
+........................................................................ [ 90%]
+..............................                                           [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_issue340_trading_equivalence_v1.py:442: report generation is opt-in
+317 passed, 1 skipped in 32.41s
