@@ -32,7 +32,7 @@
 ## 3. Сводная матрица
 
 | ID | Требование | Статус | PR | Ключевой gap |
-|----|-----------|--------|----|--------------| 
+|----|-----------|--------|----|--------------|
 | R1 | RPS и burst по сервисам и глобально | **PARTIALLY_COVERED** | #340/#345 | нет per-service rate/burst и измеренного burst в коллекторе |
 | R2 | HTTP latency p50/p95/p99/max без limiter queue wait | **PARTIALLY_COVERED** | #345 | p99 не считается (только p50/p95/max/count) |
 | R3 | Limiter queue wait для успешных и отклонённых | **COVERED_AND_TESTED** | #345 | — |

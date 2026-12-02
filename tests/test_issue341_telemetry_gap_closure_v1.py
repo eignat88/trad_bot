@@ -10,10 +10,12 @@ Closure of the coverage-audit gaps against the Stage-0 collector
   pairing; a violation FAILS and excludes GO, no data is INSUFFICIENT_DATA.
 * P1-02 — observed-vs-expected record completeness
   (``telemetry_records_completeness``): the expected count comes ONLY from
-  the authoritative queue↔attempt cross-reference; dropped/malformed/
-  unparsed records are counted; window completeness is verified; absence of
-  events and absence of telemetry stay distinct; incomplete data never
-  PASSes.
+  INDEPENDENT producer telemetry — cumulative stream counters
+  (``BYBIT_TELEMETRY_STREAM`` anchors) backed by per-record event
+  sequences; pairing completeness is a separate, weaker question; dropped/
+  malformed/unparsed records are counted; window completeness is verified;
+  absence of events and absence of telemetry stay distinct; incomplete
+  data never PASSes.
 * P1-03 — the two previously un-automated runbook §1.5 sub-conditions are
   CRITERIA: ``scanner_failed_cycles`` (row 2, "no new FAILED") and
   ``me_non_ok_status_total`` (row 4, "non-OK stream statuses do not grow").
@@ -58,6 +60,40 @@ def _ts(h: int, m: int, s: int = 0) -> str:
     return f"2026-12-01T{h:02d}:{m:02d}:{s:02d}+0000"
 
 
+class _Stream:
+    """Producer-side event-sequence evidence (Issue #341, GAP-01).
+
+    Every record carries ``emitter=<id> stream_seq=<n>`` and the fixture
+    brackets the window with ``BYBIT_TELEMETRY_STREAM`` cumulative-counter
+    anchors — the INDEPENDENT expected-count source.  A fixture without a
+    stream deliberately simulates a legacy producer (no independent
+    expected count -> NO_DATA, never a fake PASS).
+    """
+
+    def __init__(self, emitter: str = "a1b2c3d4"):
+        self.emitter = emitter
+        self.seq = 0
+        self.api_call = 0
+        self.api_skip = 0
+        self.queue = 0
+
+    def take(self, kind: str) -> str:
+        self.seq += 1
+        if kind == "api_call":
+            self.api_call += 1
+        elif kind == "api_skip":
+            self.api_skip += 1
+        else:
+            self.queue += 1
+        return f" emitter={self.emitter} stream_seq={self.seq}"
+
+    def anchor(self, ts: str) -> str:
+        return (f"{ts} trad-bot-01 trad-bot-01 x.py[1]: BYBIT_TELEMETRY_STREAM "
+                f"telemetry_v=1 emitter={self.emitter} "
+                f"api_call={self.api_call} api_skip={self.api_skip} "
+                f"queue={self.queue} last_seq={self.seq}")
+
+
 def _ts_at(start: str, minutes: float) -> str:
     base = datetime.strptime(start, "%Y-%m-%dT%H:%M:%S%z")
     return (base + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -66,18 +102,21 @@ def _ts_at(start: str, minutes: float) -> str:
 def _api_line(ts: str, lid: str, idx: int, *, result: str = "OK",
               caller: str = "app/scanners/x.py", service: str = "scanner",
               endpoint: str = "/v5/market/tickers", status: str = "200",
-              duration: str = "24.1") -> str:
+              duration: str = "24.1",
+              stream: "_Stream | None" = None) -> str:
     if result == "BYBIT_API_SKIP":
         tail = ("retry_reason=none limiter=GLOBAL_BYBIT_RATE_LIMITER_V1 "
                 "reason=BREAKER_OPEN queue_wait_ms=250")
     else:
         tail = (f"ret_code=0 ret_msg=OK status_code={status} "
                 f"retry_reason=none")
+    suffix = (stream.take("api_skip" if result == "BYBIT_API_SKIP"
+                          else "api_call") if stream else "")
     return (f"{ts} trad-bot-01 trad-bot-01 x.py[1]: BYBIT_API_CALL "
             f"service={service} endpoint={endpoint} caller={caller} "
             f"symbol=S1 interval=15 limit=200 duration_ms={duration} "
             f"result={result} {tail} logical_request_id={lid} "
-            f"attempt_index={idx} total_attempts=3 method=GET")
+            f"attempt_index={idx} total_attempts=3 method=GET{suffix}")
 
 
 def _queue_line(ts: str, lid: str, idx: int, *, state: str = "GRANTED",
@@ -85,11 +124,14 @@ def _queue_line(ts: str, lid: str, idx: int, *, state: str = "GRANTED",
                 total: str = "250", limiter_result: str | None = "none",
                 limiter_reason: str = "none",
                 caller: str = "app/scanners/x.py",
-                endpoint: str = "/v5/market/tickers") -> str:
+                endpoint: str = "/v5/market/tickers",
+                stream: "_Stream | None" = None) -> str:
     suffix = ""
     if limiter_result is not None:
         suffix = (f" limiter_result={limiter_result} "
                   f"limiter_reason={limiter_reason}")
+    if stream:
+        suffix += stream.take("queue")
     return (f"{ts} trad-bot-01 trad-bot-01 x.py[1]: BYBIT_QUEUE_TELEMETRY "
             f"telemetry_v=1 logical_request_id={lid} attempt_index={idx} "
             f"caller={caller} endpoint={endpoint} queue_state={state} "
@@ -132,9 +174,11 @@ def _clean_window(*, with_skip: bool = True) -> list[str]:
 
     Records span 15:00–15:58 (>= 95 % of the requested 60 min), scanner and
     ME cycles close every criterion window, every attempt slot carries its
-    paired queue record.
+    paired queue record, and the producer stream counters bracket the
+    window (GAP-01: the independent expected-count evidence).
     """
-    lines: list[str] = []
+    stream = _Stream()
+    lines: list[str] = [stream.anchor("2026-12-01T14:59:55+0000")]
     for i, minute in enumerate((2, 27, 55)):
         lines.append(_me_line(_ts(15, minute, 0), "v3", _me_body(cycle=i)))
         lines.append(_me_line(_ts(15, minute, 0), "oos2 v2",
@@ -148,22 +192,33 @@ def _clean_window(*, with_skip: bool = True) -> list[str]:
         lid = f"req{i:02d}"
         is_skip = with_skip and i == 7
         if is_skip:
-            lines.append(_api_line(ts, lid, 1, result="BYBIT_API_SKIP"))
+            lines.append(_api_line(ts, lid, 1, result="BYBIT_API_SKIP",
+                                   stream=stream))
             lines.append(_queue_line(ts, lid, 1, state="DENIED", wait="250",
                                      http="none",
                                      limiter_result="BREAKER_OPEN",
-                                     limiter_reason="cooldown"))
+                                     limiter_reason="cooldown", stream=stream))
         else:
-            lines.append(_api_line(ts, lid, 1))
-            lines.append(_queue_line(ts, lid, 1))
+            lines.append(_api_line(ts, lid, 1, stream=stream))
+            lines.append(_queue_line(ts, lid, 1, stream=stream))
+    lines.append(stream.anchor("2026-12-01T16:00:05+0000"))
     return lines
 
 
-def _collect(tool, lines, window_min=60.0):
+def _collect(tool, lines, window_min=60.0, *, explicit=True):
     # log exports are strictly timestamp-ordered; the collector's hole
     # detection walks records in line order, so fixtures are sorted too.
     lines = sorted(lines, key=lambda ln: ln.split(" trad-bot-01 ")[0])
-    return tool.collect(lines, window_min=window_min)
+    if not explicit:
+        # legacy derived-window mode (no independent bounds) — used only by
+        # the backward-compatibility fixture
+        return tool.collect(lines, window_min=window_min)
+    # GAP-03: the observation window comes from INDEPENDENT UTC bounds
+    start = datetime(2026, 12, 1, 15, 0, 0)
+    return tool.collect(
+        lines, window_min=window_min,
+        window_start=start,
+        window_end=start + timedelta(minutes=window_min))
 
 
 def _row(tool, metrics, cid):
@@ -188,7 +243,14 @@ def test_negative_1_missing_telemetry_record_fails_reconciliation():
     assert rec["ok"] is False
     assert "queue_attempt_pairing_mismatch" in rec["violations"]
     assert rec["queue_records_without_attempt"] == 1
-    assert metrics["api"]["records_completeness"]["completeness"] == 0.9667
+    comp = metrics["api"]["records_completeness"]
+    # GAP-01: pairing completeness (two OBSERVED families) is NOT the
+    # absolute expected count — the producer stream counters prove the loss
+    assert comp["pairing"]["completeness"] == 0.9667
+    assert comp["stream"]["expected_source"] == "producer_stream_counters"
+    assert comp["stream"]["records_expected"] == 60
+    assert comp["stream"]["records_lost"] == 1
+    assert comp["stream"]["completeness"] == 0.9833
 
     row, verdict = _row(tool, metrics, "telemetry_reconciliation_ok")
     assert row["status"] == "FAIL"
@@ -289,7 +351,7 @@ def test_negative_4_retry_after_limiter_deny_reconciles_exactly():
     assert rec["ok"] is True
     assert rec["violations"] == []
     assert rec["paired_slots"] == 3
-    assert api["records_completeness"]["completeness"] == 1.0
+    assert api["records_completeness"]["pairing"]["completeness"] == 1.0
     row, _ = _row(tool, metrics, "telemetry_reconciliation_ok")
     assert row["status"] == "PASS"
 
@@ -330,7 +392,7 @@ def test_negative_5_mixed_skipped_http_outcome_reconciles_exactly():
     assert rec["violations"] == []
     # the mixed slot carries TWO records on BOTH sides — paired by count
     assert rec["paired_slots"] == 3
-    assert api["records_completeness"]["completeness"] == 1.0
+    assert api["records_completeness"]["pairing"]["completeness"] == 1.0
     row, _ = _row(tool, metrics, "telemetry_reconciliation_ok")
     assert row["status"] == "PASS"
 
@@ -675,7 +737,7 @@ def test_backward_compatible_record_formats():
                   "ret_msg=OK status_code=200 logical_request_id=a1 "
                   "attempt_index=1 total_attempts=3 method=GET")
     metrics = _collect(tool, [legacy_queue, modern_queue, legacy_api],
-                       window_min=30.0)
+                       window_min=30.0, explicit=False)
     queue = metrics["api"]["queue_telemetry"]
     assert queue["records"] == 2                       # both parsed
     assert queue["by_limiter_result"] == {}             # absent stays absent

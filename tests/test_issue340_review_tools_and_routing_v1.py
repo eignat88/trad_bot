@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -527,9 +528,22 @@ def test_window_coverage_detects_holes_and_uses_observed_span():
     assert api["attempts_per_minute"] == pytest.approx(4 / (2410 / 60), abs=0.01)
     assert api["attempts_per_minute"] > 4 / 60.0
 
-    ok = tool.collect(WINDOW_OK_LOG.splitlines(), window_min=60.0)
+    # GAP-03 (independent acceptance fix): GO-grade coverage requires the
+    # INDEPENDENT UTC window bounds — the window start is never re-derived
+    # from the first record.  With explicit bounds a dense capture with no
+    # holes is a complete window.
+    ok = tool.collect(
+        WINDOW_OK_LOG.splitlines(), window_min=60.0,
+        window_start=datetime(2026, 11, 30, 10, 0, 0),
+        window_end=datetime(2026, 11, 30, 11, 0, 0))
     assert ok["window"]["coverage_complete"] is True
     assert ok["window"]["incomplete_reasons"] == []
+
+    # without explicit bounds the same capture is NEVER complete — the
+    # edges are unverified (GAP-03: window start ≠ first record)
+    derived = tool.collect(WINDOW_OK_LOG.splitlines(), window_min=60.0)
+    assert derived["window"]["coverage_complete"] is False
+    assert "window_bounds_not_explicit" in derived["window"]["incomplete_reasons"]
 
 
 def test_freshness_distinguishes_measured_zero_from_absent():
@@ -685,11 +699,26 @@ def _metrics() -> dict:
                 "ret_code_10006": 5, "http_429": 0,
                 "reconciliation": {"evaluable": True, "ok": True},
                 "records_completeness": {
-                    "expected_source": "queue_attempt_pairing",
+                    # GAP-01: pairing and stream are SEPARATE questions; the
+                    # absolute expected count comes from the independent
+                    # producer stream counters.
+                    "expected_source": "producer_stream_counters",
                     "records_expected": 50,
-                    "records_observed_paired": 50,
-                    "completeness": 1.0}},
-        "window": {"coverage_complete": True},
+                    "records_observed": 50,
+                    "records_lost": 0,
+                    "completeness": 1.0,
+                    "pairing": {"expected_source": "queue_attempt_pairing",
+                                "records_expected": 50,
+                                "records_observed_paired": 50,
+                                "completeness": 1.0},
+                    "stream": {"expected_source": "producer_stream_counters",
+                               "records_expected": 50,
+                               "records_observed": 50,
+                               "records_lost": 0,
+                               "completeness": 1.0}},
+                },
+        # GAP-04: comparability reads window.requested_min / coverage
+        "window": {"coverage_complete": True, "requested_min": 60.0},
     }
 
 

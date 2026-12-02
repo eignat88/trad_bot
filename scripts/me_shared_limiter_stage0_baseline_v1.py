@@ -152,6 +152,19 @@ _RE_QUEUE = re.compile(
     r"retry_backoff_ms=(?P<backoff>\S+) logical_total_ms=(?P<total>\S+)"
     r"(?: limiter_result=(?P<limiter_result>\S+))?"
     r"(?: limiter_reason=(?P<limiter_reason>\S+))?")
+# INDEPENDENT ACCEPTANCE FIX (Issue #341, GAP-01): the producer-side EVENT
+# SEQUENCE suffix (``emitter=<id> stream_seq=<n>``) carried by every
+# BYBIT_API_CALL / BYBIT_QUEUE_TELEMETRY record since
+# BYBIT_LIMITER_TELEMETRY_HARDENING_V1 — append-only, absent on legacy lines.
+_RE_STREAM = re.compile(
+    r"\bemitter=(?P<emitter>\S+) stream_seq=(?P<stream_seq>\d+)")
+# …and the BYBIT_TELEMETRY_STREAM cumulative-counter anchor (GAP-01: the
+# independent AUTHORITATIVE expected-count source; also embedded per ME
+# cycle as the ``telemetry_stream`` key).
+_RE_STREAM_ANCHOR = re.compile(
+    r"BYBIT_TELEMETRY_STREAM telemetry_v=1 emitter=(?P<emitter>\S+) "
+    r"api_call=(?P<api_call>\d+) api_skip=(?P<api_skip>\d+) "
+    r"queue=(?P<queue>\d+) last_seq=(?P<last_seq>\d+)")
 _RE_ME_CYCLE = re.compile(
     r"me inverse short (?P<svc>v3|oos2 v2) runtime cycle: (?P<body>\{.*)")
 _RE_SCANNER_DONE = re.compile(
@@ -175,6 +188,16 @@ HOLE_S = 600.0
 _SKIP_RESULT = "BYBIT_API_SKIP"
 _HTTP_RESULTS_OK = ("OK", "BYBIT_API_CALL")
 
+# ---- producer contract (GAP-02 semantic reconciliation) ----------------
+#: the only endpoint whose guard refusals emit a queue record WITHOUT any
+#: attempt record (``bybit_client._emit_order_queue``: guard-blocked
+#: duplicate keeps its unused GRANTED slot; epoch-move revokes as REVOKED).
+_ORDER_ENDPOINT = "/v5/order/create"
+_QUEUE_ONLY_LEGAL_STATES = ("GRANTED", "REVOKED")
+#: an HTTP outcome is contract-legal only against these queue states
+#: (granted-or-disabled limiter + a measured HTTP duration on the record).
+_QUEUE_STATES_LEGAL_HTTP = ("GRANTED", "DISABLED")
+
 _CALLER_GROUPS = (
     ("app/paper/me_long_v2_inverse_short_v3/", "me_v3"),
     ("app/paper/me_long_v2_inverse_short_oos2_v2/", "me_oos2_v2"),
@@ -193,7 +216,8 @@ def _caller_group(caller: str) -> str:
 #: lines carrying ANY of these markers are telemetry records; one that
 #: matches no parser regex is COUNTED as unparsed (never silently dropped).
 TELEMETRY_MARKERS = (
-    "BYBIT_API_CALL", "BYBIT_QUEUE_TELEMETRY", "runtime cycle:", "cycle #",
+    "BYBIT_API_CALL", "BYBIT_QUEUE_TELEMETRY", "BYBIT_TELEMETRY_STREAM",
+    "runtime cycle:", "cycle #",
 )
 
 #: Endpoint -> priority table: EXACT mirror of
@@ -347,18 +371,21 @@ CRITERIA: list[dict[str, Any]] = [
      "direction": "higher",
      "rule": ("after == 1.0 (strict per-lid reconciliation: no duplicate "
               "records, no unexplained attempts, no incomplete records, "
-              "contiguous attempt_index, queue<->attempt pairing); a "
-              "violation is FAIL (excludes GO); NO_DATA without records "
-              "(INSUFFICIENT_DATA)"),
+              "contiguous attempt_index, queue<->attempt pairing, no "
+              "semantic slot contradictions of the producer contract); a "
+              "violation is FAIL (excludes GO); NO_DATA without records or "
+              "with unconfirmed boundary retries (INSUFFICIENT_DATA)"),
      "get": lambda m: _reconciliation_value(m)},
-    # ---- Issue #341 telemetry hardening: record completeness (G-P1-2)
+    # ---- Issue #341 independent acceptance fix: record completeness
     {"id": "telemetry_records_completeness", "needs_before": False,
      "direction": "higher",
      "rule": ("after == 1.0 (observed vs expected records from the "
-              "AUTHORITATIVE queue<->attempt pairing) inside a COMPLETE "
-              "window; NO_DATA without an authoritative expected count "
-              "(never substituted by the observed count) or with an "
-              "incomplete window — insufficient data is never PASS"),
+              "INDEPENDENT producer stream counters / event sequences — "
+              "never from the union of observed records) inside a COMPLETE "
+              "window; NO_DATA without an independent expected count (never "
+              "substituted by the observed count) or with an incomplete "
+              "window — insufficient data is never PASS; proven loss in a "
+              "complete window is FAIL"),
      "get": lambda m: _records_completeness_value(m)},
 ]
 
@@ -372,13 +399,34 @@ def _get(m: dict, *keys: str) -> Any:
     return cur
 
 
+def _me_expectation(m: dict) -> dict[str, Any]:
+    """Expected ME service composition (Issue #341, GAP-07) or ``{}``."""
+    return m.get("me_service_expectation") or {}
+
+
+def _me_masked(m: dict) -> bool:
+    """True when an expected ME service measurement is missing or partial.
+
+    GAP-07: absence of an expected ME service (or of its
+    ``market_data_statuses``) must never be masked by the statuses of the
+    remaining services — the aggregated ME criteria return ``None``
+    (NO_DATA) instead of a number computed over the survivors.
+    """
+    exp = _me_expectation(m)
+    return bool((exp.get("missing") or []) + (exp.get("partial") or []))
+
+
 def _max_across_me(m: dict, section: str, stat: str) -> Any:
+    if _me_masked(m):
+        return None
     values = [_get(m, "me", svc, section, stat) for svc in _me_services(m)]
     values = [v for v in values if isinstance(v, (int, float))]
     return max(values) if values else None
 
 
 def _min_across_me(m: dict, section: str) -> Any:
+    if _me_masked(m):
+        return None
     values = [_get(m, "me", svc, section) for svc in _me_services(m)]
     values = [v for v in values if isinstance(v, (int, float))]
     return min(values) if values else None
@@ -398,7 +446,12 @@ def _freshness_p95(m: dict) -> Any:
     one NON-zero measured age.  Stale data (large event/fetch age) can
     never be classified as fresh: it stays in the distribution and fails
     the threshold.
+
+    GAP-07: an expected-but-missing/partial ME service contributes NO_DATA
+    for the whole aggregate (never a value computed over the survivors).
     """
+    if _me_masked(m):
+        return None
     values: list[float] = []
     for svc in _me_services(m):
         evidence = _get(m, "me", svc, "freshness_evidence")
@@ -458,16 +511,30 @@ def _me_non_ok_total(m: dict) -> Any:
     ANY cycle without a status report is partial measurement and yields
     ``None`` (NO_DATA) — absence of measurement never masquerades as a
     measured zero.
+
+    GAP-07 (independent acceptance fix): an expected ME service that is
+    absent, or a present service that never reported its
+    ``market_data_statuses``, must NEVER be masked by the statuses of the
+    other services — the aggregate returns ``None`` (NO_DATA) instead of a
+    number computed over the survivors.
     """
+    if _me_masked(m):
+        return None
     total = 0
     seen = False
     for svc in _me_services(m):
-        statuses = _get(m, "me", svc, "market_data_statuses")
+        svc_block = (m.get("me") or {}).get(svc) or {}
+        statuses = svc_block.get("market_data_statuses")
+        if "market_data_status_coverage" in svc_block:
+            coverage = svc_block.get("market_data_status_coverage") or {}
+            if not coverage.get("measured") or coverage.get("unmeasured"):
+                return None
+            seen = True
+            total += sum(n for key, n in (statuses or {}).items()
+                         if key != "OK" and isinstance(n, int))
+            continue
         if not isinstance(statuses, dict) or not statuses:
             continue
-        coverage = _get(m, "me", svc, "market_data_status_coverage") or {}
-        if coverage.get("unmeasured"):
-            return None
         seen = True
         total += sum(n for key, n in statuses.items()
                      if key != "OK" and isinstance(n, int))
@@ -475,35 +542,53 @@ def _me_non_ok_total(m: dict) -> Any:
 
 
 def _reconciliation_value(m: dict) -> Any:
-    """1.0 = strict reconciliation closed, 0.0 = violation, None = no data."""
+    """1.0 = strict reconciliation closed, 0.0 = violation, None = no data.
+
+    INDEPENDENT ACCEPTANCE FIX (GAP-05): an UNCONFIRMED boundary retry (a
+    logical request whose attempt prefix started before the observation
+    window and cannot be confirmed from the boundary context) is not a
+    proven violation — it is an INSUFFICIENT-DATA condition and yields
+    ``None`` (NO_DATA), never a silent PASS and never a false FAIL.
+    """
     block = _get(m, "api", "reconciliation") or {}
     if not block.get("evaluable"):
+        return None
+    boundary = block.get("boundary_retries") or {}
+    if boundary.get("unconfirmed"):
         return None
     return 1.0 if block.get("ok") else 0.0
 
 
 def _records_completeness_value(m: dict) -> Any:
-    """Observed-vs-expected completeness — only from the AUTHORITATIVE
-    queue↔attempt cross-reference, never from the observed count itself.
+    """Telemetry-STREAM completeness (Issue #341, GAP-01).
 
-    * no authoritative expected count -> ``None`` (NO_DATA);
-    * observed < expected            -> ``0.0``  (FAIL — lost records);
-    * pairing closed but the window is incomplete -> ``None`` (insufficient
-      data is never PASS);
-    * pairing closed in a complete window -> ``1.0``.
+    The expected record count comes ONLY from an INDEPENDENT producer-side
+    source — cumulative emission counters (``producer_stream_counters``:
+    ``BYBIT_TELEMETRY_STREAM`` anchors / per-cycle ``telemetry_stream``
+    snapshots) backed by the producer event sequence — NEVER from the union
+    of observed records (pairing completeness is a separate, weaker
+    question and is never substituted here):
+
+    * no independent expected count -> ``None`` (NO_DATA ->
+      INSUFFICIENT_DATA);
+    * counters prove lost records -> ``0.0`` (FAIL) — but only when the
+      window itself is COMPLETE; against an incomplete window the loss is
+      indistinguishable from edge truncation and stays ``None``;
+    * window incomplete -> ``None`` (incomplete evidence is never PASS);
+    * stream proven complete in a complete window -> ``1.0``.
     """
     comp = _get(m, "api", "records_completeness") or {}
-    if comp.get("expected_source") != "queue_attempt_pairing":
+    stream = comp.get("stream") or {}
+    if stream.get("expected_source") != "producer_stream_counters":
         return None
-    expected = comp.get("records_expected")
+    expected = stream.get("records_expected")
     if not expected:
         return None
-    completeness = comp.get("completeness")
-    if isinstance(completeness, (int, float)) and completeness < 1.0:
-        return 0.0
-    if not _get(m, "window", "coverage_complete"):
-        return None
-    return 1.0
+    complete_window = bool(_get(m, "window", "coverage_complete"))
+    lost = stream.get("records_lost") or 0
+    if lost:
+        return 0.0 if complete_window else None
+    return 1.0 if complete_window else None
 
 
 # ------------------------------------------------------------- math helpers
@@ -546,7 +631,30 @@ def _merge_status_counts(bucket: dict[str, int], statuses: dict) -> str:
 
 # ------------------------------------------------------------------ parser
 def collect(lines, window_min: float | None = None,
-            label: str = "", api_scope: list[str] | None = None) -> dict[str, Any]:
+            label: str = "", api_scope: list[str] | None = None,
+            window_start: datetime | None = None,
+            window_end: datetime | None = None,
+            boundary_context_min: float = 5.0,
+            expect_me_services: list[str] | tuple[str, ...] | None = None,
+            ) -> dict[str, Any]:
+    """Parse one log export into the metrics dict.
+
+    INDEPENDENT ACCEPTANCE FIX (Issue #341):
+
+    * ``window_start`` / ``window_end`` (GAP-03) — INDEPENDENT UTC
+      observation boundaries.  When given, the requested window is exactly
+      ``[window_start, window_end)`` and is NEVER re-derived from the first
+      record; records in the ``boundary_context_min`` bands just outside the
+      window are used for RECONCILIATION only (GAP-05) and never join the
+      window metrics.  When absent, the historical derived-window behaviour
+      is kept for legacy tooling but ``window.coverage_complete`` stays
+      False (``window_bounds_not_explicit``) — an unverified window edge can
+      never support GO.
+    * ``expect_me_services`` (GAP-07) — the expected ME service
+      composition; an absent service or absent/partial
+      ``market_data_statuses`` is recorded in ``me_service_expectation`` and
+      masks every ME aggregate with NO_DATA (never a masked number).
+    """
     api: dict[str, Any] = {
         # strict accounting separation (R5)
         "http_attempts": 0, "pre_send_skips": 0, "retries": 0,
@@ -584,11 +692,22 @@ def collect(lines, window_min: float | None = None,
     queue_slots: dict[tuple[str, str], int] = {}
     records_missing_logical_id = 0
     records_missing_attempt_index = 0
+    # GAP-05: accounting inputs over the RECONCILIATION population
+    # (window + bounded boundary context) — see ``_in_recon``
+    recon_http = 0
+    recon_skip = 0
+    recon_retries = 0
     # Issue #341 record integrity (G-P1-2): counted, never silently dropped
+    # GAP-08: semantic JSON defects and missing mandatory fields join the
+    # integrity gate — any of them excludes GO.
     integrity: dict[str, Any] = {
         "malformed_records": 0, "unparsed_marker_lines": 0,
         "records_without_timestamp": 0,
-        "samples": {"malformed": [], "unparsed": []},
+        "semantic_invalid_records": 0,
+        "records_missing_mandatory_fields": 0,
+        "malformed_field_values": 0,
+        "samples": {"malformed": [], "unparsed": [],
+                    "semantic_invalid": [], "missing_mandatory": []},
     }
     # measured RPS / burst (G-P2-2): per-record epochs for wall-clock buckets
     demand_events: list[float] = []          # http + pre-send skips
@@ -627,13 +746,106 @@ def collect(lines, window_min: float | None = None,
         return not api_scope or _caller_group(caller) in api_scope
 
     def _qnum(raw: str) -> float | None:
-        """``none`` (unmeasured) -> None; anything else -> float (None on junk)."""
+        """``none`` (unmeasured) -> None; numbers -> float.
+
+        GAP-08: a numeric field carrying an unparseable value is a MALFORMED
+        record field — counted in ``record_integrity`` and never silently
+        treated as "unmeasured".
+        """
         if raw == "none":
             return None
         try:
-            return float(raw)
+            value = float(raw)
         except ValueError:
+            integrity["malformed_field_values"] += 1
+            if len(integrity["samples"].get("malformed_fields", [])) < 5:
+                integrity["samples"].setdefault(
+                    "malformed_fields", []).append(f"{raw[:40]}")
             return None
+        return value
+
+    # ---- explicit observation boundaries (GAP-03) -----------------------
+    explicit_bounds = window_start is not None and window_end is not None
+    bound_source = ("explicit_utc" if explicit_bounds
+                    else "derived_from_first_record")
+    win_start_e = window_start.timestamp() if window_start is not None else None
+    win_end_e = window_end.timestamp() if window_end is not None else None
+    ctx_s = max(0.0, float(boundary_context_min)) * 60.0
+
+    def _region(epoch: float | None) -> str:
+        """Window membership of one record (GAP-03/GAP-05).
+
+        ``in_window`` / ``before_context`` / ``after_context`` / ``beyond``.
+        Without explicit bounds the historical derived-window behaviour is
+        kept (every parsed record counts toward the metrics) and only the
+        coverage flag says the edges were never verified.
+        """
+        if epoch is None:
+            return "unknown"
+        if not explicit_bounds:
+            return "in_window"
+        if win_start_e is not None and win_start_e <= epoch < (win_end_e or 0):
+            return "in_window"
+        if win_start_e is not None and (win_start_e - ctx_s) <= epoch < win_start_e:
+            return "before_context"
+        if win_end_e is not None and win_end_e <= epoch < (win_end_e + ctx_s):
+            return "after_context"
+        return "beyond"
+
+    def _in_metrics(region: str) -> bool:
+        """Window metrics carry in-window records only (GAP-05: boundary
+        context is reconciliation evidence, never window measurements).  A
+        record WITHOUT a parsable timestamp cannot be assigned a region —
+        it is counted in the metrics AND flagged by the integrity gate
+        (GAP-08), matching the historical behaviour."""
+        return region in ("in_window", "unknown")
+
+    def _in_recon(region: str) -> bool:
+        """Reconciliation population = window + bounded boundary context
+        (GAP-05: the context exists for reconciliation)."""
+        return region != "beyond"
+
+    # ---- producer stream accounting (GAP-01) ---------------------------
+    # per-emitter event-sequence records (kind counts + seq set)
+    stream_emitters: dict[str, dict[str, Any]] = {}
+    stream_anchors: list[dict[str, Any]] = []   # (epoch, emitter, counts)
+    stream_malformed_anchors = 0
+    stream_unsequenced = 0
+    region_counts: dict[str, int] = {}
+
+    def _register_seq(emitter: str, seq: int, kind: str,
+                      region: str) -> None:
+        """Record one producer event-sequence number (GAP-01)."""
+        block = stream_emitters.setdefault(emitter, {
+            "seqs": set(), "kinds": {"api_call": 0, "api_skip": 0, "queue": 0},
+            "regions": set(),
+        })
+        block["seqs"].add(seq)
+        if kind in block["kinds"]:
+            block["kinds"][kind] += 1
+        block["regions"].add(region)
+
+    # ---- semantic slot records (GAP-02) -------------------------------
+    # (lid, attempt_index) -> {"api": [rec...], "queue": [rec...], "regions"}
+    slot_records: dict[tuple[str, str], dict[str, Any]] = {}
+    boundary_lids: dict[str, dict[str, Any]] = {}
+    semantic: dict[str, Any] = {
+        "caller_mismatches": 0, "endpoint_mismatches": 0,
+        "http_outcome_vs_queue_denied": 0,
+        "http_outcome_state_contradictions": 0,
+        "http_record_without_http_call": 0,
+        "skip_record_with_http_call": 0,
+        "attempt_record_without_queue_record": 0,
+        "queue_record_without_attempt_record": 0,
+        "queue_only_order_refusals": 0,
+        "limiter_result_contradictions": 0,
+        "duplicate_queue_records": 0,
+        "examples": [],
+    }
+
+    def _sem_example(text: str) -> None:
+        if len(semantic["examples"]) < 8:
+            semantic["examples"].append(text)
 
     for raw_line in lines:
         line = raw_line.replace("\\x3d", "=").rstrip("\n")
@@ -641,21 +853,28 @@ def collect(lines, window_min: float | None = None,
             continue
 
         epoch = _line_epoch(line)
+        region = _region(epoch)
         if epoch is not None:
             parsed_ts += 1
-            if first_epoch is None or epoch < first_epoch:
-                first_epoch = epoch
-                first_ts = line[:25].strip()
-            if last_epoch is None or epoch > last_epoch:
-                last_epoch = epoch
-                last_ts = line[:25].strip()
-            if prev_epoch is not None:
-                gap = epoch - prev_epoch
-                if gap > max_gap_s:
-                    max_gap_s = gap
-                if gap > HOLE_S and len(holes) < 20:
-                    holes.append({"gap_s": round(gap, 1)})
-            prev_epoch = epoch
+            # GAP-03: the observed span covers IN-WINDOW records; without
+            # explicit bounds every record is "in_window" (legacy derived
+            # behaviour preserved byte-compatible).
+            if region == "in_window":
+                if first_epoch is None or epoch < first_epoch:
+                    first_epoch = epoch
+                    first_ts = line[:25].strip()
+                if last_epoch is None or epoch > last_epoch:
+                    last_epoch = epoch
+                    last_ts = line[:25].strip()
+                # holes are measured between consecutive IN-WINDOW
+                # timestamped lines (context/beyond lines never bridge them)
+                if prev_epoch is not None:
+                    gap = epoch - prev_epoch
+                    if gap > max_gap_s:
+                        max_gap_s = gap
+                    if gap > HOLE_S and len(holes) < 20:
+                        holes.append({"gap_s": round(gap, 1)})
+                prev_epoch = epoch
 
         match = _RE_API.search(line)
         if match:
@@ -663,7 +882,75 @@ def collect(lines, window_min: float | None = None,
             result = match.group("result")
             endpoint = match.group("endpoint")
             is_skip = result == _SKIP_RESULT
+            region_counts[region] = region_counts.get(region, 0) + 1
+            # GAP-01: producer event sequence — registered for EVERY record
+            # (the sequence space is global; region only decides metrics).
+            s_m = _RE_STREAM.search(line)
+            if s_m:
+                _register_seq(
+                    s_m.group("emitter"), int(s_m.group("stream_seq")),
+                    "api_skip" if is_skip else "api_call", region)
+            else:
+                stream_unsequenced += 1
+            in_window = _in_metrics(region)
+            recon_pop = _in_recon(region)
             if not _api_scope_ok(caller):
+                continue
+            lid_m = _RE_LOGICAL.search(line)
+            lid = lid_m.group("lid") if lid_m else ""
+            idx_m = _RE_RETRIES.search(line)
+            idx = int(idx_m.group("idx")) if idx_m else 1
+            if recon_pop:
+                # GAP-02: one semantic slot record per (lid, attempt_index)
+                if lid:
+                    slot = slot_records.setdefault(
+                        (lid, str(idx)),
+                        {"api": [], "queue": [], "regions": set()})
+                    slot["regions"].add(region)
+                    slot["api"].append({
+                        "caller": caller, "endpoint": endpoint,
+                        "result": result, "is_skip": is_skip,
+                    })
+                # 4.4 identity accounting over the RECONCILIATION population
+                # (GAP-05: the bounded boundary context closes boundary
+                # retry attempt chains exactly — the accounting bookkeeping
+                # is reconciliation, not a window measurement).
+                if is_skip:
+                    recon_skip += 1
+                else:
+                    recon_http += 1
+                if idx > 1:
+                    recon_retries += 1
+                if not lid:
+                    records_missing_logical_id += 1
+                if idx_m is None:
+                    records_missing_attempt_index += 1
+                if lid:
+                    logical_ids.add(lid)
+                    logical_sources.add((caller, lid))
+                    # a duplicate is the SAME (caller, id, attempt_index,
+                    # kind) recorded twice — a skip and an HTTP record of
+                    # one attempt slot are different records, not duplicates
+                    rec_key = (caller, lid, str(idx),
+                               "skip" if is_skip else "http")
+                    dup_keys[rec_key] = dup_keys.get(rec_key, 0) + 1
+                    # the same (id, attempt_index, kind) under TWO callers
+                    # is a duplicated logical request identity, not shared
+                    cross = cross_keys.setdefault(
+                        (lid, str(idx), "skip" if is_skip else "http"), set())
+                    cross.add(caller)
+                    lid_slots.setdefault((caller, lid), set()).add(str(idx))
+                    slot_kinds.setdefault(
+                        (caller, lid, str(idx)), set()).add(
+                            "skip" if is_skip else "http")
+                    info = logical_records.setdefault(
+                        lid, {"http": 0, "skip": 0})
+                    info["skip" if is_skip else "http"] += 1
+                # queue<->attempt pairing keys (Issue #341, G-P1-1)
+                if lid:
+                    key = (lid, str(idx))
+                    attempt_slots[key] = attempt_slots.get(key, 0) + 1
+            if not in_window:
                 continue
             service = match.group("service")
             priority = resolve_priority(endpoint)
@@ -683,42 +970,6 @@ def collect(lines, window_min: float | None = None,
                 svc_group["by_result"].get(result, 0) + 1
             prio_group["by_result"][result] = \
                 prio_group["by_result"].get(result, 0) + 1
-            # 4.4 identity accounting: one logical_request_id may legitimately
-            # carry several RECORDS (retries, or a skip line sharing the id of
-            # a later HTTP attempt) — the reconciliation block below keeps the
-            # global id count and the (caller, id) source count APART and
-            # classifies every extra record instead of hiding it.
-            lid_m = _RE_LOGICAL.search(line)
-            lid = lid_m.group("lid") if lid_m else ""
-            idx_m = _RE_RETRIES.search(line)
-            idx = int(idx_m.group("idx")) if idx_m else 1
-            if not lid:
-                records_missing_logical_id += 1
-            if idx_m is None:
-                records_missing_attempt_index += 1
-            if lid:
-                logical_ids.add(lid)
-                logical_sources.add((caller, lid))
-                # a duplicate is the SAME (caller, id, attempt_index, kind)
-                # recorded twice — a skip and an HTTP record of one attempt
-                # slot are different records, not duplicates
-                rec_key = (caller, lid, str(idx), "skip" if is_skip else "http")
-                dup_keys[rec_key] = dup_keys.get(rec_key, 0) + 1
-                # the same (id, attempt_index, kind) under TWO callers is a
-                # duplicated logical request identity, not a shared one
-                cross = cross_keys.setdefault(
-                    (lid, str(idx), "skip" if is_skip else "http"), set())
-                cross.add(caller)
-                lid_slots.setdefault((caller, lid), set()).add(str(idx))
-                slot_kinds.setdefault(
-                    (caller, lid, str(idx)), set()).add(
-                        "skip" if is_skip else "http")
-                info = logical_records.setdefault(lid, {"http": 0, "skip": 0})
-                info["skip" if is_skip else "http"] += 1
-            # queue<->attempt pairing keys (Issue #341, G-P1-1)
-            if lid:
-                key = (lid, str(idx))
-                attempt_slots[key] = attempt_slots.get(key, 0) + 1
             # measured RPS / burst (G-P2-2): demand = skips + wire attempts
             if epoch is not None:
                 record_epochs.append(epoch)
@@ -745,7 +996,18 @@ def collect(lines, window_min: float | None = None,
                 prio_group["http_attempts"] += 1
                 api["by_endpoint"][endpoint] = \
                     api["by_endpoint"].get(endpoint, 0) + 1
-                durations.append(float(match.group("duration")))
+                try:
+                    durations.append(float(match.group("duration")))
+                except ValueError:
+                    # GAP-08: a malformed numeric field value is an integrity
+                    # defect, never a crash and never a silent "unmeasured"
+                    integrity["malformed_field_values"] += 1
+                    if len(integrity["samples"].get("malformed_fields",
+                                                    [])) < 5:
+                        integrity["samples"].setdefault(
+                            "malformed_fields", []).append(
+                                "duration_ms="
+                                + match.group("duration")[:40])
                 if epoch is not None:
                     http_events.append(epoch)
                     service_http_events.setdefault(service, []).append(epoch)
@@ -776,6 +1038,39 @@ def collect(lines, window_min: float | None = None,
         match = _RE_QUEUE.search(line)
         if match:
             state = match.group("state")
+            region_counts[region] = region_counts.get(region, 0) + 1
+            s_m = _RE_STREAM.search(line)
+            if s_m:
+                _register_seq(s_m.group("emitter"),
+                              int(s_m.group("stream_seq")), "queue", region)
+            else:
+                stream_unsequenced += 1
+            in_window = _in_metrics(region)
+            recon_pop = _in_recon(region)
+            qlid = match.group("lid")
+            qidx = match.group("idx")
+            qcaller = match.group("caller")
+            qendpoint = match.group("endpoint")
+            # GAP-02: semantic slot record (reconciliation population only,
+            # scope-consistent with the attempt family)
+            if qlid and qlid != "none" and recon_pop and _api_scope_ok(qcaller):
+                slot = slot_records.setdefault(
+                    (qlid, qidx), {"api": [], "queue": [], "regions": set()})
+                slot["regions"].add(region)
+                slot["queue"].append({
+                    "caller": qcaller, "endpoint": qendpoint,
+                    "state": state, "limiter_result":
+                        (match.group("limiter_result") or "none"),
+                    "limiter_reason": (match.group("limiter_reason") or "none"),
+                    "http_measured": _qnum(match.group("http")) is not None,
+                })
+                # queue<->attempt pairing keys (G-P1-1) — the pairing is a
+                # RECONCILIATION structure, computed over the same
+                # population as ``attempt_slots``
+                queue_slots[(qlid, qidx)] = \
+                    queue_slots.get((qlid, qidx), 0) + 1
+            if not in_window:
+                continue
             queue["records"] += 1
             queue["by_state"][state] = queue["by_state"].get(state, 0) + 1
             # Issue #341 gap closure (G-P2-3): limiter_result / limiter_reason
@@ -788,11 +1083,6 @@ def collect(lines, window_min: float | None = None,
             if limiter_reason != "none":
                 by_reason = queue["by_limiter_reason"]
                 by_reason[limiter_reason] = by_reason.get(limiter_reason, 0) + 1
-            # queue<->attempt pairing keys (Issue #341, G-P1-1)
-            qlid = match.group("lid")
-            qkey = (qlid, match.group("idx"))
-            if qlid and qlid != "none":
-                queue_slots[qkey] = queue_slots.get(qkey, 0) + 1
             if epoch is not None:
                 record_epochs.append(epoch)
             else:
@@ -817,6 +1107,8 @@ def collect(lines, window_min: float | None = None,
         if match:
             svc = "me_" + match.group("svc").replace(" ", "_")
             body = match.group("body")
+            region_counts[region] = region_counts.get(region, 0) + 1
+            in_window = _in_metrics(region)
             try:
                 record = json.loads(body[:body.rfind("}") + 1])
             except ValueError:
@@ -825,6 +1117,57 @@ def collect(lines, window_min: float | None = None,
                 integrity["malformed_records"] += 1
                 if len(integrity["samples"]["malformed"]) < 3:
                     integrity["samples"]["malformed"].append(line[:200])
+                continue
+            # GAP-08: semantic integrity of the parsed record — a JSON object
+            # that parses but is semantically invalid (not an object, missing
+            # mandatory fields, mistyped field values) is an integrity defect
+            # and joins the record-integrity gate.
+            sem_defect = False
+            if not isinstance(record, dict):
+                sem_defect = True
+            else:
+                if "cycle" not in record:
+                    integrity["records_missing_mandatory_fields"] += 1
+                    if len(integrity["samples"]["missing_mandatory"]) < 3:
+                        integrity["samples"]["missing_mandatory"].append(
+                            line[:200])
+                    sem_defect = True
+                mds = record.get("market_data_statuses")
+                if mds is not None and not isinstance(mds, dict):
+                    sem_defect = True
+                mdf = record.get("market_data_freshness")
+                if mdf is not None and not isinstance(mdf, dict):
+                    sem_defect = True
+                for numeric_field in ("cycle_duration_ms", "market_data_age_ms"):
+                    fv = record.get(numeric_field)
+                    if fv is not None and (
+                            isinstance(fv, bool)
+                            or not isinstance(fv, (int, float))):
+                        sem_defect = True
+            if sem_defect:
+                integrity["semantic_invalid_records"] += 1
+                if len(integrity["samples"]["semantic_invalid"]) < 3:
+                    integrity["samples"]["semantic_invalid"].append(line[:200])
+                # GAP-08: a semantically invalid record never enters the
+                # metric ingestion (it is untrustworthy by definition and
+                # must not crash the parser) — it is flagged by the
+                # integrity gate and blocks GO via coverage + reconciliation.
+                continue
+            # GAP-01: the per-cycle ``telemetry_stream`` anchor is an
+            # INDEPENDENT producer-side counter snapshot (emitted with the
+            # cycle JSON) used for expected-count proof.
+            anchor = record.get("telemetry_stream") if isinstance(
+                record, dict) else None
+            if isinstance(anchor, dict) and anchor.get("emitter"):
+                stream_anchors.append({
+                    "epoch": epoch, "source": "me_cycle",
+                    "emitter": anchor.get("emitter"),
+                    "api_call": anchor.get("api_call"),
+                    "api_skip": anchor.get("api_skip"),
+                    "queue": anchor.get("queue"),
+                    "last_seq": anchor.get("last_seq"),
+                })
+            if not in_window:
                 continue
             slot = me.setdefault(svc, {
                 "cycles": 0, "cycle_errors": 0, "db_errors_total": 0,
@@ -1012,8 +1355,25 @@ def collect(lines, window_min: float | None = None,
                 slot["cycles_with_open_positions"] += 1
             continue
 
+        # GAP-01: BYBIT_TELEMETRY_STREAM cumulative-counter anchor line —
+        # the AUTHORITATIVE producer-side expected-count evidence.
+        anchor_m = _RE_STREAM_ANCHOR.search(line)
+        if anchor_m:
+            stream_anchors.append({
+                "epoch": epoch, "source": "anchor_line",
+                "emitter": anchor_m.group("emitter"),
+                "api_call": int(anchor_m.group("api_call")),
+                "api_skip": int(anchor_m.group("api_skip")),
+                "queue": int(anchor_m.group("queue")),
+                "last_seq": int(anchor_m.group("last_seq")),
+            })
+            continue
+
         match = _RE_SCANNER_DONE.search(line)
         if match:
+            region_counts[region] = region_counts.get(region, 0) + 1
+            if not _in_metrics(region):
+                continue
             scanner["cycles"] += 1
             if epoch is not None:
                 record_epochs.append(epoch)
@@ -1031,7 +1391,8 @@ def collect(lines, window_min: float | None = None,
             continue
 
         if _RE_SCANNER_INCOMPLETE.search(line):
-            scanner["incomplete_cycles"] += 1
+            if _in_metrics(region):
+                scanner["incomplete_cycles"] += 1
             continue
 
         # Issue #341 gap closure (G-P1-2): a line carrying a telemetry
@@ -1064,31 +1425,91 @@ def collect(lines, window_min: float | None = None,
     # FIRST observed timestamp and lasts ``window_min`` minutes — records
     # later than that are contamination from outside the requested window
     # and are COUNTED (never silently aggregated as in-window evidence).
-    window_end: float | None = None
-    if window_min and first_epoch is not None:
-        window_end = first_epoch + window_min * 60.0
-    outside = (sum(1 for e in record_epochs if e > window_end)
-               if window_end is not None else 0)
-    window["records_outside_window"] = outside
-    window["window_end_ts"] = (
-        datetime.fromtimestamp(window_end).strftime("%Y-%m-%dT%H:%M:%S")
-        if window_end is not None else None)
+    #
+    # INDEPENDENT ACCEPTANCE FIX (GAP-03/GAP-05): the requested window is
+    # defined ONLY by its INDEPENDENT UTC bounds (``window_start`` /
+    # ``window_end``).  The window start is never re-derived from the first
+    # record for coverage purposes; without explicit bounds the edges are
+    # UNVERIFIED (``window_bounds_not_explicit``) and the window can never
+    # be ``coverage_complete``.  Records inside the bounded boundary
+    # context are reconciliation evidence only and are counted SEPARATELY.
+    window["bound_source"] = bound_source
+    edge_tol_s = 0.0
+    missing_window_start = False
+    missing_window_end = False
+    before_ctx_records = region_counts.get("before_context", 0)
+    after_ctx_records = region_counts.get("after_context", 0)
+    beyond_records = region_counts.get("beyond", 0)
+    if explicit_bounds:
+        window["window_start_ts"] = window_start.strftime(
+            "%Y-%m-%dT%H:%M:%S")
+        window["window_end_ts"] = window_end.strftime("%Y-%m-%dT%H:%M:%S")
+        window["boundary_context_min"] = boundary_context_min
+        window["records_before_window_in_context"] = before_ctx_records
+        window["records_after_window_in_context"] = after_ctx_records
+        window["records_outside_window"] = beyond_records
+        outside = beyond_records
+        # edge-loss heuristics are DIAGNOSTIC only — the authoritative edge
+        # evidence is the producer stream anchor bracketing (GAP-01)
+        edge_tol_s = max(60.0, 0.05 * (win_end_e - win_start_e))
+        if first_epoch is not None:
+            missing_window_start = (first_epoch - win_start_e) > edge_tol_s
+        else:
+            missing_window_start = True
+        if last_epoch is not None:
+            missing_window_end = (win_end_e - last_epoch) > edge_tol_s
+        else:
+            missing_window_end = True
+        window["missing_window_start"] = missing_window_start
+        window["missing_window_end"] = missing_window_end
+        window["edge_tolerance_s"] = round(edge_tol_s, 1)
+    else:
+        derived_end: float | None = None
+        if window_min and first_epoch is not None:
+            derived_end = first_epoch + window_min * 60.0
+        outside = (sum(1 for e in record_epochs if e > derived_end)
+                   if derived_end is not None else 0)
+        window["records_outside_window"] = outside
+        window["window_end_ts"] = (
+            datetime.fromtimestamp(derived_end).strftime("%Y-%m-%dT%H:%M:%S")
+            if derived_end is not None else None)
+    # GAP-03: absence of EVENTS is not incomplete COVERAGE — for explicit
+    # bounds the edge checks (``missing_window_start``/``missing_window_end``
+    # + the producer anchor bracketing) are the truncation detectors; the
+    # legacy 95 %-span rule stays for derived windows only.
+    span_short = bool(window_min and observed_min is not None
+                      and observed_min < 0.95 * window_min)
     window["coverage_complete"] = bool(
-        window_min and observed_min is not None
-        and observed_min >= 0.95 * window_min and not holes and not outside)
+        explicit_bounds and window_min and parsed_ts
+        and not holes and not outside
+        and not missing_window_start and not missing_window_end
+        and not integrity["records_without_timestamp"]
+        and not integrity["malformed_records"]
+        and not integrity["unparsed_marker_lines"]
+        and not integrity["semantic_invalid_records"]
+        and not integrity["records_missing_mandatory_fields"]
+        and not integrity["malformed_field_values"])
     window["incomplete_reasons"] = [
         reason for reason, bad in (
+            ("window_bounds_not_explicit", not explicit_bounds),
             ("observed_span_shorter_than_requested",
-             bool(window_min and observed_min is not None
-                  and observed_min < 0.95 * window_min)),
+             span_short and not explicit_bounds),
             ("holes_in_journal", bool(holes)),
             ("no_timestamps", parsed_ts == 0),
+            ("missing_window_start", missing_window_start),
+            ("missing_window_end", missing_window_end),
             ("records_outside_requested_window", bool(outside)),
             ("records_without_timestamp",
              bool(integrity["records_without_timestamp"])),
             ("malformed_records", bool(integrity["malformed_records"])),
             ("unparsed_marker_lines",
              bool(integrity["unparsed_marker_lines"])),
+            ("semantic_invalid_records",
+             bool(integrity["semantic_invalid_records"])),
+            ("records_missing_mandatory_fields",
+             bool(integrity["records_missing_mandatory_fields"])),
+            ("malformed_field_values",
+             bool(integrity["malformed_field_values"])),
         ) if bad]
     api["record_integrity"] = integrity
     # Issue #341 gap closure (G-P1-3): FAILED cycles come from the
@@ -1132,15 +1553,34 @@ def collect(lines, window_min: float | None = None,
     # exactly ONE extra record) — counting it per logical id would
     # over-explain a deny-then-retry request (its extra record is already
     # explained by the retry) and produce a phantom negative count.
+    #
+    # INDEPENDENT ACCEPTANCE FIX (GAP-05, GAP-09): the accounting
+    # bookkeeping runs over the RECONCILIATION population (window + bounded
+    # boundary context) so a confirmed boundary retry closes exactly; the
+    # raw formula can still go NEGATIVE for an UNCONFIRMED boundary prefix
+    # (the prefix is provably missing).  Negative counters are excluded —
+    # ``extras_unexplained`` is clamped at 0 and the shortfall is reported
+    # SEPARATELY as ``records_deficit``.  The legacy BASE formula (5c92209:
+    # per-id mixed explanation) and its result are preserved verbatim in
+    # ``extras_unexplained_legacy_formula`` /
+    # ``extras_explained_by_mixed_ids_legacy`` for contract continuity; the
+    # slot-based explanation is the corrected semantics (documented in
+    # reports/issue341_independent_acceptance_fix_v1.md).
     mixed_slots = sum(1 for kinds in slot_kinds.values() if len(kinds) > 1)
-    records_total = api["http_attempts"] + api["pre_send_skips"]
+    records_total = recon_http + recon_skip
     api["logical_requests_by_source"] = len(logical_sources)
+    extras_raw = (
+        records_total - len(logical_ids)
+        - recon_retries - mixed_slots - dup_records)
+    extras_legacy = (
+        records_total - len(logical_ids)
+        - recon_retries - logical_both - dup_records)
     api["accounting"] = {
         "records_total": records_total,
-        "http_attempts": api["http_attempts"],
-        "first_attempts": api["http_attempts"] - api["retries"],
-        "retries": api["retries"],
-        "pre_send_skips": api["pre_send_skips"],
+        "http_attempts": recon_http,
+        "first_attempts": recon_http - recon_retries,
+        "retries": recon_retries,
+        "pre_send_skips": recon_skip,
         "logical_requests": len(logical_ids),
         "logical_requests_by_source": len(logical_sources),
         "logical_with_http": logical_http,
@@ -1149,15 +1589,20 @@ def collect(lines, window_min: float | None = None,
         "mixed_attempt_slots": mixed_slots,
         "duplicate_records_same_caller_lid_attempt": dup_records,
         "records_minus_logical": records_total - len(logical_ids),
-        "extras_explained_by_retries": api["retries"],
+        "extras_explained_by_retries": recon_retries,
+        # SEMANTICS CHANGE (documented, GAP-09): slot-based (was id-based;
+        # the id-based value stays in ..._legacy)
         "extras_explained_by_mixed_ids": mixed_slots,
+        "extras_explained_by_mixed_ids_legacy": logical_both,
         "extras_explained_by_duplicates": dup_records,
-        "extras_unexplained": (
-            records_total - len(logical_ids)
-            - api["retries"] - mixed_slots - dup_records),
+        # GAP-05: no negative unexplained counters; the shortfall of the
+        # raw formula is a separate deficit diagnostic (boundary retries).
+        "extras_unexplained": max(0, extras_raw),
+        "extras_unexplained_raw": extras_raw,
+        "records_deficit": max(0, -extras_raw),
+        "extras_unexplained_legacy_formula": extras_legacy,
     }
-    api["accounting"]["reconciliation_ok"] = (
-        api["accounting"]["extras_unexplained"] == 0)
+    api["accounting"]["reconciliation_ok"] = (extras_raw == 0)
 
     # Issue #341 gap closure (G-P1-1): STRICT reconciliation at the LOGICAL
     # REQUEST ID level (criterion ``telemetry_reconciliation_ok``).  Every
@@ -1167,14 +1612,140 @@ def collect(lines, window_min: float | None = None,
     # ADDITIVE: ``api.accounting`` above keeps its original aggregate-only
     # semantics byte-compatible.
     cross_dupes = sum(1 for callers in cross_keys.values() if len(callers) > 1)
+    # the pairing is AUTHORITATIVE only when BOTH record families exist in
+    # the window (used by the semantic gate below and the pairing block)
+    pairing_authoritative = bool(attempt_slots and queue_slots)
+
+    # INDEPENDENT ACCEPTANCE FIX (GAP-05): per-lid attempt-slot continuity
+    # over the RECONCILIATION population (window + bounded boundary
+    # context).  An INTERIOR hole is a proven record loss (FAIL).  A missing
+    # PREFIX is a boundary retry (the request started before the observation
+    # window): CONFIRMED when its earliest known record sits in the
+    # before-window context (the prefix provably lives outside the window),
+    # UNCONFIRMED otherwise — insufficient data, never a silent pass.
+    lid_index_map: dict[str, dict[int, set[str]]] = {}
+    for (lid, idx_s), slot in slot_records.items():
+        lid_index_map.setdefault(lid, {})[int(idx_s)] = set(slot["regions"])
     hole_lids = 0
     hole_examples: list[str] = []
-    for (caller, lid), slots in lid_slots.items():
-        indexes = sorted(int(s) for s in slots)
-        if indexes != list(range(1, indexes[-1] + 1)):
+    boundary_confirmed: list[str] = []
+    boundary_unconfirmed: list[str] = []
+    boundary_deficit = 0
+    for lid, idx_map in sorted(lid_index_map.items()):
+        indexes = sorted(idx_map)
+        interior = [n for n in range(indexes[0], indexes[-1])
+                    if n not in idx_map]
+        if interior:
             hole_lids += 1
             if len(hole_examples) < 5:
-                hole_examples.append(f"{caller}:{lid}")
+                hole_examples.append(lid)
+            continue
+        regions_seen: set[str] = set()
+        for regs in idx_map.values():
+            regions_seen |= regs
+        if "before_context" in regions_seen and "in_window" in regions_seen:
+            # CONFIRMED boundary retry: the request provably started before
+            # the window (its prefix sits in the before-window context) and
+            # continues inside it — accounted exactly, never a record loss.
+            boundary_confirmed.append(lid)
+            continue
+        if indexes[0] > 1:
+            boundary_deficit += indexes[0] - 1
+            if "before_context" in regions_seen:
+                boundary_confirmed.append(lid)
+            else:
+                boundary_unconfirmed.append(lid)
+    boundary_retries_block = {
+        "confirmed_count": len(boundary_confirmed),
+        "unconfirmed_count": len(boundary_unconfirmed),
+        "confirmed": boundary_confirmed[:5],
+        "unconfirmed": boundary_unconfirmed[:5],
+        "prefix_records_deficit": boundary_deficit,
+        "boundary_context_min": boundary_context_min,
+        "note": ("boundary retry = logical request whose attempt prefix "
+                 "started before the observation window; confirmed only "
+                 "from the before-window context; unconfirmed boundary "
+                 "retries make the reconciliation NO_DATA (never PASS)"),
+    }
+
+    # GAP-02: SEMANTIC reconciliation of paired slot records against the
+    # producer contract (logical_request_id, attempt_index, caller,
+    # endpoint, HTTP-vs-pre-send outcome, queue_state, limiter_result,
+    # presence of the HTTP call).  A semantic contradiction is FAIL.
+    for (lid, idx_s), slot in sorted(slot_records.items()):
+        api_recs = slot["api"]
+        queue_recs = slot["queue"]
+        if api_recs and not queue_recs:
+            # an attempt record without its queue twin is a contradiction
+            # only when the queue family EXISTS in this window (an
+            # authoritative pairing); a legacy export without any queue
+            # telemetry has no pairing evidence to contradict.
+            if pairing_authoritative:
+                semantic["attempt_record_without_queue_record"] += 1
+                _sem_example(f"attempt record without queue: {lid}:{idx_s}")
+            continue
+        if queue_recs and not api_recs:
+            # queue-only slots are legitimate ONLY for /v5/order/create
+            # guard-blocked/revoked refusals (producer contract: no HTTP
+            # call happens, the queue record documents the refusal)
+            legal = all(
+                q["endpoint"] == _ORDER_ENDPOINT
+                and q["state"] in _QUEUE_ONLY_LEGAL_STATES
+                for q in queue_recs)
+            if legal:
+                semantic["queue_only_order_refusals"] += 1
+            else:
+                semantic["queue_record_without_attempt_record"] += 1
+                _sem_example(f"queue record without attempt: {lid}:{idx_s}")
+            continue
+        # mixed pair: match every attempt record to one queue record of the
+        # same (caller, endpoint) with contract-compatible outcome
+        unmatched = list(queue_recs)
+        for rec in api_recs:
+            candidates = [
+                q for q in unmatched
+                if q["caller"] == rec["caller"]
+                and q["endpoint"] == rec["endpoint"]]
+            if not candidates:
+                if all(q["caller"] != rec["caller"] for q in unmatched):
+                    semantic["caller_mismatches"] += 1
+                    _sem_example(f"caller mismatch: {lid}:{idx_s}")
+                else:
+                    semantic["endpoint_mismatches"] += 1
+                    _sem_example(f"endpoint mismatch: {lid}:{idx_s}")
+                continue
+            if rec["is_skip"]:
+                good = [q for q in candidates if not q["http_measured"]]
+            else:
+                good = [q for q in candidates
+                        if q["state"] in _QUEUE_STATES_LEGAL_HTTP]
+            if good:
+                pick = good[0]
+                unmatched.remove(pick)
+                if not rec["is_skip"] and not pick["http_measured"]:
+                    semantic["http_record_without_http_call"] += 1
+                    _sem_example(f"http record without http call: {lid}:{idx_s}")
+                lr = pick["limiter_result"]
+                if (lr == "GRANTED" and pick["state"]
+                        in ("DENIED", "REVOKED", "NOT_ATTEMPTED")) or (
+                        lr in ("DENIED", "REVOKED")
+                        and pick["state"] in ("GRANTED",)):
+                    semantic["limiter_result_contradictions"] += 1
+                    _sem_example(
+                        f"limiter_result vs queue_state: {lid}:{idx_s}")
+                continue
+            if rec["is_skip"]:
+                semantic["skip_record_with_http_call"] += 1
+                _sem_example(f"skip record with http call: {lid}:{idx_s}")
+            elif any(q["state"] in ("DENIED", "REVOKED", "NOT_ATTEMPTED")
+                     for q in candidates):
+                # the P1 contradiction: an HTTP outcome recorded against a
+                # DENIED queue state (e.g. HTTP OK + Queue DENIED) — FAIL
+                semantic["http_outcome_vs_queue_denied"] += 1
+                _sem_example(f"http outcome vs queue DENIED: {lid}:{idx_s}")
+            else:
+                semantic["http_outcome_state_contradictions"] += 1
+                _sem_example(f"http outcome state contradiction: {lid}:{idx_s}")
     attempt_slot_keys = set(attempt_slots)
     queue_slot_keys = set(queue_slots)
     all_slots = attempt_slot_keys | queue_slot_keys
@@ -1199,11 +1770,37 @@ def collect(lines, window_min: float | None = None,
             (records_missing_attempt_index, "records_missing_attempt_index"),
             (hole_lids, "attempt_index_discontinuity"),
             (integrity["malformed_records"], "malformed_records"),
-            (integrity["unparsed_marker_lines"], "unparsed_marker_lines")):
+            (integrity["unparsed_marker_lines"], "unparsed_marker_lines"),
+            # GAP-08: record-integrity gate — semantic JSON defects and
+            # missing mandatory fields exclude GO.
+            (integrity["semantic_invalid_records"], "semantic_invalid_records"),
+            (integrity["records_missing_mandatory_fields"],
+             "records_missing_mandatory_fields"),
+            (integrity["malformed_field_values"], "malformed_field_values")):
         if bad:
             violations.append(name)
     if pairing_authoritative and slot_count_mismatches:
         violations.append("queue_attempt_pairing_mismatch")
+    # GAP-02: every semantic contradiction is a FAIL
+    for bad, name in (
+            (semantic["caller_mismatches"], "caller_mismatch"),
+            (semantic["endpoint_mismatches"], "endpoint_mismatch"),
+            (semantic["http_outcome_vs_queue_denied"],
+             "http_outcome_vs_queue_denied"),
+            (semantic["http_outcome_state_contradictions"],
+             "http_outcome_state_contradiction"),
+            (semantic["http_record_without_http_call"],
+             "http_record_without_http_call"),
+            (semantic["skip_record_with_http_call"],
+             "skip_record_with_http_call"),
+            (semantic["attempt_record_without_queue_record"],
+             "attempt_record_without_queue_record"),
+            (semantic["queue_record_without_attempt_record"],
+             "queue_record_without_attempt_record"),
+            (semantic["limiter_result_contradictions"],
+             "limiter_result_contradiction")):
+        if bad:
+            violations.append(name)
     api["reconciliation"] = {
         "evaluable": bool(records_total or queue["records"]),
         "ok": not violations,
@@ -1211,10 +1808,17 @@ def collect(lines, window_min: float | None = None,
         "duplicate_records_same_caller_lid_attempt": dup_records,
         "duplicate_logical_ids_across_sources": cross_dupes,
         "unexplained_extra_records": api["accounting"]["extras_unexplained"],
+        "records_deficit": api["accounting"]["records_deficit"],
         "records_missing_logical_id": records_missing_logical_id,
         "records_missing_attempt_index": records_missing_attempt_index,
         "non_contiguous_lids": hole_lids,
         "non_contiguous_lid_examples": hole_examples,
+        # GAP-05: boundary retry accounting — the prefix of a request that
+        # started before the observation window; unconfirmed ones make this
+        # reconciliation NO_DATA (see ``boundary_retries.unconfirmed``).
+        "boundary_retries": boundary_retries_block,
+        # GAP-02: semantic reconciliation counters (producer contract)
+        "semantic": dict(semantic),
         "pairing_authoritative": pairing_authoritative,
         "queue_slots": len(queue_slot_keys),
         "attempt_slots": len(attempt_slot_keys),
@@ -1226,29 +1830,127 @@ def collect(lines, window_min: float | None = None,
             for (lid, idx), counts in sorted(slot_count_mismatches.items())},
         "malformed_records": integrity["malformed_records"],
         "unparsed_marker_lines": integrity["unparsed_marker_lines"],
+        "semantic_invalid_records": integrity["semantic_invalid_records"],
+        "records_missing_mandatory_fields":
+            integrity["records_missing_mandatory_fields"],
         "note": ("strict per-lid reconciliation; a violation is FAIL and "
                  "excludes GO; no records at all is NO_DATA -> "
-                 "INSUFFICIENT_DATA; api.accounting.reconciliation_ok keeps "
+                 "INSUFFICIENT_DATA; unconfirmed boundary retries are "
+                 "NO_DATA; api.accounting.reconciliation_ok keeps "
                  "its original aggregate-only meaning"),
     }
 
-    # Issue #341 gap closure (G-P1-2): observed vs expected records.  The
-    # ONLY admissible expected count is the AUTHORITATIVE queue<->attempt
-    # cross-reference (each attempt slot must carry exactly one queue record
-    # and vice versa).  Without it the expected count is UNKNOWN — the
-    # observed count is never substituted for it.
+    # INDEPENDENT ACCEPTANCE FIX (GAP-01): observed vs expected records.
+    # The ABSOLUTE expected record count comes ONLY from an INDEPENDENT
+    # producer-side source — cumulative emission counters
+    # (``producer_stream_counters``: BYBIT_TELEMETRY_STREAM anchors /
+    # per-cycle ``telemetry_stream`` snapshots) backed by the per-record
+    # event sequence — NEVER from the union of observed records.  Two
+    # strictly separate sub-questions:
+    #   pairing — do the two OBSERVED record families agree slot-by-slot
+    #             (queue<->attempt)?  Never an absolute expected count;
+    #   stream  — did the producer's independent counters observe exactly
+    #             the records that are present?  Unknown without producer
+    #             evidence stays ``absent`` -> NO_DATA, never a fake PASS.
     if pairing_authoritative:
-        expected_source = "queue_attempt_pairing"
-        records_expected: int | None = len(all_slots)
-        records_observed_paired: int | None = len(paired_ok)
-        completeness = (
-            round(records_observed_paired / records_expected, 4)
-            if records_expected else None)
+        pairing_source = "queue_attempt_pairing"
+        pairing_expected: int | None = len(all_slots)
+        pairing_observed: int | None = len(paired_ok)
+        pairing_completeness = (
+            round(pairing_observed / pairing_expected, 4)
+            if pairing_expected else None)
     else:
-        expected_source = "absent"
-        records_expected = None
-        records_observed_paired = None
-        completeness = None
+        pairing_source = "absent"
+        pairing_expected = None
+        pairing_observed = None
+        pairing_completeness = None
+
+    # ---- stream completeness (producer counters / event sequences) -----
+    emitters_info: dict[str, Any] = {}
+    stream_expected: int | None = None
+    stream_observed: int | None = None
+    stream_lost: int | None = None
+    stream_completeness: float | None = None
+    stream_source = "absent"
+    anchored_emitters = 0
+    seq_only_emitters = 0
+    anchors_bracket_window = False
+    if stream_emitters and not stream_unsequenced:
+        totals_expected = 0
+        totals_observed = 0
+        seq_expected = 0
+        seq_observed = 0
+        for emitter, eblock in sorted(stream_emitters.items()):
+            seqs = eblock["seqs"]
+            if not seqs:
+                continue
+            e_anchors = sorted(
+                (a for a in stream_anchors
+                 if a["emitter"] == emitter and a["epoch"] is not None),
+                key=lambda a: a["epoch"])
+            t0 = t1 = None
+            if explicit_bounds:
+                below = [a for a in e_anchors if a["epoch"] <= win_start_e]
+                above = [a for a in e_anchors if a["epoch"] >= win_end_e]
+                if below and above:
+                    t0, t1 = below[-1], above[0]
+            elif e_anchors:
+                t0, t1 = e_anchors[0], e_anchors[-1]
+            info: dict[str, Any] = {
+                "records": len(seqs), "kinds": dict(eblock["kinds"]),
+            }
+            if t0 is not None and t1 is not None and t1 is not t0 \
+                    and t1["last_seq"] >= t0["last_seq"]:
+                c0 = (t0["api_call"] or 0) + (t0["api_skip"] or 0) \
+                    + (t0["queue"] or 0)
+                c1 = (t1["api_call"] or 0) + (t1["api_skip"] or 0) \
+                    + (t1["queue"] or 0)
+                expected = max(0, c1 - c0)
+                lo, hi = t0["last_seq"], t1["last_seq"]
+                observed = sum(1 for s in seqs if lo < s <= hi)
+                info.update({
+                    "expected": expected,
+                    "observed_in_anchor_range": observed,
+                    "lost_in_anchor_range": max(0, expected - observed),
+                    "anchor_bracketed": True,
+                    "anchor_t0_seq": lo, "anchor_t1_seq": hi,
+                })
+                totals_expected += expected
+                totals_observed += observed
+                anchored_emitters += 1
+            else:
+                # event-sequence-only evidence (no bracketing counters):
+                # internal gaps are provable, head/tail loss is NOT — this
+                # weaker source can FAIL on proven loss but never PASS.
+                s_min, s_max = min(seqs), max(seqs)
+                expected_seq = s_max - s_min + 1
+                info.update({
+                    "expected": expected_seq,
+                    "observed_in_anchor_range": len(seqs),
+                    "lost_in_anchor_range": max(0, expected_seq - len(seqs)),
+                    "anchor_bracketed": False,
+                    "seq_range": [s_min, s_max],
+                })
+                seq_expected += expected_seq
+                seq_observed += len(seqs)
+                seq_only_emitters += 1
+            emitters_info[emitter] = info
+        n_emitters = len(emitters_info)
+        if n_emitters and anchored_emitters == n_emitters:
+            stream_source = "producer_stream_counters"
+            stream_expected = totals_expected
+            stream_observed = totals_observed
+            anchors_bracket_window = True
+        elif n_emitters:
+            stream_source = "producer_event_sequence"
+            stream_expected = totals_expected + seq_expected
+            stream_observed = totals_observed + seq_observed
+            anchors_bracket_window = False
+        if stream_expected is not None:
+            stream_lost = max(0, stream_expected - (stream_observed or 0))
+            stream_completeness = (
+                round(stream_observed / stream_expected, 4)
+                if stream_expected else None)
     events_present = bool(scanner["cycles"] or me)
     telemetry_present = bool(records_total or queue["records"])
     if events_present and telemetry_present:
@@ -1260,19 +1962,49 @@ def collect(lines, window_min: float | None = None,
     else:
         absence = "absence_of_events_and_telemetry"
     api["records_completeness"] = {
-        "expected_source": expected_source,
-        "records_expected": records_expected,
-        "records_observed_paired": records_observed_paired,
-        "records_observed_total": records_total + queue["records"],
-        "completeness": completeness,
+        # top level mirrors the STREAM block (the criterion's subject)
+        "expected_source": stream_source,
+        "records_expected": stream_expected,
+        "records_observed": stream_observed,
+        "records_lost": stream_lost,
+        "completeness": stream_completeness,
+        "records_observed_paired": pairing_observed,
+        "records_observed_total": (
+            api["http_attempts"] + api["pre_send_skips"] + queue["records"]),
         "events_present": events_present,
         "telemetry_present": telemetry_present,
         "absence": absence,
-        "note": ("expected records come ONLY from the authoritative "
-                 "queue<->attempt pairing; an unknown expected count stays "
-                 "None (NO_DATA) and is never replaced by the observed "
-                 "count; absence of events and absence of telemetry are "
-                 "distinct states"),
+        "pairing": {
+            "expected_source": pairing_source,
+            "records_expected": pairing_expected,
+            "records_observed_paired": pairing_observed,
+            "completeness": pairing_completeness,
+            "note": ("queue<->attempt pairing proves agreement between two "
+                     "OBSERVED families only — it is never the absolute "
+                     "expected record count and never evidence of stream "
+                     "completeness"),
+        },
+        "stream": {
+            "expected_source": stream_source,
+            "records_expected": stream_expected,
+            "records_observed": stream_observed,
+            "records_lost": stream_lost,
+            "completeness": stream_completeness,
+            "unsequenced_records": stream_unsequenced,
+            "anchors_bracket_window": anchors_bracket_window,
+            "emitters": emitters_info,
+            "note": ("absolute expected counts come ONLY from the "
+                     "independent producer stream counters (anchor deltas) "
+                     "backed by per-record event sequences; the union of "
+                     "observed records is never evidence of completeness; "
+                     "sequence-only evidence can prove loss but never "
+                     "completeness"),
+        },
+        "note": ("expected records come ONLY from independent producer "
+                 "telemetry (stream counters / event sequences); an unknown "
+                 "expected count stays None (NO_DATA) and is never replaced "
+                 "by the observed count; absence of events, absence of "
+                 "telemetry and incomplete coverage are distinct states"),
     }
     denies = api["pre_send_skips"]
     demand = api["attempts"]
@@ -1447,13 +2179,84 @@ def collect(lines, window_min: float | None = None,
         # no parsed scanner cycle in this window — counts prove nothing
         scanner["incomplete_cycles"] = None
 
+    # INDEPENDENT ACCEPTANCE FIX (GAP-07): expected ME service composition.
+    # When an expected service is absent, or its ``market_data_statuses``
+    # are absent or partially measured, the expectation block says so
+    # EXPLICITLY and every ME aggregate masks with NO_DATA — statuses of
+    # the surviving services never mask the missing measurement.
+    expectation: dict[str, Any] = {"requested": False}
+    if expect_me_services is not None:
+        expected_services = list(expect_me_services)
+        missing = [s for s in expected_services if s not in me]
+        partial: list[str] = []
+        present: list[str] = []
+        for svc_name in expected_services:
+            block = me.get(svc_name)
+            if block is None:
+                continue
+            coverage = block.get("market_data_status_coverage") or {}
+            if not coverage.get("measured") or coverage.get("unmeasured"):
+                partial.append(svc_name)
+            else:
+                present.append(svc_name)
+        expectation = {
+            "requested": True,
+            "expected": expected_services,
+            "present": present,
+            "missing": missing,
+            "partial": partial,
+            "complete": not missing and not partial,
+            "note": ("absent or partially measured expected ME services "
+                     "mask every ME aggregate with NO_DATA (GAP-07)"),
+        }
+
     return {"label": label, "window_min": window_min,
-            "window": window, "api": api, "me": me, "scanner": scanner}
+            "window": window, "api": api, "me": me, "scanner": scanner,
+            "me_service_expectation": expectation}
 
 
 # ------------------------------------------------------------ GO/NO-GO eval
+def _comparability(before: dict, after: dict) -> tuple[bool, list[str]]:
+    """BEFORE/AFTER comparability gate (Issue #341, GAP-04).
+
+    Two windows are comparable only when they share the observation
+    DURATION, the SERVICE COMPOSITION and the same coverage status:
+
+    * ``window.requested_min`` must be equal on both sides;
+    * ``api.by_service`` key sets must be equal (when both observed);
+    * ME service sets must be equal (when both observed);
+    * ``window.coverage_complete`` must agree (both complete or both not).
+
+    Mismatches are reported, never silently averaged away.
+    """
+    reasons: list[str] = []
+    b_min = _get(before, "window", "requested_min")
+    a_min = _get(after, "window", "requested_min")
+    if isinstance(b_min, (int, float)) and isinstance(a_min, (int, float)) \
+            and float(b_min) != float(a_min):
+        reasons.append("window_duration_mismatch")
+    b_svc = set((_get(before, "api", "by_service") or {}))
+    a_svc = set((_get(after, "api", "by_service") or {}))
+    if b_svc and a_svc and b_svc != a_svc:
+        reasons.append("service_composition_mismatch")
+    b_me = set(_me_services(before))
+    a_me = set(_me_services(after))
+    if b_me and a_me and b_me != a_me:
+        reasons.append("me_service_composition_mismatch")
+    b_cov = _get(before, "window", "coverage_complete")
+    a_cov = _get(after, "window", "coverage_complete")
+    if isinstance(b_cov, bool) and isinstance(a_cov, bool) and b_cov != a_cov:
+        reasons.append("coverage_parity_mismatch")
+    return (not reasons), reasons
+
+
 def evaluate(before: dict, after: dict) -> list[dict[str, Any]]:
     results = []
+    # GAP-04: every before/after comparison runs through the comparability
+    # gate — incomparable windows make the comparison meaningless in BOTH
+    # directions, so such rows become NO_DATA (INSUFFICIENT_DATA), never a
+    # silent GO.  Thresholds themselves (Issue #340 runbook) are unchanged.
+    comparable, comparability_reasons = _comparability(before, after)
     for criterion in CRITERIA:
         b = criterion["get"](before)
         a = criterion["get"](after)
@@ -1461,11 +2264,21 @@ def evaluate(before: dict, after: dict) -> list[dict[str, Any]]:
         needs_before = criterion.get("needs_before", False)
         direction = criterion.get("direction", "lower")
         row: dict[str, Any] = {"id": cid, "before": b, "after": a,
-                               "rule": criterion["rule"]}
+                               "rule": criterion["rule"],
+                               "windows_comparable": comparable}
+        if not comparable:
+            row["windows_not_comparable"] = comparability_reasons
 
         if a is None or (needs_before and b is None):
             row["status"] = "NO_DATA"
             row["needs_before_missing"] = bool(needs_before and b is None)
+            results.append(row)
+            continue
+
+        if not comparable and needs_before:
+            # GAP-04: no cross-window rule evaluates on incomparable data
+            row["status"] = "NO_DATA"
+            row["needs_before_missing"] = False
             results.append(row)
             continue
 
@@ -1557,6 +2370,24 @@ def build_parser() -> argparse.ArgumentParser:
                         help=("comma-separated caller groups for API "
                               "accounting: me_v3,me_oos2_v2,scanner,other "
                               "(default: all)"))
+    parser.add_argument("--window-start", default=None, metavar="ISO",
+                        help=("INDEPENDENT UTC start of the observation "
+                              "window (ISO, e.g. 2026-02-11T15:00:00Z); "
+                              "required for GO-grade window coverage "
+                              "(GAP-03)"))
+    parser.add_argument("--window-end", default=None, metavar="ISO",
+                        help=("INDEPENDENT UTC end of the observation "
+                              "window (ISO; see --window-start)"))
+    parser.add_argument("--boundary-context-min", type=float, default=5.0,
+                        metavar="MIN",
+                        help=("bounded context kept just OUTSIDE the window "
+                              "for boundary-retry reconciliation only "
+                              "(default: 5.0)"))
+    parser.add_argument("--expect-me-services", default="me_v3,me_oos2_v2",
+                        metavar="SERVICES",
+                        help=("comma-separated expected ME service "
+                              "composition (default: me_v3,me_oos2_v2; "
+                              "'none' disables the gate)"))
     parser.add_argument("--out", default=None, metavar="PATH",
                         help="write the metrics JSON here")
     parser.add_argument("--baseline", default=None, metavar="PATH",
@@ -1564,6 +2395,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--criteria", action="store_true",
                         help="evaluate the GO/NO-GO table against --baseline")
     return parser
+
+
+def _parse_iso(value: str) -> datetime:
+    """ISO timestamp -> datetime (naive input stays naive-local, matching
+    the record-prefix parsing; ``Z``/offsets are honoured)."""
+    raw = value.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    return datetime.fromisoformat(raw)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1576,6 +2416,30 @@ def main(argv: list[str] | None = None) -> int:
     if args.api_scope:
         api_scope = [g.strip() for g in args.api_scope.split(",") if g.strip()]
 
+    window_start = window_end = None
+    if bool(args.window_start) != bool(args.window_end):
+        print("--window-start and --window-end must be given together",
+              file=sys.stderr)
+        return 2
+    if args.window_start:
+        try:
+            window_start = _parse_iso(args.window_start)
+            window_end = _parse_iso(args.window_end)
+        except ValueError as exc:
+            print(f"window bounds unreadable: {exc}", file=sys.stderr)
+            return 2
+        if window_end <= window_start:
+            print("--window-end must be after --window-start", file=sys.stderr)
+            return 2
+
+    expect_me_services: list[str] | None
+    if args.expect_me_services.strip().lower() in ("", "none", "off"):
+        expect_me_services = None
+    else:
+        expect_me_services = [
+            s.strip() for s in args.expect_me_services.split(",")
+            if s.strip()]
+
     def _lines():
         for path in args.log:
             if path == "-":
@@ -1585,7 +2449,10 @@ def main(argv: list[str] | None = None) -> int:
                     yield from fh
 
     metrics = collect(_lines(), window_min=args.window_min,
-                      label=args.label, api_scope=api_scope)
+                      label=args.label, api_scope=api_scope,
+                      window_start=window_start, window_end=window_end,
+                      boundary_context_min=args.boundary_context_min,
+                      expect_me_services=expect_me_services)
     output: dict[str, Any] = {"metrics": metrics}
 
     exit_code = 0

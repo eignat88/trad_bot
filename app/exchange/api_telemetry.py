@@ -37,6 +37,17 @@ plus ``retMsg=``/``status=`` where they existed before) is byte-compatible
 with pre-existing analytics; the V1 fields are appended as one uniform
 ``telemetry_v=1 ...`` suffix on every variant.
 
+Stream accounting (BYBIT_LIMITER_TELEMETRY_HARDENING_V1, Issue #341 GAP-01):
+every record additionally carries an append-only ``emitter=<id>
+stream_seq=<n>`` pair — a process-unique emitter id and a strictly monotonic
+per-emitter sequence number — and the process periodically logs a
+``BYBIT_TELEMETRY_STREAM`` cumulative-counter anchor (every
+``BYBIT_TELEMETRY_STREAM_ANCHOR_EVERY`` records, default 50). Together with
+the per-cycle ``telemetry_stream`` snapshot the ME runtimes embed in their
+cycle JSON, this is the INDEPENDENT producer-side expected-count evidence
+for telemetry-stream completeness: the collector never has to (and never
+may) infer absolute completeness from the union of observed records.
+
 Untrusted free-form values (Bybit ``retMsg``, the ``BYBIT_SERVICE_NAME``
 override, caller/symbol/interval strings) are escaped before emission: ``\\``,
 newline, carriage return and tab become visible two-character escapes, any
@@ -67,6 +78,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 logger = logging.getLogger("bybit_api_telemetry")
 
@@ -377,7 +389,34 @@ _TELEMETRY_SUFFIX = (
     " method=%s status_code=%d status_code_source=%s ret_code=%s retry_reason=%s"
     " bapi_limit=%s bapi_limit_status=%s bapi_limit_reset_ms=%s"
     " headers_absent=%s"
+    # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (Issue #341, GAP-01): the
+    # producer-side EVENT SEQUENCE — every emitted record carries the
+    # process-unique emitter id and its strictly monotonic per-emitter
+    # sequence number.  APPEND-ONLY: every legacy prefix and V1 field above
+    # stays byte-compatible.  The collector can prove stream completeness
+    # from this independent mechanism (gaps = lost records) and never has to
+    # infer expected counts from the observed union of records.
+    " emitter=%s stream_seq=%d"
 )
+_QUEUE_STREAM_SUFFIX = " emitter=%s stream_seq=%d"
+#: ``BYBIT_TELEMETRY_STREAM`` — the producer-side CUMULATIVE emission
+#: counter anchor (GAP-01: an independent authoritative expected-count
+#: source).  Emitted automatically every ``anchor_every`` records and on
+#: demand (:meth:`ApiTelemetry.emit_stream_anchor`); the ME runtimes embed
+#: the same snapshot in their per-cycle JSON (``telemetry_stream``).
+_STREAM_FMT = (
+    "BYBIT_TELEMETRY_STREAM telemetry_v=1 emitter=%s api_call=%d api_skip=%d"
+    " queue=%d last_seq=%d"
+)
+
+
+def _anchor_every_from_env() -> int:
+    """Auto-anchor cadence (records); env-overridable, 0 disables."""
+    try:
+        value = int(os.environ.get("BYBIT_TELEMETRY_STREAM_ANCHOR_EVERY", "50"))
+    except (TypeError, ValueError):
+        value = 50
+    return max(0, value)
 
 
 class ApiTelemetry:
@@ -397,6 +436,15 @@ class ApiTelemetry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._enabled = True
+        # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (Issue #341, GAP-01): the
+        # producer-side stream accounting — a process-unique emitter id, a
+        # strictly monotonic per-emitter record sequence and the cumulative
+        # per-kind emission counters.  Additive observability only: it never
+        # touches request handling, budgets or outcomes.
+        self._emitter_id = uuid4().hex[:8]
+        self._stream_seq = 0
+        self._stream_counts = {"api_call": 0, "api_skip": 0, "queue": 0}
+        self._anchor_every = _anchor_every_from_env()
         self._cycle_id = 0
         self._cycle_active = False
         self._cycle_start = 0.0
@@ -418,6 +466,43 @@ class ApiTelemetry:
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = enabled
+
+    # ------------------------------------------------------------------
+    # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (Issue #341, GAP-01): producer
+    # stream accounting — independent expected-count evidence.
+    # ------------------------------------------------------------------
+    def _register_stream(self, kind: str) -> tuple[str, int, bool]:
+        """Count one emitted record: returns (emitter, seq, anchor_due)."""
+        with self._lock:
+            self._stream_seq += 1
+            self._stream_counts[kind] = self._stream_counts.get(kind, 0) + 1
+            seq = self._stream_seq
+            anchor_due = bool(
+                self._anchor_every and seq % self._anchor_every == 0)
+            return self._emitter_id, seq, anchor_due
+
+    def stream_anchor(self) -> dict[str, Any]:
+        """Cumulative emission counters + last sequence of THIS process."""
+        with self._lock:
+            return {
+                "emitter": self._emitter_id,
+                "api_call": self._stream_counts.get("api_call", 0),
+                "api_skip": self._stream_counts.get("api_skip", 0),
+                "queue": self._stream_counts.get("queue", 0),
+                "last_seq": self._stream_seq,
+            }
+
+    def emit_stream_anchor(self) -> None:
+        """Log one ``BYBIT_TELEMETRY_STREAM`` counter-anchor line."""
+        try:
+            anchor = self.stream_anchor()
+            logger.info(
+                _STREAM_FMT,
+                anchor["emitter"], anchor["api_call"], anchor["api_skip"],
+                anchor["queue"], anchor["last_seq"],
+            )
+        except Exception:  # pragma: no cover - telemetry is fail-open
+            pass
 
     def begin_cycle(self, symbols: list[str] | None = None) -> None:
         with self._lock:
@@ -634,21 +719,27 @@ class ApiTelemetry:
         # Free-text field: control characters escaped, ordinary spaces kept
         # byte-compatible with legacy retMsg=... output.
         ret_msg = _sanitize(record.ret_msg)
+        # GAP-01: producer event sequence + emitter id (append-only).
+        emitter, stream_seq, anchor_due = self._register_stream(
+            "api_skip" if record.result == "BYBIT_API_SKIP" else "api_call")
         if record.result == "RATE_LIMIT":
             logger.warning(
                 _RL_FMT + _TELEMETRY_SUFFIX,
-                *base, ret_msg, *suffix,
+                *base, ret_msg, *suffix, emitter, stream_seq,
             )
         elif record.result != "OK":
             logger.warning(
                 _ERR_FMT + _TELEMETRY_SUFFIX,
                 *base, ret_msg, record.status_code, *suffix,
+                emitter, stream_seq,
             )
         else:
             logger.info(
                 _OK_FMT + _TELEMETRY_SUFFIX,
-                *base, *suffix,
+                *base, *suffix, emitter, stream_seq,
             )
+        if anchor_due:
+            self.emit_stream_anchor()
 
     def record_queue_telemetry(
         self,
@@ -684,12 +775,14 @@ class ApiTelemetry:
         by contract: never raises into the request path.
         """
         try:
+            emitter, stream_seq, anchor_due = self._register_stream("queue")
             line = (
                 "BYBIT_QUEUE_TELEMETRY telemetry_v=1"
                 " logical_request_id=%s attempt_index=%d caller=%s endpoint=%s"
                 " queue_state=%s queue_wait_ms=%s http_duration_ms=%s"
                 " retry_backoff_ms=%s logical_total_ms=%s"
                 " limiter_result=%s limiter_reason=%s"
+                + _QUEUE_STREAM_SUFFIX
             )
             args = (
                 _sanitize(logical_request_id or _NONE, escape_spaces=True),
@@ -707,8 +800,12 @@ class ApiTelemetry:
                          else round(float(logical_total_ms))),
                 _sanitize(_fmt_opt(limiter_result or None), escape_spaces=True),
                 _sanitize(_fmt_opt(limiter_reason or None), escape_spaces=True),
+                emitter,
+                stream_seq,
             )
             logger.info(line, *args)
+            if anchor_due:
+                self.emit_stream_anchor()
         except Exception:  # pragma: no cover - telemetry is fail-open
             pass
 
