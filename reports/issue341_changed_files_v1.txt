@@ -1,0 +1,41 @@
+# BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (#341) — changed files, HEAD vs BASE
+# Scope: INDEPENDENT ACCEPTANCE FIX (GAP-01…GAP-09 of PR #347)
+# BASE = 72e281da0e271fea1c057b1e038facaa59f34daa (origin/main + merged PR #348)
+# HEAD = feat/issue341-independent-acceptance-fix-v1
+#        (see reports/issue341_independent_acceptance_fix_v1.md)
+#
+# branch commits vs BASE:
+#   0cc794f  cherry-picked gap closure (#347 body) on the fresh BASE;
+#            governance test conflicts with PR #348 resolved as union
+#   67e45be  docs(#341) BASE/HEAD SHAs in the gap-closure report
+#   737ae94  independent acceptance fix: GAP-01…GAP-09 + tests + artifacts
+#
+# modified:  runtime-free scope
+M	app/exchange/api_telemetry.py
+M	app/paper/me_long_v2_inverse_short_v3/production_runtime.py
+M	app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py
+M	scripts/me_shared_limiter_stage0_baseline_v1.py
+M	tests/test_issue340_review_tools_and_routing_v1.py
+M	tests/test_issue341_telemetry_gap_closure_v1.py
+M	tests/test_htf_baseline_short_phase2_isolation_v1.py
+M	tests/test_htf_baseline_short_phase2_scope_routing_v1.py
+# new: independent acceptance test suite (13 mandatory scenarios + GAP-09 + producer contract)
+A	tests/test_issue341_independent_acceptance_fix_v1.py
+# new/updated: evidence artifacts (reports/issue341_ prefix, scope-guarded)
+A	reports/issue341_independent_acceptance_fix_v1.md
+A	reports/issue341_independent_acceptance_coverage_matrix_v1.csv
+A	reports/issue341_telemetry_coverage_audit_v1.md
+A	reports/issue341_telemetry_coverage_matrix_v1.csv
+A	reports/issue341_telemetry_coverage_matrix_final_v1.csv
+A	reports/issue341_telemetry_gap_closure_v1.md
+A	reports/issue341_nodeid_comparison_v1.md
+A	reports/issue341_compare_junit_nodes_v1.py
+A	reports/issue341_changed_files_v1.txt
+A	reports/issue341_junit_base.xml
+A	reports/issue341_junit_head.xml
+#
+# NOT touched: config/**, DB, systemd, docs/**, frozen fingerprints,
+# trading strategies/gates/scoring/execution, funding settlement policy,
+# global limiter parameters, scanner_runner.py, cycle_completion_v1.py.
+# Producer changes are telemetry-only (record fields + cycle JSON key);
+# no new Bybit REST requests. No deployment / restart / merge performed.

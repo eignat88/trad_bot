@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -527,9 +528,22 @@ def test_window_coverage_detects_holes_and_uses_observed_span():
     assert api["attempts_per_minute"] == pytest.approx(4 / (2410 / 60), abs=0.01)
     assert api["attempts_per_minute"] > 4 / 60.0
 
-    ok = tool.collect(WINDOW_OK_LOG.splitlines(), window_min=60.0)
+    # GAP-03 (independent acceptance fix): GO-grade coverage requires the
+    # INDEPENDENT UTC window bounds — the window start is never re-derived
+    # from the first record.  With explicit bounds a dense capture with no
+    # holes is a complete window.
+    ok = tool.collect(
+        WINDOW_OK_LOG.splitlines(), window_min=60.0,
+        window_start=datetime(2026, 11, 30, 10, 0, 0),
+        window_end=datetime(2026, 11, 30, 11, 0, 0))
     assert ok["window"]["coverage_complete"] is True
     assert ok["window"]["incomplete_reasons"] == []
+
+    # without explicit bounds the same capture is NEVER complete — the
+    # edges are unverified (GAP-03: window start ≠ first record)
+    derived = tool.collect(WINDOW_OK_LOG.splitlines(), window_min=60.0)
+    assert derived["window"]["coverage_complete"] is False
+    assert "window_bounds_not_explicit" in derived["window"]["incomplete_reasons"]
 
 
 def test_freshness_distinguishes_measured_zero_from_absent():
@@ -660,10 +674,15 @@ def test_api_scope_restricts_accounting_only():
 
 
 def _metrics() -> dict:
+    # Issue #341 gap closure adds four criteria (strict reconciliation,
+    # observed-vs-expected record completeness, scanner FAILED cycles,
+    # non-OK status growth); their keys are included here so this helper
+    # stays one fully CLEAN window where every criterion must PASS.
     return {
         "scanner": {"cycle_total_s": {"p50": 23.0, "p95": 24.0, "max": 24.0,
                                       "count": 12},
-                    "skipped_per_cycle_avg": 0.0, "incomplete_cycles": 0},
+                    "skipped_per_cycle_avg": 0.0, "incomplete_cycles": 0,
+                    "failed_cycles": 0},
         "me": {"me_v3": {
             "cycle_duration_ms": {"p50": 5000.0, "p95": 6000.0, "max": 8000.0,
                                   "count": 100},
@@ -671,12 +690,35 @@ def _metrics() -> dict:
                                    "count": 100},
             "market_data_age_coverage": {"measured": 100, "unmeasured": 0},
             "exit_evaluation_coverage": 1.0,
+            "market_data_statuses": {"OK": 100},
+            "market_data_status_coverage": {"measured": 100, "unmeasured": 0},
             "funding_pending": {"max": 0, "last": 0}}},
         "api": {"attempts_per_minute": 230.0, "deny_rate": 0.01,
                 "queue_wait_ms": {"p50": 100.0, "p95": 200.0, "max": 200.0,
                                   "count": 10},
-                "ret_code_10006": 5, "http_429": 0},
-        "window": {"coverage_complete": True},
+                "ret_code_10006": 5, "http_429": 0,
+                "reconciliation": {"evaluable": True, "ok": True},
+                "records_completeness": {
+                    # GAP-01: pairing and stream are SEPARATE questions; the
+                    # absolute expected count comes from the independent
+                    # producer stream counters.
+                    "expected_source": "producer_stream_counters",
+                    "records_expected": 50,
+                    "records_observed": 50,
+                    "records_lost": 0,
+                    "completeness": 1.0,
+                    "pairing": {"expected_source": "queue_attempt_pairing",
+                                "records_expected": 50,
+                                "records_observed_paired": 50,
+                                "completeness": 1.0},
+                    "stream": {"expected_source": "producer_stream_counters",
+                               "records_expected": 50,
+                               "records_observed": 50,
+                               "records_lost": 0,
+                               "completeness": 1.0}},
+                },
+        # GAP-04: comparability reads window.requested_min / coverage
+        "window": {"coverage_complete": True, "requested_min": 60.0},
     }
 
 

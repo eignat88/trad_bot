@@ -63,6 +63,23 @@ from .config import load_oos2_v2_guard_config
 from .runner import InverseShortContour
 from .store import InverseShortStore, connect_pg_store
 
+
+def _telemetry_stream_anchor() -> dict[str, Any] | None:
+    """Producer stream-anchor snapshot (Issue #341 GAP-01, fail-open).
+
+    BYBIT_LIMITER_TELEMETRY_HARDENING_V1: the per-cycle ``telemetry_stream``
+    key carries the process-unique emitter id and the cumulative emission
+    counters of ``ApiTelemetry`` — the independent producer-side
+    expected-count evidence for telemetry-stream completeness.  Purely
+    additive observability: any failure returns ``None`` and never touches
+    the cycle.
+    """
+    try:
+        from app.exchange.api_telemetry import ApiTelemetry
+        return ApiTelemetry.get_instance().stream_anchor()
+    except Exception:  # pragma: no cover - telemetry is fail-open
+        return None
+
 logger = logging.getLogger(__name__)
 
 #: Repository root (…/app/paper/ME_LONG_V2_INVERSE_SHORT_OOS2_V2/production_runtime.py).
@@ -583,6 +600,9 @@ class ProductionRuntime:
             "entry_guard": entry_guard,
             "entry_refusals": refusals,
             "market_data_statuses": snapshot.summary(),
+            # BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (Issue #341, GAP-01):
+            # independent producer stream-anchor snapshot (additive).
+            "telemetry_stream": _telemetry_stream_anchor(),
             "balance": result.get("balance"),
             "equity": result.get("equity"),
             "cycle_errors": self.cycle_errors,
