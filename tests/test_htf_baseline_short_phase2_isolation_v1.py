@@ -202,6 +202,14 @@ ALLOWED_NEW_PREFIXES = (
     "tests/test_me_runtime_funding_",
     "tests/_funding_replay_harness_",
     "docs/issue341_runtime_funding_request_optimization_",
+    # Issue #341 (BYBIT_LIMITER_TELEMETRY_HARDENING_V1, targeted gap
+    # closure): the collector gap-closure test suite and its evidence
+    # artifacts (gap-closure report, final coverage matrix, JUnit XML /
+    # acceptance outputs).  Research/test + report surface only — no
+    # runtime module added.  Entries stay PREFIX form (trailing underscore)
+    # exactly like the entries above.
+    "tests/test_issue341_",
+    "reports/issue341_",
 )
 
 

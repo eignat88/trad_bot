@@ -1,0 +1,25 @@
+# BYBIT_LIMITER_TELEMETRY_HARDENING_V1 (#341) — changed files, HEAD vs BASE
+# BASE = 5c922098f62a0de77bae87b432e1db405c868e35 (origin/main, merge PR #346)
+# HEAD = feat/issue341-telemetry-gap-closure-v1 (see reports/issue341_telemetry_gap_closure_v1.md)
+#
+# modified:  runtime-free scope
+M	scripts/me_shared_limiter_stage0_baseline_v1.py
+M	tests/test_issue340_review_tools_and_routing_v1.py
+M	tests/test_htf_baseline_short_phase2_isolation_v1.py
+M	tests/test_htf_baseline_short_phase2_scope_routing_v1.py
+# new: gap-closure test suite
+A	tests/test_issue341_telemetry_gap_closure_v1.py
+# new: evidence artifacts (reports/issue341_ prefix, registered in the scope guards)
+A	reports/issue341_telemetry_coverage_audit_v1.md
+A	reports/issue341_telemetry_coverage_matrix_v1.csv
+A	reports/issue341_telemetry_coverage_matrix_final_v1.csv
+A	reports/issue341_telemetry_gap_closure_v1.md
+A	reports/issue341_nodeid_comparison_v1.md
+A	reports/issue341_compare_junit_nodes_v1.py
+A	reports/issue341_changed_files_v1.txt
+A	reports/issue341_junit_base.xml
+A	reports/issue341_junit_head.xml
+#
+# NOT touched: app/**, config/**, DB, systemd, docs/**, frozen fingerprints,
+# trading strategies/gates/scoring/execution, funding settlement policy,
+# global limiter parameters. No new Bybit REST requests.

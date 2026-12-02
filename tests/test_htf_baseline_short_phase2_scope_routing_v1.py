@@ -888,6 +888,12 @@ def test_every_allowed_new_prefix_routes_on(tmp_path, monkeypatch):
         "tests/test_me_runtime_funding_",
         "tests/_funding_replay_harness_",
         "docs/issue341_runtime_funding_request_optimization_",
+        # Issue #341 (BYBIT_LIMITER_TELEMETRY_HARDENING_V1 gap closure)
+        # new-file prefixes: the collector gap-closure test suite and its
+        # evidence artifacts are NOT phase-2 surfaces — they route the FULL
+        # PR gate (NO_PHASE2) exactly like the cross-PR prefixes above.
+        "tests/test_issue341_",
+        "reports/issue341_",
     }
     for entry in allowed_new:
         sample = entry if not entry.endswith("_") else entry + "sample_v1.py"
