@@ -39,7 +39,7 @@ if lo is not None and closer["epoch"] > win_start_e and not tail_unproven:
 | `integrity_violations` | `[]` | `[]` (absence of proof is never FAIL) |
 | expected substitution | absent | absent (expected comes only from anchor deltas of proven intervals) |
 
-pytest after the fix (`tests/test_issue341_f07_live_emitter_silent_tail_loss_v1.py -v -s`): **3 passed**.
+pytest after the fix (`tests/test_issue341_f07_emitter_silent_tail_loss_v1.py -v -s`): **3 passed**.
 
 ## 4. F02 tests affected by the refined criterion (FR-04) — justification
 
@@ -58,7 +58,7 @@ No other criterion was weakened: GAP-01…GAP-09, GO/NO-GO thresholds, the `abse
 
 `320 passed, 1 skipped, 0 failed` (the single skip is opt-in report generation in `test_issue340_trading_equivalence_v1.py:442`):
 
-- `tests/test_issue341_f07_live_emitter_silent_tail_loss_v1.py` (F07) — 3 passed
+- `tests/test_issue341_f07_emitter_silent_tail_loss_v1.py` (F07) — 3 passed
 - `tests/test_issue341_final_acceptance_hardening_v1.py` (F01–F06 incl. refined F02) — 25 passed
 - `tests/test_issue341_independent_acceptance_fix_v1.py` (GAP-01…GAP-09 + producer contract) — passed
 - `tests/test_issue341_telemetry_gap_closure_v1.py` (GAP closure) — passed
@@ -75,7 +75,7 @@ Defect reproducibility on the previous HEAD is preserved by `reports/issue341_f0
 |---|---|
 | `scripts/me_shared_limiter_stage0_baseline_v1.py` | segment-close proof replaced by the conservative interval proof; FR-03 service association + diagnostics; docstrings |
 | `tests/test_issue341_final_acceptance_hardening_v1.py` | F02 restart test refined per FR-04 (renamed, expectation NO_DATA) |
-| `tests/test_issue341_f07_live_emitter_silent_tail_loss_v1.py` | new F07 suite (reproduction + acceptance assertions incl. FR-03 check) |
+| `tests/test_issue341_f07_emitter_silent_tail_loss_v1.py` | new F07 suite (reproduction + acceptance assertions incl. FR-03 check) |
 | `reports/issue341_f07_silent_tail_loss_v1.md` | reproduction report (F07 `DEFECT_CONFIRMED` evidence) |
 | `reports/issue341_f07_segment_closure_fix_v1.md` | this report |
 
