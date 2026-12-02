@@ -93,8 +93,8 @@ Defect reproducibility on the previous HEAD is preserved by `reports/issue341_f0
 
 | Field | Value |
 |---|---|
-| Fix commit | recorded below after publication |
-| Remote HEAD | `origin/feat/issue341-independent-acceptance-fix-v1`, verified equal to local HEAD at publication (see the acceptance thread for the exact SHA) |
+| Fix commit | `4c864225007b04bb700ecbe41f69ddaf8c9584b4` — `fix(#341): F07 segment closure proof - never close a segment without window-end coverage (FR-01..FR-05)` |
+| Remote HEAD | `origin/feat/issue341-independent-acceptance-fix-v1`, verified equal to local HEAD at publication (the exact SHA is the branch tip containing this report record; checked with `git ls-remote` at publication time, see the acceptance thread) |
 | PR #347 | OPEN (not closed by this work) |
 
 ## 10. Final verdict
