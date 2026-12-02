@@ -660,10 +660,15 @@ def test_api_scope_restricts_accounting_only():
 
 
 def _metrics() -> dict:
+    # Issue #341 gap closure adds four criteria (strict reconciliation,
+    # observed-vs-expected record completeness, scanner FAILED cycles,
+    # non-OK status growth); their keys are included here so this helper
+    # stays one fully CLEAN window where every criterion must PASS.
     return {
         "scanner": {"cycle_total_s": {"p50": 23.0, "p95": 24.0, "max": 24.0,
                                       "count": 12},
-                    "skipped_per_cycle_avg": 0.0, "incomplete_cycles": 0},
+                    "skipped_per_cycle_avg": 0.0, "incomplete_cycles": 0,
+                    "failed_cycles": 0},
         "me": {"me_v3": {
             "cycle_duration_ms": {"p50": 5000.0, "p95": 6000.0, "max": 8000.0,
                                   "count": 100},
@@ -671,11 +676,19 @@ def _metrics() -> dict:
                                    "count": 100},
             "market_data_age_coverage": {"measured": 100, "unmeasured": 0},
             "exit_evaluation_coverage": 1.0,
+            "market_data_statuses": {"OK": 100},
+            "market_data_status_coverage": {"measured": 100, "unmeasured": 0},
             "funding_pending": {"max": 0, "last": 0}}},
         "api": {"attempts_per_minute": 230.0, "deny_rate": 0.01,
                 "queue_wait_ms": {"p50": 100.0, "p95": 200.0, "max": 200.0,
                                   "count": 10},
-                "ret_code_10006": 5, "http_429": 0},
+                "ret_code_10006": 5, "http_429": 0,
+                "reconciliation": {"evaluable": True, "ok": True},
+                "records_completeness": {
+                    "expected_source": "queue_attempt_pairing",
+                    "records_expected": 50,
+                    "records_observed_paired": 50,
+                    "completeness": 1.0}},
         "window": {"coverage_complete": True},
     }
 

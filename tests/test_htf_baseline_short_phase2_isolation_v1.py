@@ -219,6 +219,14 @@ ALLOWED_NEW_PREFIXES = (
     "analysis/issue343/",
     "analysis/issue343_impl/",
     "mdv1_contract.v1.json",
+    # Issue #341 (BYBIT_LIMITER_TELEMETRY_HARDENING_V1, targeted gap
+    # closure): the collector gap-closure test suite and its evidence
+    # artifacts (gap-closure report, final coverage matrix, JUnit XML /
+    # acceptance outputs).  Research/test + report surface only — no
+    # runtime module added.  Entries stay PREFIX form (trailing underscore)
+    # exactly like the entries above.
+    "tests/test_issue341_",
+    "reports/issue341_",
 )
 
 

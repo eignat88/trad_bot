@@ -56,6 +56,52 @@ HONEST-METRICS CONTRACT (v2 — rollout collector hardening):
   ``preexisting_before_violation`` and a ``no_regression`` (after <= before)
   verdict so the approver can take a documented decision.
 
+TELEMETRY GAP-CLOSURE (Issue #341 — BYBIT_LIMITER_TELEMETRY_HARDENING_V1,
+targeted gap closure on the coverage audit):
+
+* **Strict reconciliation** (``api.reconciliation``, criterion
+  ``telemetry_reconciliation_ok``) works at the LOGICAL REQUEST ID level.
+  Every record is classified and the window FAILS reconciliation on ANY of:
+  duplicate records (same ``caller, logical_request_id, attempt_index,
+  kind``), the same ``(logical_request_id, attempt_index, kind)`` claimed by
+  two different sources, unexplained extra records, incomplete records
+  (missing ``logical_request_id`` / ``attempt_index``), non-contiguous
+  per-lid ``attempt_index`` sequences, ``BYBIT_QUEUE_TELEMETRY`` ↔
+  ``BYBIT_API_CALL`` pairing mismatches, and malformed/unparsed telemetry
+  records.  A reconciliation error is a FAIL — it can never reach GO; no
+  data at all is ``NO_DATA`` -> ``INSUFFICIENT_DATA``.
+  ``api.accounting.reconciliation_ok`` keeps its ORIGINAL aggregate-only
+  meaning (byte-compatible) and is not the gate.
+* **Observed vs expected records** (``api.records_completeness``, criterion
+  ``telemetry_records_completeness``): the ONLY admissible expected count is
+  the AUTHORITATIVE queue↔attempt cross-reference — when both record
+  families are present every attempt slot must carry exactly one queue
+  record and vice versa.  When no authoritative expected count exists the
+  value is ``None`` (NO_DATA) — the observed count is NEVER substituted for
+  the expected count.  Absence of events and absence of telemetry are
+  reported as distinct states.
+* **Record integrity** (``api.record_integrity``): malformed ME-cycle JSON,
+  unparsed telemetry-marker lines, records without timestamps and records
+  outside the requested window are COUNTED (never silently dropped).
+* **Measured RPS and burst** (``api.rate`` and per-service
+  ``api.by_service[*].rate``): RPS is the SUSTAINED rate over the observed
+  window span; burst is the maximum record count in a wall-clock-aligned
+  bucket.  ``BURST_INTERVALS_S`` pins the burst intervals: ``1 s`` (the
+  limiter rate quantum) and ``10 s`` (the ME cycle cadence).
+* **Attribution**: ``api.by_service`` aggregates per ``service=`` tag,
+  ``api.by_priority`` per the endpoint→priority table (a mirror of
+  ``app/exchange/retry_budget._ENDPOINT_PRIORITY``, pinned by test),
+  ``api.by_endpoint``/``api.by_result`` stay unchanged and queue records
+  additionally aggregate ``limiter_result``/``limiter_reason``.
+* **HTTP 401 / 403** are counted separately (``api.http_401`` /
+  ``api.http_403``); ``_pct`` reports ``p99`` alongside ``p50/p95/max``.
+* **Window bounds**: the requested window starts at the FIRST observed
+  timestamp and lasts ``window_min`` minutes; records later than that are
+  counted as ``window.records_outside_window`` and make the window
+  incomplete.  Windows of 15 / 60 / 24 h are exercised by tests.
+* All existing telemetry record formats and metric keys stay backward
+  compatible (additive keys only).
+
 Usage
 -----
 Capture a window BEFORE any change and a window AFTER activation of equal
@@ -96,12 +142,16 @@ _RE_SKIP = re.compile(
     r"limiter=(?P<limiter>\S+)(?: reason=(?P<reason>\S+))?"
     r"(?: queue_wait_ms=(?P<wait>\d+))?")
 # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.3): per-attempt queue-phase record
+# (the trailing limiter_result/limiter_reason pair is optional so records
+# emitted before that suffix keep parsing unchanged).
 _RE_QUEUE = re.compile(
     r"BYBIT_QUEUE_TELEMETRY telemetry_v=1 logical_request_id=(?P<lid>\S+) "
     r"attempt_index=(?P<idx>\d+) caller=(?P<caller>\S+) "
     r"endpoint=(?P<endpoint>\S+) queue_state=(?P<state>\S+) "
     r"queue_wait_ms=(?P<wait>\S+) http_duration_ms=(?P<http>\S+) "
-    r"retry_backoff_ms=(?P<backoff>\S+) logical_total_ms=(?P<total>\S+)")
+    r"retry_backoff_ms=(?P<backoff>\S+) logical_total_ms=(?P<total>\S+)"
+    r"(?: limiter_result=(?P<limiter_result>\S+))?"
+    r"(?: limiter_reason=(?P<limiter_reason>\S+))?")
 _RE_ME_CYCLE = re.compile(
     r"me inverse short (?P<svc>v3|oos2 v2) runtime cycle: (?P<body>\{.*)")
 _RE_SCANNER_DONE = re.compile(
@@ -138,6 +188,56 @@ def _caller_group(caller: str) -> str:
         if caller.startswith(prefix) or caller.endswith(prefix):
             return group
     return "other"
+
+
+#: lines carrying ANY of these markers are telemetry records; one that
+#: matches no parser regex is COUNTED as unparsed (never silently dropped).
+TELEMETRY_MARKERS = (
+    "BYBIT_API_CALL", "BYBIT_QUEUE_TELEMETRY", "runtime cycle:", "cycle #",
+)
+
+#: Endpoint -> priority table: EXACT mirror of
+#: ``app/exchange/retry_budget._ENDPOINT_PRIORITY`` / ``resolve_priority``
+#: (first matching prefix wins, default P2).  The standalone collector may
+#: not import the runtime package, so the table is mirrored here and PINNED
+#: by ``tests/test_issue341_telemetry_gap_closure_v1.py`` — any drift fails
+#: that test, never the runtime.
+_ENDPOINT_PRIORITY: tuple[tuple[str, str], ...] = (
+    ("/v5/order", "P0"),
+    ("/v5/position", "P0"),
+    ("/v5/market/kline", "P1"),
+    ("/v5/market/tickers", "P1"),
+    ("/v5/market/time", "P1"),
+    ("/v5/market", "P2"),
+)
+DEFAULT_PRIORITY = "P2"
+
+
+def resolve_priority(endpoint: str) -> str:
+    for prefix, priority in _ENDPOINT_PRIORITY:
+        if endpoint.startswith(prefix):
+            return priority
+    return DEFAULT_PRIORITY
+
+
+#: Measured-burst intervals (Issue #341 gap closure).  Burst is the maximum
+#: number of request records inside ONE wall-clock-aligned bucket of each
+#: interval length (bucket key = ``floor(epoch_s / interval_s)``):
+#: * ``1 s``  — the global limiter rate quantum (``g_rps`` is per second);
+#: * ``10 s`` — the ME runtime cycle cadence (a cycle's requests concentrate
+#:   inside one 10 s cadence slot).
+BURST_INTERVALS_S: tuple[float, ...] = (1.0, 10.0)
+
+
+def _burst_max(events: list[float], interval_s: float) -> int | None:
+    """Max records per wall-clock-aligned bucket (None without events)."""
+    if not events:
+        return None
+    counts: dict[int, int] = {}
+    for epoch in events:
+        key = int(epoch // interval_s)
+        counts[key] = counts.get(key, 0) + 1
+    return max(counts.values())
 
 
 def _line_epoch(line: str) -> float | None:
@@ -228,6 +328,38 @@ CRITERIA: list[dict[str, Any]] = [
      "direction": "lower",
      "rule": "after <= before (no NEW provider 429s)",
      "get": lambda m: _get(m, "api", "http_429")},
+    # ---- Issue #341 telemetry hardening: runbook §1.5 automation (G-P1-3)
+    {"id": "scanner_failed_cycles", "needs_before": True,
+     "direction": "lower",
+     "rule": ("after <= before (no new FAILED cycles — runbook "
+              "docs/issue340_me_runtime_shared_limiter_alignment_v1.md "
+              "§1.5 GO/NO-GO row 2 L193 'no new FAILED')"),
+     "get": lambda m: _get(m, "scanner", "failed_cycles")},
+    {"id": "me_non_ok_status_total", "needs_before": True,
+     "direction": "lower",
+     "rule": ("after <= before (non-OK stream statuses do not grow — "
+              "runbook docs/issue340_me_runtime_shared_limiter_alignment_"
+              "v1.md §1.5 GO/NO-GO row 4 L195); NO_DATA unless every ME "
+              "cycle reported its market_data_statuses"),
+     "get": lambda m: _me_non_ok_total(m)},
+    # ---- Issue #341 telemetry hardening: reconciliation (G-P1-1)
+    {"id": "telemetry_reconciliation_ok", "needs_before": False,
+     "direction": "higher",
+     "rule": ("after == 1.0 (strict per-lid reconciliation: no duplicate "
+              "records, no unexplained attempts, no incomplete records, "
+              "contiguous attempt_index, queue<->attempt pairing); a "
+              "violation is FAIL (excludes GO); NO_DATA without records "
+              "(INSUFFICIENT_DATA)"),
+     "get": lambda m: _reconciliation_value(m)},
+    # ---- Issue #341 telemetry hardening: record completeness (G-P1-2)
+    {"id": "telemetry_records_completeness", "needs_before": False,
+     "direction": "higher",
+     "rule": ("after == 1.0 (observed vs expected records from the "
+              "AUTHORITATIVE queue<->attempt pairing) inside a COMPLETE "
+              "window; NO_DATA without an authoritative expected count "
+              "(never substituted by the observed count) or with an "
+              "incomplete window — insufficient data is never PASS"),
+     "get": lambda m: _records_completeness_value(m)},
 ]
 
 
@@ -319,6 +451,61 @@ def _me_services(m: dict) -> list[str]:
     return [k for k in me if isinstance(me[k], dict)]
 
 
+def _me_non_ok_total(m: dict) -> Any:
+    """Sum of non-OK ``market_data_statuses`` counts across ME services.
+
+    Only fully measured windows contribute: a service whose window contains
+    ANY cycle without a status report is partial measurement and yields
+    ``None`` (NO_DATA) — absence of measurement never masquerades as a
+    measured zero.
+    """
+    total = 0
+    seen = False
+    for svc in _me_services(m):
+        statuses = _get(m, "me", svc, "market_data_statuses")
+        if not isinstance(statuses, dict) or not statuses:
+            continue
+        coverage = _get(m, "me", svc, "market_data_status_coverage") or {}
+        if coverage.get("unmeasured"):
+            return None
+        seen = True
+        total += sum(n for key, n in statuses.items()
+                     if key != "OK" and isinstance(n, int))
+    return total if seen else None
+
+
+def _reconciliation_value(m: dict) -> Any:
+    """1.0 = strict reconciliation closed, 0.0 = violation, None = no data."""
+    block = _get(m, "api", "reconciliation") or {}
+    if not block.get("evaluable"):
+        return None
+    return 1.0 if block.get("ok") else 0.0
+
+
+def _records_completeness_value(m: dict) -> Any:
+    """Observed-vs-expected completeness — only from the AUTHORITATIVE
+    queue↔attempt cross-reference, never from the observed count itself.
+
+    * no authoritative expected count -> ``None`` (NO_DATA);
+    * observed < expected            -> ``0.0``  (FAIL — lost records);
+    * pairing closed but the window is incomplete -> ``None`` (insufficient
+      data is never PASS);
+    * pairing closed in a complete window -> ``1.0``.
+    """
+    comp = _get(m, "api", "records_completeness") or {}
+    if comp.get("expected_source") != "queue_attempt_pairing":
+        return None
+    expected = comp.get("records_expected")
+    if not expected:
+        return None
+    completeness = comp.get("completeness")
+    if isinstance(completeness, (int, float)) and completeness < 1.0:
+        return 0.0
+    if not _get(m, "window", "coverage_complete"):
+        return None
+    return 1.0
+
+
 # ------------------------------------------------------------- math helpers
 def _pct(values: list[float]) -> dict[str, float] | None:
     if not values:
@@ -329,8 +516,8 @@ def _pct(values: list[float]) -> dict[str, float] | None:
         idx = max(0, min(len(ordered) - 1, int(round(p * len(ordered))) - 1))
         return ordered[idx]
 
-    return {"p50": rank(0.50), "p95": rank(0.95), "max": ordered[-1],
-            "count": len(ordered)}
+    return {"p50": rank(0.50), "p95": rank(0.95), "p99": rank(0.99),
+            "max": ordered[-1], "count": len(ordered)}
 
 
 def _merge_status_counts(bucket: dict[str, int], statuses: dict) -> str:
@@ -366,6 +553,10 @@ def collect(lines, window_min: float | None = None,
         "logical_requests": 0, "by_result": {}, "by_endpoint": {},
         "by_caller_group": {},
         "ret_code_10006": 0, "http_429": 0,
+        # Issue #341 gap closure: dedicated auth-failure counters (G-P2-5)
+        "http_401": 0, "http_403": 0,
+        # Issue #341 attribution (G-P2-1/G-P2-6): per-service / per-priority
+        "by_service": {}, "by_priority": {},
         "limiter_denies": {"total": 0, "by_reason": {}},
     }
     durations: list[float] = []
@@ -376,9 +567,40 @@ def collect(lines, window_min: float | None = None,
     logical_sources: set[tuple[str, str]] = set()
     logical_records: dict[str, dict[str, int]] = {}
     dup_keys: dict[tuple[str, str, str], int] = {}
+    # Issue #341 strict reconciliation (G-P1-1) -----------------------------
+    # the same (lid, attempt_index, kind) claimed by TWO sources is a
+    # duplicate logical request identity, not a shared one.
+    cross_keys: dict[tuple[str, str, str], set[str]] = {}
+    # per-(caller, lid) attempt slots for the contiguity check
+    lid_slots: dict[tuple[str, str], set[str]] = {}
+    # per-(caller, lid, attempt_index) record kinds: a slot carrying BOTH a
+    # skip and an HTTP record is a MIXED outcome slot (accounted as one
+    # explanation for exactly one extra record).
+    slot_kinds: dict[tuple[str, str, str], set[str]] = {}
+    # queue<->attempt pairing keys (lid, attempt_index) -> record count; one
+    # attempt slot may legitimately carry BOTH a skip and an HTTP record
+    # (mixed outcome), so pairing compares COUNTS per slot, not membership.
+    attempt_slots: dict[tuple[str, str], int] = {}
+    queue_slots: dict[tuple[str, str], int] = {}
+    records_missing_logical_id = 0
+    records_missing_attempt_index = 0
+    # Issue #341 record integrity (G-P1-2): counted, never silently dropped
+    integrity: dict[str, Any] = {
+        "malformed_records": 0, "unparsed_marker_lines": 0,
+        "records_without_timestamp": 0,
+        "samples": {"malformed": [], "unparsed": []},
+    }
+    # measured RPS / burst (G-P2-2): per-record epochs for wall-clock buckets
+    demand_events: list[float] = []          # http + pre-send skips
+    http_events: list[float] = []            # wire attempts only
+    service_events: dict[str, list[float]] = {}
+    service_http_events: dict[str, list[float]] = {}
+    record_epochs: list[float] = []
     # 4.3 queue-phase telemetry (BYBIT_QUEUE_TELEMETRY)
     queue: dict[str, Any] = {
         "records": 0, "by_state": {},
+        # Issue #341 gap closure (G-P2-3): limiter outcome attribution
+        "by_limiter_result": {}, "by_limiter_reason": {},
         "_waits": [], "_waits_denied": [], "_http": [], "_backoff": [],
         "_logical_total": [],
     }
@@ -443,10 +665,24 @@ def collect(lines, window_min: float | None = None,
             is_skip = result == _SKIP_RESULT
             if not _api_scope_ok(caller):
                 continue
+            service = match.group("service")
+            priority = resolve_priority(endpoint)
             group = api["by_caller_group"].setdefault(_caller_group(caller), {
                 "http_attempts": 0, "pre_send_skips": 0, "retries": 0,
                 "ret_code_10006": 0})
+            # Issue #341 attribution (G-P2-1/G-P2-6): service / priority
+            svc_group = api["by_service"].setdefault(service, {
+                "http_attempts": 0, "pre_send_skips": 0, "retries": 0,
+                "ret_code_10006": 0, "http_429": 0,
+                "http_401": 0, "http_403": 0, "by_result": {}})
+            prio_group = api["by_priority"].setdefault(priority, {
+                "http_attempts": 0, "pre_send_skips": 0, "retries": 0,
+                "by_result": {}})
             api["by_result"][result] = api["by_result"].get(result, 0) + 1
+            svc_group["by_result"][result] = \
+                svc_group["by_result"].get(result, 0) + 1
+            prio_group["by_result"][result] = \
+                prio_group["by_result"].get(result, 0) + 1
             # 4.4 identity accounting: one logical_request_id may legitimately
             # carry several RECORDS (retries, or a skip line sharing the id of
             # a later HTTP attempt) — the reconciliation block below keeps the
@@ -456,6 +692,10 @@ def collect(lines, window_min: float | None = None,
             lid = lid_m.group("lid") if lid_m else ""
             idx_m = _RE_RETRIES.search(line)
             idx = int(idx_m.group("idx")) if idx_m else 1
+            if not lid:
+                records_missing_logical_id += 1
+            if idx_m is None:
+                records_missing_attempt_index += 1
             if lid:
                 logical_ids.add(lid)
                 logical_sources.add((caller, lid))
@@ -464,11 +704,33 @@ def collect(lines, window_min: float | None = None,
                 # slot are different records, not duplicates
                 rec_key = (caller, lid, str(idx), "skip" if is_skip else "http")
                 dup_keys[rec_key] = dup_keys.get(rec_key, 0) + 1
+                # the same (id, attempt_index, kind) under TWO callers is a
+                # duplicated logical request identity, not a shared one
+                cross = cross_keys.setdefault(
+                    (lid, str(idx), "skip" if is_skip else "http"), set())
+                cross.add(caller)
+                lid_slots.setdefault((caller, lid), set()).add(str(idx))
+                slot_kinds.setdefault(
+                    (caller, lid, str(idx)), set()).add(
+                        "skip" if is_skip else "http")
                 info = logical_records.setdefault(lid, {"http": 0, "skip": 0})
                 info["skip" if is_skip else "http"] += 1
+            # queue<->attempt pairing keys (Issue #341, G-P1-1)
+            if lid:
+                key = (lid, str(idx))
+                attempt_slots[key] = attempt_slots.get(key, 0) + 1
+            # measured RPS / burst (G-P2-2): demand = skips + wire attempts
+            if epoch is not None:
+                record_epochs.append(epoch)
+                demand_events.append(epoch)
+                service_events.setdefault(service, []).append(epoch)
+            else:
+                integrity["records_without_timestamp"] += 1
             if is_skip:
                 api["pre_send_skips"] += 1
                 group["pre_send_skips"] += 1
+                svc_group["pre_send_skips"] += 1
+                prio_group["pre_send_skips"] += 1
                 api["limiter_denies"]["total"] += 1
                 skip = _RE_SKIP.search(line)
                 reason = (skip.group("reason") or "?") if skip else "?"
@@ -479,18 +741,34 @@ def collect(lines, window_min: float | None = None,
             else:
                 api["http_attempts"] += 1
                 group["http_attempts"] += 1
+                svc_group["http_attempts"] += 1
+                prio_group["http_attempts"] += 1
                 api["by_endpoint"][endpoint] = \
                     api["by_endpoint"].get(endpoint, 0) + 1
                 durations.append(float(match.group("duration")))
+                if epoch is not None:
+                    http_events.append(epoch)
+                    service_http_events.setdefault(service, []).append(epoch)
                 if idx > 1:
                     api["retries"] += 1
                     group["retries"] += 1
+                    svc_group["retries"] += 1
+                    prio_group["retries"] += 1
                 if "ret_code=10006" in line:
                     api["ret_code_10006"] += 1
                     group["ret_code_10006"] += 1
+                    svc_group["ret_code_10006"] += 1
                 status = _RE_STATUS.search(line)
                 if status and status.group("code") == "429":
                     api["http_429"] += 1
+                    svc_group["http_429"] += 1
+                # Issue #341 gap closure (G-P2-5): dedicated auth counters
+                if status and status.group("code") == "401":
+                    api["http_401"] += 1
+                    svc_group["http_401"] += 1
+                if status and status.group("code") == "403":
+                    api["http_403"] += 1
+                    svc_group["http_403"] += 1
             continue
 
         # 4.3 queue-phase record (BYBIT_QUEUE_TELEMETRY) — kept strictly
@@ -500,6 +778,25 @@ def collect(lines, window_min: float | None = None,
             state = match.group("state")
             queue["records"] += 1
             queue["by_state"][state] = queue["by_state"].get(state, 0) + 1
+            # Issue #341 gap closure (G-P2-3): limiter_result / limiter_reason
+            # are aggregated from queue records (``none`` = absent).
+            limiter_result = (match.group("limiter_result") or "none")
+            limiter_reason = (match.group("limiter_reason") or "none")
+            if limiter_result != "none":
+                by_result = queue["by_limiter_result"]
+                by_result[limiter_result] = by_result.get(limiter_result, 0) + 1
+            if limiter_reason != "none":
+                by_reason = queue["by_limiter_reason"]
+                by_reason[limiter_reason] = by_reason.get(limiter_reason, 0) + 1
+            # queue<->attempt pairing keys (Issue #341, G-P1-1)
+            qlid = match.group("lid")
+            qkey = (qlid, match.group("idx"))
+            if qlid and qlid != "none":
+                queue_slots[qkey] = queue_slots.get(qkey, 0) + 1
+            if epoch is not None:
+                record_epochs.append(epoch)
+            else:
+                integrity["records_without_timestamp"] += 1
             wait = _qnum(match.group("wait"))
             if wait is not None:
                 queue["_waits"].append(wait)
@@ -523,6 +820,11 @@ def collect(lines, window_min: float | None = None,
             try:
                 record = json.loads(body[:body.rfind("}") + 1])
             except ValueError:
+                # Issue #341 gap closure (G-P1-2): a broken cycle record is
+                # COUNTED as malformed — never silently dropped.
+                integrity["malformed_records"] += 1
+                if len(integrity["samples"]["malformed"]) < 3:
+                    integrity["samples"]["malformed"].append(line[:200])
                 continue
             slot = me.setdefault(svc, {
                 "cycles": 0, "cycle_errors": 0, "db_errors_total": 0,
@@ -544,6 +846,10 @@ def collect(lines, window_min: float | None = None,
                 "_freshness_measured": 0, "_freshness_unmeasured": 0,
             })
             slot["cycles"] += 1
+            if epoch is not None:
+                record_epochs.append(epoch)
+            else:
+                integrity["records_without_timestamp"] += 1
 
             value = record.get("cycle_duration_ms")
             if isinstance(value, (int, float)):
@@ -650,6 +956,10 @@ def collect(lines, window_min: float | None = None,
             if tag != "empty":
                 formats = slot["market_data_status_formats"]
                 formats[tag] = formats.get(tag, 0) + 1
+                slot["_status_measured"] = slot.get("_status_measured", 0) + 1
+            else:
+                slot["_status_unmeasured"] = \
+                    slot.get("_status_unmeasured", 0) + 1
 
             # authoritative per-position exit evaluation (R2 / Issue #340
             # 4.1): the EXPECTED set fixed immediately before the exit check
@@ -705,6 +1015,10 @@ def collect(lines, window_min: float | None = None,
         match = _RE_SCANNER_DONE.search(line)
         if match:
             scanner["cycles"] += 1
+            if epoch is not None:
+                record_epochs.append(epoch)
+            else:
+                integrity["records_without_timestamp"] += 1
             scanner["failed_total"] += int(match.group("failed"))
             scanner["skipped_total"] += int(match.group("skipped"))
             scanner["rate_limit_response_total"] += int(match.group("rl"))
@@ -718,6 +1032,15 @@ def collect(lines, window_min: float | None = None,
 
         if _RE_SCANNER_INCOMPLETE.search(line):
             scanner["incomplete_cycles"] += 1
+            continue
+
+        # Issue #341 gap closure (G-P1-2): a line carrying a telemetry
+        # marker that NO parser recognised is COUNTED as unparsed — never
+        # silently dropped.
+        if any(marker in line for marker in TELEMETRY_MARKERS):
+            integrity["unparsed_marker_lines"] += 1
+            if len(integrity["samples"]["unparsed"]) < 3:
+                integrity["samples"]["unparsed"].append(line[:200])
 
     # ------------------------------------------------ window coverage (R3)
     window: dict[str, Any] = {
@@ -737,9 +1060,22 @@ def collect(lines, window_min: float | None = None,
         window["coverage_ratio"] = round(observed_min / window_min, 4)
     else:
         window["coverage_ratio"] = None
+    # Issue #341 gap closure (G-P2-6): the requested window starts at the
+    # FIRST observed timestamp and lasts ``window_min`` minutes — records
+    # later than that are contamination from outside the requested window
+    # and are COUNTED (never silently aggregated as in-window evidence).
+    window_end: float | None = None
+    if window_min and first_epoch is not None:
+        window_end = first_epoch + window_min * 60.0
+    outside = (sum(1 for e in record_epochs if e > window_end)
+               if window_end is not None else 0)
+    window["records_outside_window"] = outside
+    window["window_end_ts"] = (
+        datetime.fromtimestamp(window_end).strftime("%Y-%m-%dT%H:%M:%S")
+        if window_end is not None else None)
     window["coverage_complete"] = bool(
         window_min and observed_min is not None
-        and observed_min >= 0.95 * window_min and not holes)
+        and observed_min >= 0.95 * window_min and not holes and not outside)
     window["incomplete_reasons"] = [
         reason for reason, bad in (
             ("observed_span_shorter_than_requested",
@@ -747,7 +1083,21 @@ def collect(lines, window_min: float | None = None,
                   and observed_min < 0.95 * window_min)),
             ("holes_in_journal", bool(holes)),
             ("no_timestamps", parsed_ts == 0),
+            ("records_outside_requested_window", bool(outside)),
+            ("records_without_timestamp",
+             bool(integrity["records_without_timestamp"])),
+            ("malformed_records", bool(integrity["malformed_records"])),
+            ("unparsed_marker_lines",
+             bool(integrity["unparsed_marker_lines"])),
         ) if bad]
+    api["record_integrity"] = integrity
+    # Issue #341 gap closure (G-P1-3): FAILED cycles come from the
+    # authoritative ``completion_status=`` field (runbook §1.5 row 2,
+    # "no new FAILED"); a window with NO scanner cycles has NO observation —
+    # never a measured zero.
+    scanner["failed_cycles"] = (
+        scanner["completion_status"].get("FAILED", 0)
+        if scanner["cycles"] else None)
 
     # ------------------------------------------------------- api roll-up
     api["logical_requests"] = len(logical_ids)
@@ -777,6 +1127,12 @@ def collect(lines, window_min: float | None = None,
         1 for v in logical_records.values() if v["skip"] and not v["http"])
     logical_both = sum(
         1 for v in logical_records.values() if v["skip"] and v["http"])
+    # Issue #341 gap closure: the mixed-outcome explanation is counted per
+    # ATTEMPT SLOT (a slot carrying both a skip and an HTTP record explains
+    # exactly ONE extra record) — counting it per logical id would
+    # over-explain a deny-then-retry request (its extra record is already
+    # explained by the retry) and produce a phantom negative count.
+    mixed_slots = sum(1 for kinds in slot_kinds.values() if len(kinds) > 1)
     records_total = api["http_attempts"] + api["pre_send_skips"]
     api["logical_requests_by_source"] = len(logical_sources)
     api["accounting"] = {
@@ -790,17 +1146,134 @@ def collect(lines, window_min: float | None = None,
         "logical_with_http": logical_http,
         "logical_skip_only": logical_skip_only,
         "logical_with_both_http_and_skip": logical_both,
+        "mixed_attempt_slots": mixed_slots,
         "duplicate_records_same_caller_lid_attempt": dup_records,
         "records_minus_logical": records_total - len(logical_ids),
         "extras_explained_by_retries": api["retries"],
-        "extras_explained_by_mixed_ids": logical_both,
+        "extras_explained_by_mixed_ids": mixed_slots,
         "extras_explained_by_duplicates": dup_records,
         "extras_unexplained": (
             records_total - len(logical_ids)
-            - api["retries"] - logical_both - dup_records),
+            - api["retries"] - mixed_slots - dup_records),
     }
     api["accounting"]["reconciliation_ok"] = (
         api["accounting"]["extras_unexplained"] == 0)
+
+    # Issue #341 gap closure (G-P1-1): STRICT reconciliation at the LOGICAL
+    # REQUEST ID level (criterion ``telemetry_reconciliation_ok``).  Every
+    # record family is cross-checked: duplicates, unexplained attempts,
+    # incomplete records, per-lid attempt_index continuity and the
+    # BYBIT_QUEUE_TELEMETRY <-> BYBIT_API_CALL pairing.  This block is
+    # ADDITIVE: ``api.accounting`` above keeps its original aggregate-only
+    # semantics byte-compatible.
+    cross_dupes = sum(1 for callers in cross_keys.values() if len(callers) > 1)
+    hole_lids = 0
+    hole_examples: list[str] = []
+    for (caller, lid), slots in lid_slots.items():
+        indexes = sorted(int(s) for s in slots)
+        if indexes != list(range(1, indexes[-1] + 1)):
+            hole_lids += 1
+            if len(hole_examples) < 5:
+                hole_examples.append(f"{caller}:{lid}")
+    attempt_slot_keys = set(attempt_slots)
+    queue_slot_keys = set(queue_slots)
+    all_slots = attempt_slot_keys | queue_slot_keys
+    # a slot is PAIRED only when both families carry the SAME record count
+    # (a mixed skip+HTTP slot carries two records on both sides)
+    slot_count_mismatches = {
+        key: (attempt_slots.get(key, 0), queue_slots.get(key, 0))
+        for key in all_slots
+        if attempt_slots.get(key, 0) != queue_slots.get(key, 0)}
+    queue_only = queue_slot_keys - attempt_slot_keys
+    attempts_only = attempt_slot_keys - queue_slot_keys
+    paired_ok = all_slots - set(slot_count_mismatches)
+    pairing_authoritative = bool(attempt_slot_keys and queue_slot_keys)
+    violations: list[str] = []
+    for bad, name in (
+            (dup_records, "duplicate_records"),
+            (cross_dupes,
+             "duplicate_logical_request_identity_across_sources"),
+            (api["accounting"]["extras_unexplained"] > 0,
+             "unexplained_extra_records"),
+            (records_missing_logical_id, "records_missing_logical_id"),
+            (records_missing_attempt_index, "records_missing_attempt_index"),
+            (hole_lids, "attempt_index_discontinuity"),
+            (integrity["malformed_records"], "malformed_records"),
+            (integrity["unparsed_marker_lines"], "unparsed_marker_lines")):
+        if bad:
+            violations.append(name)
+    if pairing_authoritative and slot_count_mismatches:
+        violations.append("queue_attempt_pairing_mismatch")
+    api["reconciliation"] = {
+        "evaluable": bool(records_total or queue["records"]),
+        "ok": not violations,
+        "violations": violations,
+        "duplicate_records_same_caller_lid_attempt": dup_records,
+        "duplicate_logical_ids_across_sources": cross_dupes,
+        "unexplained_extra_records": api["accounting"]["extras_unexplained"],
+        "records_missing_logical_id": records_missing_logical_id,
+        "records_missing_attempt_index": records_missing_attempt_index,
+        "non_contiguous_lids": hole_lids,
+        "non_contiguous_lid_examples": hole_examples,
+        "pairing_authoritative": pairing_authoritative,
+        "queue_slots": len(queue_slot_keys),
+        "attempt_slots": len(attempt_slot_keys),
+        "paired_slots": len(paired_ok),
+        "queue_records_without_attempt": len(queue_only),
+        "attempt_records_without_queue": len(attempts_only),
+        "slot_count_mismatches": {
+            f"{lid}:{idx}": counts
+            for (lid, idx), counts in sorted(slot_count_mismatches.items())},
+        "malformed_records": integrity["malformed_records"],
+        "unparsed_marker_lines": integrity["unparsed_marker_lines"],
+        "note": ("strict per-lid reconciliation; a violation is FAIL and "
+                 "excludes GO; no records at all is NO_DATA -> "
+                 "INSUFFICIENT_DATA; api.accounting.reconciliation_ok keeps "
+                 "its original aggregate-only meaning"),
+    }
+
+    # Issue #341 gap closure (G-P1-2): observed vs expected records.  The
+    # ONLY admissible expected count is the AUTHORITATIVE queue<->attempt
+    # cross-reference (each attempt slot must carry exactly one queue record
+    # and vice versa).  Without it the expected count is UNKNOWN — the
+    # observed count is never substituted for it.
+    if pairing_authoritative:
+        expected_source = "queue_attempt_pairing"
+        records_expected: int | None = len(all_slots)
+        records_observed_paired: int | None = len(paired_ok)
+        completeness = (
+            round(records_observed_paired / records_expected, 4)
+            if records_expected else None)
+    else:
+        expected_source = "absent"
+        records_expected = None
+        records_observed_paired = None
+        completeness = None
+    events_present = bool(scanner["cycles"] or me)
+    telemetry_present = bool(records_total or queue["records"])
+    if events_present and telemetry_present:
+        absence = "none"
+    elif events_present:
+        absence = "absence_of_telemetry"
+    elif telemetry_present:
+        absence = "absence_of_events"
+    else:
+        absence = "absence_of_events_and_telemetry"
+    api["records_completeness"] = {
+        "expected_source": expected_source,
+        "records_expected": records_expected,
+        "records_observed_paired": records_observed_paired,
+        "records_observed_total": records_total + queue["records"],
+        "completeness": completeness,
+        "events_present": events_present,
+        "telemetry_present": telemetry_present,
+        "absence": absence,
+        "note": ("expected records come ONLY from the authoritative "
+                 "queue<->attempt pairing; an unknown expected count stays "
+                 "None (NO_DATA) and is never replaced by the observed "
+                 "count; absence of events and absence of telemetry are "
+                 "distinct states"),
+    }
     denies = api["pre_send_skips"]
     demand = api["attempts"]
     api["deny_rate"] = round(denies / demand, 4) if demand else None
@@ -817,11 +1290,53 @@ def collect(lines, window_min: float | None = None,
     api["http_attempts_per_minute"] = (
         round(api["http_attempts"] / rate_basis_min, 2)
         if api["http_attempts"] and rate_basis_min else None)
+    # Issue #341 gap closure (G-P2-2): measured RPS and burst — global and
+    # per service.  RPS = SUSTAINED rate over the observed span; burst =
+    # max records in a wall-clock-aligned bucket of each interval in
+    # ``BURST_INTERVALS_S`` (1 s = the limiter rate quantum, 10 s = the ME
+    # cycle cadence).  Records without a parsable timestamp cannot join a
+    # bucket and are counted separately.
+    rate_span_s = (
+        (last_epoch - first_epoch)
+        if (first_epoch is not None and last_epoch is not None
+            and last_epoch > first_epoch) else None)
+    api["rate"] = {
+        "basis": api["attempts_per_minute_basis"],
+        "window_basis_min": rate_basis_min,
+        "rps_sustained": (
+            round(demand / rate_span_s, 3) if demand and rate_span_s
+            else None),
+        "http_rps_sustained": (
+            round(api["http_attempts"] / rate_span_s, 3)
+            if api["http_attempts"] and rate_span_s else None),
+        "burst_intervals_s": list(BURST_INTERVALS_S),
+        "burst_method": (
+            "max request records per wall-clock-aligned bucket "
+            "(bucket = floor(epoch_s / interval_s)); 1 s = limiter rate "
+            "quantum, 10 s = ME cycle cadence"),
+        "burst_max_per_1s": _burst_max(demand_events, 1.0),
+        "burst_max_per_10s": _burst_max(demand_events, 10.0),
+        "http_burst_max_per_1s": _burst_max(http_events, 1.0),
+        "http_burst_max_per_10s": _burst_max(http_events, 10.0),
+        "records_without_timestamp": integrity["records_without_timestamp"],
+    }
+    for service, svc_group in api["by_service"].items():
+        events = service_events.get(service, [])
+        svc_group["rate"] = {
+            "requests": len(events),
+            "rps_sustained": (
+                round(len(events) / rate_span_s, 3)
+                if events and rate_span_s else None),
+            "burst_max_per_1s": _burst_max(events, 1.0),
+            "burst_max_per_10s": _burst_max(events, 10.0),
+        }
     if not demand:
         # A window with ZERO parsed request demand proves nothing about
         # rate limits — never report "0" where there was no observation.
         api["ret_code_10006"] = None
         api["http_429"] = None
+        api["http_401"] = None
+        api["http_403"] = None
 
     # --------------------------------------------------------- me roll-up
     for slot in me.values():
@@ -836,6 +1351,14 @@ def collect(lines, window_min: float | None = None,
             "unmeasured_absent": slot.pop("_age_unmeasured_absent"),
             "all_zero": bool(
                 measured and (slot["market_data_age_ms"] or {}).get("max") == 0),
+        }
+        # Issue #341 gap closure (G-P1-3): how many cycles actually REPORTED
+        # their market_data_statuses — a cycle without a status report is
+        # UNMEASURED and partial measurement never masquerades as a measured
+        # zero (the non-OK growth criterion returns NO_DATA on partials).
+        slot["market_data_status_coverage"] = {
+            "measured": slot.pop("_status_measured", 0),
+            "unmeasured": slot.pop("_status_unmeasured", 0),
         }
         # R2 / 4.1: coverage ONLY from authoritative counters (the EXPECTED
         # set as denominator); every expected key keeps EXACTLY ONE category
@@ -997,6 +1520,18 @@ def _check(cid: str, b: Any, a: float) -> bool:
         return a <= (b or 0)
     if cid == "http_429_count":
         return a <= (b or 0)
+    # Issue #341 gap closure: runbook §1.5 sub-conditions (G-P1-3) — both
+    # are no-growth rules against BEFORE.
+    if cid == "scanner_failed_cycles":
+        return a <= (b or 0)
+    if cid == "me_non_ok_status_total":
+        return a <= (b or 0)
+    # Issue #341 gap closure: telemetry hardening gates (G-P1-1/G-P1-2) —
+    # only a fully closed reconciliation / complete record set may PASS.
+    if cid == "telemetry_reconciliation_ok":
+        return a >= 1.0
+    if cid == "telemetry_records_completeness":
+        return a >= 1.0
     raise AssertionError(f"unhandled criterion {cid}")
 
 
