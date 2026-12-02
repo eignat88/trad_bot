@@ -553,6 +553,10 @@ class ProductionRuntime:
             # ME_RUNTIME_TELEMETRY_EXTENSION_V1 (4.2): freshness split —
             # fetch age / source-event age / cache residency per kind.
             "market_data_freshness": snapshot.freshness,
+            # ME_RUNTIME_FUNDING_REQUEST_OPTIMIZATION_V1: period-aware
+            # funding feed telemetry (cache hits/misses, authoritative
+            # interval resolution, UNKNOWN outcomes).
+            "funding_provider": snapshot.funding_stats,
             "symbols_checked": len(price_symbols),
             "pending_events": result.get("pending_events"),
             "entries": result.get("entries", 0),

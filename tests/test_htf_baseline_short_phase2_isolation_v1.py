@@ -192,6 +192,16 @@ ALLOWED_NEW_PREFIXES = (
     "tests/test_issue340_",
     "tests/test_mdv1_frozen_fingerprints_",
     "reports/issue340_",
+    # Issue #341/#342 (ME runtime funding request optimization): funding-feed
+    # test material (optimization unit suite, deterministic replay-equivalence
+    # suite, scripted-exchange replay harness) plus the design/rollback/
+    # rollout document.  Research/test surface only — no runtime module
+    # added.  Entries stay PREFIX form (trailing underscore) so the
+    # workflow's PHASE2_EXACT_PATHS drift guard is untouched, exactly like
+    # the #340 entries above.
+    "tests/test_me_runtime_funding_",
+    "tests/_funding_replay_harness_",
+    "docs/issue341_runtime_funding_request_optimization_",
 )
 
 
@@ -909,6 +919,21 @@ def test_no_tracked_file_modified_against_base():
         "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
         "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
         "scripts/me_shared_limiter_stage0_baseline_v1.py",
+        # Issue #341 (ME runtime funding request optimization): the two ME
+        # market-data providers replace the funding fetch block with the
+        # period-aware feed (per-instant provenance, bounded retry on late
+        # publication, funding telemetry) and the two production runtimes
+        # add ONE telemetry field ("funding_provider") to the cycle record.
+        # Provider/telemetry only: engine, models, protocol, config and
+        # store stay byte-identical (frozen protocol_fingerprints pinned by
+        # test: oos2_v2 6b091805…, v3 c10eb00f…).  NOT phase-2 surfaces:
+        # they route the FULL PR gate (NO_PHASE2) like the cross-PR paths
+        # above.
+        # Issue #340 (test material): the shared-limiter call-path routing
+        # suite tracks the REAL runtime call shape; the #341 funding feed
+        # adds one P2 instruments-info call, so its expectations move from
+        # three gated calls to four. Test expectation only: the Issue #340
+        # priority contract itself is unchanged.
         "tests/test_issue340_review_tools_and_routing_v1.py",
     )
 
