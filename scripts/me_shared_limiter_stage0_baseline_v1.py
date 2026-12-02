@@ -577,16 +577,20 @@ def _records_completeness_value(m: dict) -> Any:
     * window incomplete -> ``None`` (incomplete evidence is never PASS);
     * stream proven complete in a complete window -> ``1.0``.
 
-    INDEPENDENT ACCEPTANCE HARDENING (F02–F05):
+    INDEPENDENT ACCEPTANCE HARDENING (F02–F05) + F07 (FR-01/FR-02):
 
     * a proven stream-integrity violation (contradictory producer
       counters, negative values, a repeated ``stream_seq``) is FAIL
       (``0.0``) — contradictory data must NEVER reach PASS;
     * an emitter whose completeness cannot be proven (missing boundary
-      anchors without an observable stream origin, an unproven tail past
-      the closing anchor) keeps the criterion at ``None`` (NO_DATA) —
-      insufficient evidence is never PASS and never a substitution of the
-      observed count for the expected count.
+      anchors without an observable stream origin, a mid-window closing
+      anchor without a proven interval end at the window end — the
+      producer contract has NO process-termination boundary) keeps the
+      criterion at ``None`` (NO_DATA) — insufficient evidence is never
+      PASS and never a substitution of the observed count for the
+      expected count; a segment is NEVER closed by ``last_seq ==
+      max(stream_seq)``, by absent later records/anchors or by a new
+      emitter id without proven linkage.
     """
     comp = _get(m, "api", "records_completeness") or {}
     stream = comp.get("stream") or {}
@@ -827,6 +831,13 @@ def collect(lines, window_min: float | None = None,
     stream_malformed_anchors = 0
     stream_unsequenced = 0
     region_counts: dict[str, int] = {}
+    # F07 (FR-03): service<->emitter association (from the per-cycle
+    # ``telemetry_stream`` snapshots) and the last observed cycle epoch of
+    # each service — service activity AFTER an emitter's last anchor is
+    # evidence AGAINST segment closure (a missing snapshot inside later
+    # cycles is never proof of termination).
+    service_emitters: dict[str, set[str]] = {}
+    service_last_cycle_epoch: dict[str, float] = {}
 
     def _register_seq(emitter: str, seq: int, kind: str,
                       region: str) -> None:
@@ -1201,6 +1212,14 @@ def collect(lines, window_min: float | None = None,
                     "queue": anchor.get("queue"),
                     "last_seq": anchor.get("last_seq"),
                 })
+                # F07 (FR-03): a snapshot binds its emitter to this
+                # service's process — later cycles of the same service are
+                # verifiably associated events of that emitter.
+                service_emitters.setdefault(svc, set()).add(
+                    anchor.get("emitter"))
+            if epoch is not None and service_last_cycle_epoch.get(
+                    svc, -1.0) < epoch:
+                service_last_cycle_epoch[svc] = epoch
             if not in_window:
                 continue
             slot = me.setdefault(svc, {
@@ -1970,17 +1989,19 @@ def collect(lines, window_min: float | None = None,
     # left ANY evidence — records OR anchors — is evaluated.  An emitter
     # whose records were ALL lost while its anchors survived (F01) is never
     # skipped: its anchor delta is still the independent expected count and
-    # the loss is proven.  Two counter-proof modes per emitter:
+    # the loss is proven.  Counter-proof of completeness (F07 FR-01/FR-02):
     #   bracket — anchors at/before the window start AND at/after the
-    #             window end (the window is bracketed);
-    #   segment — a restart-style emitter (F02) whose stream CLOSES at its
-    #             final anchor: the closing anchor covers the last observed
-    #             record (no unproven tail) and the interval start is either
-    #             an anchor at/before the window start or the OBSERVED
-    #             stream origin (stream_seq=1 visible in the export).
-    # The expected count always matches the EVALUATED INTERVAL (t0, t1] —
-    # never the window, never the observed count (F05).  Anything that
-    # cannot be proven lands in ``unprovable_emitters`` -> NO_DATA.
+    #             window end (the emitter's in-window interval is covered
+    #             by counter evidence to the WINDOW END);
+    #   origin  — the interval start is the OBSERVED stream origin
+    #             (stream_seq=1) and an anchor reaches the window end.
+    # A mid-window closing anchor NEVER closes a segment: ``last_seq ==
+    # max(stream_seq)`` (or the absence of later records/anchors, or the
+    # appearance of a new emitter id) proves no loss up to the closer —
+    # not process termination.  Emitters observed inside the window
+    # without coverage proof to its end stay unprovable -> NO_DATA; the
+    # expected count always matches the EVALUATED INTERVAL (t0, t1] —
+    # never the window, never the observed count (F05).
     emitters_info: dict[str, Any] = {}
     stream_expected: int | None = None
     stream_observed: int | None = None
@@ -2035,28 +2056,44 @@ def collect(lines, window_min: float | None = None,
             if explicit_bounds:
                 if below and above:
                     t0, t1, mode = below[-1], above[0], "bracket"
-            elif len(usable) >= 2:
-                t0, t1, mode = usable[0], usable[-1], "bracket"
-            if mode is None and explicit_bounds and usable:
-                # F02/F05 segment-close proof: the emitter's LAST anchor
-                # closes its stream when it covers the last observed
-                # record (no unproven tail) and the interval start is
-                # anchored (an anchor at/before the window start or the
-                # observed stream origin).  Without both the segment is
-                # unprovable — NO_DATA, never a silent PASS.
-                closer = max(usable,
-                             key=lambda a: (a["epoch"], a["last_seq"]))
-                lo = below[-1] if below else None
-                if lo is None and 1 in seqs and (
+                elif above and seqs and 1 in seqs and (
                         (eblock or {}).get("origin_region") or "") != "beyond":
-                    lo = {"api_call": 0, "api_skip": 0, "queue": 0,
+                    # F07 (FR-01/FR-02): the interval START may be proven
+                    # by the OBSERVED stream origin (stream_seq=1), but the
+                    # interval END must reach the WINDOW END with counter
+                    # evidence.  A mid-window closing anchor — even one
+                    # whose ``last_seq`` equals the maximum observed
+                    # ``stream_seq``, even with no later records, no later
+                    # anchors and/or a new emitter id — is NEVER proof of
+                    # process termination: it proves only "no loss up to
+                    # here".  An emitter observed inside the window whose
+                    # coverage cannot be proven to the window end (and
+                    # whose termination cannot be confirmed — the producer
+                    # contract has no termination boundary) stays
+                    # UNPROVABLE -> NO_DATA (FR-02/FR-04), and its expected
+                    # count is never shrunk by an unproven shortening of
+                    # its working interval (FR-02).
+                    t0 = {"api_call": 0, "api_skip": 0, "queue": 0,
                           "last_seq": 0, "epoch": None,
                           "source": "stream_origin"}
-                tail_unproven = bool(seqs) and closer["last_seq"] < max(seqs)
-                if lo is not None and closer["epoch"] > win_start_e \
-                        and not tail_unproven:
-                    t0, t1, mode = lo, closer, "segment"
-            if mode in ("bracket", "segment") and t0 is not None \
+                    t1, mode = above[0], "origin"
+            elif len(usable) >= 2:
+                t0, t1, mode = usable[0], usable[-1], "bracket"
+            # F07 (FR-03) diagnostics: service activity verifiably bound to
+            # this emitter (via its snapshots) AFTER its last anchor is
+            # evidence AGAINST segment closure — and, in the current
+            # architecture, no producer evidence proves termination at all.
+            last_anchor_epoch = max(
+                (a["epoch"] for a in e_anchors), default=None)
+            bound_services = sorted(
+                s for s, emitters in service_emitters.items()
+                if emitters == {emitter})
+            info["service_activity_after_last_anchor"] = [
+                s for s in bound_services
+                if last_anchor_epoch is not None
+                and service_last_cycle_epoch.get(s, 0.0) > last_anchor_epoch]
+            info["termination_proven"] = False
+            if mode in ("bracket", "origin") and t0 is not None \
                     and t1 is not None and t1 is not t0 \
                     and t1["last_seq"] >= t0["last_seq"]:
                 c0 = t0["api_call"] + t0["api_skip"] + t0["queue"]

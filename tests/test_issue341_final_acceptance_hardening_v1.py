@@ -412,30 +412,45 @@ def test_f01_absence_of_all_records_and_anchors_of_expected_service():
 
 
 # ================================================== F02 — restart in window
-def test_f02_restart_with_proven_segments_passes_completeness():
-    """F02: a process restart inside the window changes the emitter id and
-    resets the sequence/counters.  Counters of the two instances are NEVER
-    mixed (strictly per-emitter accounting) and, when the completeness of
-    BOTH segments is proven by producer anchors, the completeness criterion
-    is PASS (GO is reachable)."""
+def test_f02_restart_segments_need_confirmed_termination_boundary():
+    """F02 (refined by F07 FR-04): a process restart inside the window
+    changes the emitter id and resets the sequence/counters, and the
+    counters of the two process instances are NEVER mixed (strictly
+    per-emitter accounting).  PASS on completeness additionally requires
+    RELIABLE boundaries of both segments' operation: the producer contract
+    has NO process-termination boundary, so the dead instance's final
+    anchor (``last_seq == max(stream_seq)``) is NOT proof of termination —
+    that segment stays unprovable -> NO_DATA (per F07-05 the restart case
+    is unverifiable in the current architecture; termination evidence is
+    never faked).
+
+    CHANGED EXPECTATION (documented in
+    reports/issue341_f07_segment_closure_fix_v1.md): before the F07 fix
+    this scenario reached PASS/GO via the segment-close rule; the F07
+    LIVE_EMITTER_SILENT_TAIL_LOSS reproduction proved that rule unsound —
+    the identical observable state occurs when the instance is ALIVE with
+    a silently lost tail, so the final anchor alone may never close a
+    segment (F07 FR-01).  Per-instance accounting and every other F02
+    check stay enforced."""
     tool = _tool()
     metrics = _collect(tool, _restart_window(proven=True))
     stream = _stream_block(metrics)
-    assert stream["expected_source"] == "producer_stream_counters"
     a = stream["emitters"]["aaaa0101"]
     b = stream["emitters"]["bbbb0202"]
     # per-instance accounting: each segment's expected count comes from ITS
-    # OWN anchors — the counters of the two process instances never mix
-    assert a["expected"] == 30 and a["observed_in_anchor_range"] == 30
+    # OWN evidence — the counters of the two process instances never mix
     assert b["expected"] == 30 and b["observed_in_anchor_range"] == 30
-    assert stream["records_expected"] == 60
-    assert stream["records_observed"] == 60
-    assert stream["records_lost"] == 0
-    assert stream.get("unprovable_emitters", []) == []
+    assert b["anchor_bracketed"] is True
+    # instance A: mid-window closing anchor without a proven termination
+    # boundary -> its completeness is unprovable (never PASS, never FAIL)
+    assert stream["unprovable_emitters"] == ["aaaa0101"]
+    assert a["anchor_bracketed"] is False
+    assert a["termination_proven"] is False
+    assert stream["expected_source"] != "producer_stream_counters"
 
-    by_id, results, verdict = _rows(tool, metrics)
-    assert by_id["telemetry_records_completeness"]["status"] == "PASS"
-    assert verdict == "GO"
+    row, verdict = _completeness_row(metrics)
+    assert row["status"] == "NO_DATA"
+    assert verdict == "INSUFFICIENT_DATA"
 
 
 def test_f02_restart_with_unproven_segment_is_no_data():
