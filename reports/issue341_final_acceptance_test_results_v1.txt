@@ -58,7 +58,7 @@ ____________ test_f01_total_record_loss_of_one_emitter_is_detected ____________
         assert len(victim) == 30                     # X's whole stream
         kept = [ln for ln in lines if ln not in victim]
         metrics = _collect(tool, kept)
-    
+
         stream = _stream_block(metrics)
         assert stream["expected_source"] == "producer_stream_counters"
         # X's anchors are preserved -> its expected count is still provable
@@ -80,7 +80,7 @@ __________ test_f02_restart_with_proven_segments_passes_completeness __________
         stream = _stream_block(metrics)
 >       assert stream["expected_source"] == "producer_stream_counters"
 E       AssertionError: assert 'producer_event_sequence' == 'producer_stream_counters'
-E         
+E
 E         - producer_stream_counters
 E         + producer_event_sequence
 
@@ -146,7 +146,7 @@ ____ test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters _____
             "/v5/market/tickers", "app/scanners/x.py", "S1", "15", 200,
             12.0, "OK", "OK", 200,
             logical_request_id="p1", attempt_index=1, total_attempts=1)
-    
+
         # simulate the fork-inherited state: same object graph, foreign pid
         child = ApiTelemetry.__new__(ApiTelemetry)
         child.__dict__.update(
@@ -154,7 +154,7 @@ ____ test_f02_fork_inherited_singleton_rekeys_emitter_and_resets_counters _____
         child._lock = threading.Lock()
         child._pid = os.getpid() - 1               # recorded in the PARENT process
         assert child._emitter_id == parent._emitter_id   # state IS inherited
-    
+
         child.record_call(
             "/v5/market/tickers", "app/scanners/x.py", "S1", "15", 200,
             12.0, "OK", "OK", 200,
@@ -317,7 +317,7 @@ ____ test_f05_missing_initial_anchor_with_visible_stream_origin_is_proven _____
         stream = _stream_block(metrics)
 >       assert stream["expected_source"] == "producer_stream_counters"
 E       AssertionError: assert 'producer_event_sequence' == 'producer_stream_counters'
-E         
+E
 E         - producer_stream_counters
 E         + producer_event_sequence
 
