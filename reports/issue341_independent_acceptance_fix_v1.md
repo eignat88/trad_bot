@@ -8,11 +8,13 @@ Refs: #331, #340, #341, #347, #348
 | Отклонённый HEAD (PR #347, `feat/issue341-telemetry-gap-closure-v1`) | `98b7cccb225cbb9a1a6d6bd11b88c5326cb74858` |
 | Gap-closure base (до интеграции) | `5c922098f62a0de77bae87b432e1db405c868e35` |
 | BASE этой приёмки (origin/main + merged PR #348) | `72e281da0e271fea1c057b1e038facaa59f34daa` |
-| HEAD ветки `feat/issue341-independent-acceptance-fix-v1` | `__HEAD_SHA__` |
+| HEAD ветки `feat/issue341-independent-acceptance-fix-v1` (коммит исправлений) | `737ae943f5591dee1755313891eff2e56d048407` |
 
 Коммиты ветки: `0cc794f` — перенос gap-closure на актуальный BASE (конфликты
 governance-тестов #348 решены объединением), `67e45be` — документация,
-`__HEAD_SHA__` — исправления GAP-01…GAP-09 + тесты + артефакты.
+`737ae943` (`fix(#341): close independent acceptance gaps GAP-01..GAP-09 in
+limiter telemetry`) — исправления GAP-01…GAP-09 + тесты + артефакты;
+завершающий docs-коммит фиксирует SHA этой фиксации.
 
 ## 0. Итог
 

@@ -8,7 +8,7 @@
 #   0cc794f  cherry-picked gap closure (#347 body) on the fresh BASE;
 #            governance test conflicts with PR #348 resolved as union
 #   67e45be  docs(#341) BASE/HEAD SHAs in the gap-closure report
-#   <fix>    independent acceptance fix: GAP-01…GAP-09 + tests + artifacts
+#   737ae94  independent acceptance fix: GAP-01…GAP-09 + tests + artifacts
 #
 # modified:  runtime-free scope
 M	app/exchange/api_telemetry.py
