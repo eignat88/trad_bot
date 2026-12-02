@@ -149,4 +149,3 @@ $PY = "C:\py_pro\trad_bot_inverse_clean\.venv\Scripts\python.exe"
 # 4. сравнение failed/error node-ID (критерий: NEW IN HEAD = 0)
 #    см. одноблочный Python-сниппет в reports/issue341_nodeid_comparison_v1.md
 ```
-
