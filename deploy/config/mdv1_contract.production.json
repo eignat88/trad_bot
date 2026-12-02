@@ -1,0 +1,10 @@
+{
+  "_comment": "SHARED_MARKET_DATA_CACHE_V1 (Issue #343) — PRODUCTION copy of the canonical MDV1 parameter contract. Install as /var/lib/trad_bot/state/mdv1_contract.production.json (root:tradbot, mode 0644/0640 — READABLE by every service user, never writable at runtime). ONLY mdv1_state_path differs from the git reference mdv1_contract.v1.json: it is the ABSOLUTE SHARED path /var/lib/trad_bot/state/market_data_cache_v1. This is mandatory because consumers run from SEPARATE release trees (/opt/trad_bot_*_release): a repository-relative state path would resolve to N independent caches. No TTL/retention value is changed here. Activation flags are never carried in the contract — staged rollout stays per-consumer (deploy/config/mdv1_consumer_activation.v1.json). This file is never mutated at runtime.",
+  "mdv1_state_path": "/var/lib/trad_bot/state/market_data_cache_v1",
+  "mdv1_tickers_ttl_s": 8.0,
+  "mdv1_funding_ttl_s": 3600.0,
+  "mdv1_lease_ttl_s": 30.0,
+  "mdv1_max_wait_s": 30.0,
+  "mdv1_retention_max_entries": 4096,
+  "mdv1_retention_max_age_s": 172800.0
+}

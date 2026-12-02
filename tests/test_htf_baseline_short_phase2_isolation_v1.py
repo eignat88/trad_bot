@@ -202,6 +202,23 @@ ALLOWED_NEW_PREFIXES = (
     "tests/test_me_runtime_funding_",
     "tests/_funding_replay_harness_",
     "docs/issue341_runtime_funding_request_optimization_",
+    # Issue #343 (SHARED_MARKET_DATA_CACHE_V1, final integration): the MDV1
+    # declared cross-PR surface.  PREFIX form (trailing underscore) entries
+    # route the FULL PR gate (NO_PHASE2) via the routing suite's
+    # external_new_prefixes.  The four EXACT entries below cannot be spelled
+    # as trailing-underscore prefixes (directory / root-file names), so they
+    # are mirrored verbatim in the workflow's PHASE2_EXACT_PATHS — the drift
+    # guard test_workflow_phase2_exact_paths_match_isolation_gate keeps the
+    # two lists equal and the default-deny for every other path is preserved.
+    "tests/test_mdv1_",
+    "reports/mdv1_",
+    "reports/issue343_",
+    "docs/issue343_",
+    "deploy/config/mdv1_",
+    "app/market_data/mdv1/",
+    "analysis/issue343/",
+    "analysis/issue343_impl/",
+    "mdv1_contract.v1.json",
 )
 
 

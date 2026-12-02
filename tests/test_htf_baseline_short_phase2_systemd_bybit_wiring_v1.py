@@ -495,6 +495,13 @@ def test_scanner_paper_evaluator_settings_unchanged():
         "app/paper/me_long_v2_inverse_short_oos2_v2/production_runtime.py",
         "app/paper/me_long_v2_inverse_short_oos2_v2/runner.py",
         "scripts/me_shared_limiter_stage0_baseline_v1.py",
+        # Issue #343 (MDV1 final integration): a READ-ONLY recon document
+        # (analysis/issue343/inventory_scanner.md) inventories the Scanner
+        # consumer's market-data call surface for the MDV1 design — the file
+        # name mentions the consumer it documents, nothing about scanner
+        # settings changes.  Same exact-path declaration contract as above:
+        # the default-deny regex stays intact for every other path.
+        "analysis/issue343/inventory_scanner.md",
     }
     offenders = [
         path for path in changed

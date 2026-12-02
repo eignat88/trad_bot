@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "SHARED_MARKET_DATA_CACHE_V1 — потоки market data",
+    "output": "analysis/issue343/issue343_flows.html",
+    "viewBox": [1520, 840],
+    "quality_profile": "showcase"
+  },
+  "stages": [
+    { "label": "Источник" },
+    { "label": "Транспорт" },
+    { "label": "Кэш MDV1" },
+    { "label": "Потребители" },
+    { "label": "Контроль" }
+  ],
+  "nodes": [
+    { "id": "bybit", "type": "external", "label": "Bybit V5 REST", "sublabel": "kline · tickers", "stage": 0, "row": 2, "tag": "источник", "width": 140 },
+    { "id": "limiter", "type": "security", "label": "Общий limiter", "sublabel": "8 rps · burst 12", "stage": 1, "row": 0, "tag": "fail-closed", "width": 150 },
+    { "id": "client", "type": "backend", "label": "BybitClient", "sublabel": "get_klines (+range)", "stage": 1, "row": 2, "tag": "P1 / P2 / P3", "width": 155 },
+    { "id": "mdc", "type": "backend", "label": "Market Data Cache", "sublabel": "MDV1 · cache key · TTL", "stage": 2, "row": 2, "tag": "coalescing", "width": 165 },
+    { "id": "pg", "type": "database", "label": "market.candle (PG)", "sublabel": "V2: по согласованию", "stage": 2, "row": 0, "tag": "персистентность", "width": 155 },
+    { "id": "store", "type": "database", "label": "Bounded Store", "sublabel": "state dir · checksum", "stage": 2, "row": 4, "tag": "общий путь", "width": 165 },
+    { "id": "scanner", "type": "backend", "label": "Scanner", "sublabel": "контекст стратегий", "stage": 3, "row": 0, "tag": "300 c", "width": 140 },
+    { "id": "me", "type": "backend", "label": "ME V3 / OOS2", "sublabel": "protective exits", "stage": 3, "row": 1, "tag": "PROTECTIVE", "width": 150 },
+    { "id": "paper", "type": "backend", "label": "Paper runner", "sublabel": "tickers · funding", "stage": 3, "row": 2, "tag": "10 c / 300 c", "width": 140 },
+    { "id": "research", "type": "backend", "label": "Research + shadow", "sublabel": "эвалюаторы · реплеи", "stage": 3, "row": 3, "tag": "no-lookahead", "width": 150 },
+    { "id": "telemetry", "type": "backend", "label": "Телеметрия", "sublabel": "BYBIT_API_CALL · mdc_*", "stage": 4, "row": 4, "tag": "приёмка", "width": 150 }
+  ],
+  "flows": [
+    { "id": "f-rest-answers", "from": "bybit", "to": "client", "label": "ответы REST", "classification": "market data", "variant": "default", "fromSide": "right", "toSide": "left" },
+    { "id": "f-limiter-grant", "from": "limiter", "to": "client", "label": "grant / deny → SKIP", "classification": "общий бюджет", "variant": "security", "fromSide": "bottom", "toSide": "top" },
+    { "id": "f-fill", "from": "client", "to": "mdc", "label": "заполнение miss (coalesced)", "classification": "fail-closed путь", "variant": "emphasis", "fromSide": "right", "toSide": "left", "labelAt": [420, 428] },
+    { "id": "f-store", "from": "mdc", "to": "store", "label": "entry + checksum", "classification": "bounded TTL", "variant": "default", "fromSide": "bottom", "toSide": "top", "route": "straight", "labelAt": [530, 500] },
+    { "id": "f-pg-v2", "from": "mdc", "to": "pg", "label": "V2: свечи (30m)", "classification": "по согласованию", "variant": "dashed", "fromSide": "top", "toSide": "bottom" },
+    { "id": "f-me", "from": "mdc", "to": "me", "label": "закрытые 5m · funding", "classification": "PROTECTIVE", "variant": "emphasis", "fromSide": "right", "toSide": "left", "labelAt": [745, 228] },
+    { "id": "f-scanner", "from": "mdc", "to": "scanner", "label": "контекст 5/15/60/1D", "classification": "TTL до close-бара", "variant": "default", "fromSide": "right", "toSide": "left", "labelAt": [745, 110] },
+    { "id": "f-paper", "from": "mdc", "to": "paper", "label": "tickers · funding", "classification": "TTL 5–10 c", "variant": "default", "fromSide": "right", "toSide": "left", "route": "straight", "labelAt": [745, 342] },
+    { "id": "f-research", "from": "mdc", "to": "research", "label": "окна истории (PIT)", "classification": "no-lookahead", "variant": "default", "fromSide": "right", "toSide": "left" },
+    { "id": "f-metrics", "from": "store", "to": "telemetry", "label": "метрики mdc_* · API_CALL", "classification": "метрики приёмки", "variant": "dashed", "fromSide": "right", "toSide": "left", "route": "straight" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Основной путь данных",
+      "items": [
+        "Bybit REST → BybitClient → MDV1 кэш → потребители (слева направо)",
+        "Кэш-хит не расходует бюджет лимитера; miss = ровно один coalesced REST-запрос",
+        "Закрытые бары иммутабельны; формирующийся бар не кэшируется как закрытый"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Fail-closed и изоляция",
+      "items": [
+        "Deny лимитера или отказ store → BYBIT_API_SKIP, 0 HTTP; кэш не подменяет отказ данными",
+        "Устаревший entry = miss; silent fallback на stale запрещён",
+        "config_fingerprint запрещает смешение версий разных release-деревьев"
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "30m-свечи и V2",
+      "items": [
+        "Native interval='30' — канон; агрегаты 2×15m / 6×5m — кросс-чек с REJECT гэпов и дублей",
+        "Решение на момент T использует только строки с close_time и source_received_at ≤ T",
+        "V2: PostgreSQL market.candle — только после отдельного согласования миграций"
+      ]
+    }
+  ]
+}

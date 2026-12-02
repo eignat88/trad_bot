@@ -1,0 +1,9 @@
+{
+  "_comment": "SHARED_MARKET_DATA_CACHE_V1 (Issue #343) — per-consumer activation block (config-file activation, default-OFF, strict booleans only — Issue 231 R1: true/false literals, never strings/numbers/null). Merge the activation block for EACH consumer into THAT consumer's OWN config (each release tree has its own config.yaml): scanner_runner, me_long_v2_inverse_short_v3 (/opt/trad_bot_me_inverse_short_v3_release), me_long_v2_inverse_short_oos2_v2 (/opt/trad_bot_me_inverse_short_oos2_v2_release), research consumers. Consumers activate INDEPENDENTLY and one at a time per the staged rollout R0-R5. ENV is never consulted: a stray MDV1_* environment value can neither activate nor deactivate a consumer. For the two ME runtimes funding is NEVER cached via MDV1 (the Issue #341 period-aware provider remains the single funding cache and source of truth) — no double caching, no TTL conflict. Rollback = remove the consumer's mdv1 block (or restore the saved config.yaml copy) and restart the service; the shared cache state is never reset and stale entries expire by TTL.",
+  "activation": {
+    "scanner": false,
+    "me_v3": false,
+    "me_oos2_v2": false,
+    "research": false
+  }
+}

@@ -104,6 +104,14 @@ jobs:
               "deploy/systemd/trad-bot-htf-baseline-short-observer.service",
               "sql/migrations/074_htf_baseline_short_phase2_registration.sql",
               "sql/migrations/075_htf_baseline_short_phase2_privilege_hardening.sql",
+              # Issue #343 (MDV1) declared cross-PR surface: the exact
+              # entries of the isolation gate's ALLOWED_NEW_PREFIXES (the
+              # drift guard test_workflow_phase2_exact_paths_match_isolation_
+              # gate keeps both lists equal).
+              "app/market_data/mdv1/",
+              "analysis/issue343/",
+              "analysis/issue343_impl/",
+              "mdv1_contract.v1.json",
           }
 
           # frozen Point-B stack (FROZEN_PATHS of the isolation gate) -
@@ -123,6 +131,41 @@ jobs:
           # the gate itself: changes to its own routing must be verified
           GATE_PATHS = {
               ".github/workflows/main-pr-safety.yml",
+          }
+
+          # MAIN_PR_SAFETY_MDV1_GATE_V1 (CI-01/CI-02) - MDV1 regression-gate
+          # routing.  The MDV1 shared market-data surface (Issue #343) maps
+          # to the REQUIRED MDV1 regression gate.  Directory/root-file MDV1
+          # entries are matched as PREFIXES here (unlike the HTF exact-path
+          # equality above) so every real file under them - e.g.
+          # app/market_data/mdv1/provider.py - routes the MDV1 gate.
+          MDV1_PREFIXES = (
+              "app/market_data/mdv1/",
+              "analysis/issue343/",
+              "analysis/issue343_impl/",
+              "tests/test_mdv1_",
+              "reports/mdv1_",
+              "reports/issue343_",
+              "docs/issue343_",
+              "deploy/config/mdv1_",
+          )
+          MDV1_EXACT_PATHS = {
+              "mdv1_contract.v1.json",
+          }
+          # frozen-trading contour (T12 frozen fingerprints): the frozen ME
+          # modules whose content is pinned by
+          # tests/test_mdv1_frozen_fingerprints_v1.py (FROZEN_FINGERPRINTS_V1;
+          # the drift guard in tests/test_mdv1_scope_routing_v1.py keeps both
+          # lists equal).  Changes here require the frozen-trading guard.
+          FROZEN_TRADING_PATHS = {
+              "app/paper/me_long_v2_inverse_short_v3/engine.py",
+              "app/paper/me_long_v2_inverse_short_v3/protocol.py",
+              "app/paper/me_long_v2_inverse_short_v3/models.py",
+              "app/paper/me_long_v2_inverse_short_v3/config.py",
+              "app/paper/me_long_v2_inverse_short_oos2_v2/engine.py",
+              "app/paper/me_long_v2_inverse_short_oos2_v2/protocol.py",
+              "app/paper/me_long_v2_inverse_short_oos2_v2/models.py",
+              "app/paper/me_long_v2_inverse_short_oos2_v2/config.py",
           }
 
           def _normalized(path):
@@ -153,6 +196,56 @@ jobs:
                   return PHASE2_ONLY
               return MIXED_WITH_PHASE2
 
+          def _is_mdv1(path):
+              normalized = _normalized(path)
+              return (
+                  normalized in MDV1_EXACT_PATHS
+                  or any(normalized.startswith(prefix) for prefix in MDV1_PREFIXES)
+              )
+
+          def _is_frozen_trading(path):
+              return _normalized(path) in FROZEN_TRADING_PATHS
+
+          def _is_known_scope(path):
+              # every path this routing table explicitly governs: the MDV1
+              # surface, the frozen-trading contour and the HTF governed
+              # surface (Phase-2 surface + frozen Point-B stack + this gate)
+              return (
+                  _is_mdv1(path)
+                  or _is_frozen_trading(path)
+                  or _is_governed(path)
+              )
+
+          # CI-01/CI-02 gate routing, DEFAULT-DENY: a changed file that
+          # matches NO known scope must never silently map to "no tests
+          # required" - it falls through to the strictest applicable offline
+          # gates (MDV1 regression + frozen-trading fingerprints), and so do
+          # changes to this gate workflow itself and an empty changed-file
+          # feed (fail-closed).  Mixed changes accumulate gates: MDV1 + HTF
+          # baseline -> MDV1 gate + HTF gate; MDV1 + frozen trading -> MDV1
+          # gate + frozen-trading guard.
+          def _mdv1_gate(paths):
+              if not paths:
+                  return 'required'
+              if any(_is_mdv1(p) for p in paths):
+                  return 'required'
+              if any(not _is_known_scope(p) for p in paths):
+                  return 'required'
+              if any(_normalized(p) in GATE_PATHS for p in paths):
+                  return 'required'
+              return 'not_required'
+
+          def _frozen_trading_gate(paths):
+              if not paths:
+                  return 'required'
+              if any(_is_frozen_trading(p) for p in paths):
+                  return 'required'
+              if any(not _is_known_scope(p) for p in paths):
+                  return 'required'
+              if any(_normalized(p) in GATE_PATHS for p in paths):
+                  return 'required'
+              return 'not_required'
+
           changed_file = os.environ.get(
               "HTF_PHASE2_CHANGED_FILES", "/tmp/htf_phase2_changed_files"
           )
@@ -162,10 +255,16 @@ jobs:
               if p
           ]
           result = _classify(paths)
+          mdv1_gate = _mdv1_gate(paths)
+          frozen_gate = _frozen_trading_gate(paths)
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f"class={result}\n")
               output.write(f"changed={'false' if result == NO_PHASE2 else 'true'}\n")
+              output.write(f"mdv1_gate={mdv1_gate}\n")
+              output.write(f"frozen_gate={frozen_gate}\n")
           print(f"HTF_PHASE2_CLASS={result}")
+          print(f"MDV1_GATE={mdv1_gate}")
+          print(f"FROZEN_TRADING_GATE={frozen_gate}")
           PY_SCOPE
 
       # PHASE2_ONLY: the full Phase-2 isolation gate, INCLUDING the
@@ -203,3 +302,41 @@ jobs:
             --deselect tests/test_htf_baseline_short_phase2_isolation_v1.py::test_no_tracked_file_modified_against_base \
             --deselect tests/test_htf_baseline_short_phase2_isolation_v1.py::test_new_files_are_confined_to_phase2_surface \
             --tb=short
+
+      # MAIN_PR_SAFETY_MDV1_GATE_V1 (CI-01/CI-02): the MDV1 scope-routing
+      # contract is verified on EVERY run (not routed), exactly like the HTF
+      # Phase-2 routing step above — a PR can never weaken the MDV1 gate
+      # routing and slip past the gate unnoticed.
+      - name: Verify MDV1 scope routing
+        env:
+          PYTHONPATH: .
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+        run: |
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_mdv1_scope_routing_v1.py \
+            --tb=short
+
+      # CI-01: the MDV1 regression gate is REQUIRED whenever MDV1 code is in
+      # scope.  mdv1_gate=required covers the MDV1 surface, the DEFAULT-DENY
+      # fall-through for unknown paths, and changes to this gate workflow
+      # itself.  On non-PR runs (workflow_dispatch) the gate is unconditionally
+      # required: it is never weaker than the PR path.  The suite runs offline.
+      - name: Run MDV1 regression gate
+        if: github.event_name != 'pull_request' || steps.htf_phase2_scope.outputs.mdv1_gate == 'required'
+        env:
+          PYTHONPATH: .
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest tests/test_mdv1_candle30_v1.py tests/test_mdv1_contract_store_lease_v1.py tests/test_mdv1_frozen_fingerprints_v1.py tests/test_mdv1_multiprocess_v1.py tests/test_mdv1_provider_v1.py tests/test_mdv1_review_fix_candle_normalization_v1.py tests/test_mdv1_review_fix_decision_cutoff_v1.py tests/test_mdv1_review_fix_empty_history_v1.py -q
+
+      # CI-02: the frozen-trading contour guard (T12 frozen fingerprints) is
+      # REQUIRED when frozen-trading paths are in scope (and, default-deny,
+      # for unknown paths and gate-workflow changes).
+      - name: Run frozen-trading fingerprint guard
+        if: github.event_name != 'pull_request' || steps.htf_phase2_scope.outputs.frozen_gate == 'required'
+        env:
+          PYTHONPATH: .
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest tests/test_mdv1_frozen_fingerprints_v1.py -q

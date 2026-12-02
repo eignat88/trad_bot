@@ -1,0 +1,10 @@
+{
+  "_comment": "SHARED_MARKET_DATA_CACHE_V1 (Issue #343) — CANONICAL SHARED PARAMETER CONTRACT for the shared market-data cache (MDV1). This git reference uses a REPOSITORY-RELATIVE state path. The PRODUCTION copy (deploy/config/mdv1_contract.production.json) pins the ABSOLUTE SHARED path /var/lib/trad_bot/state/market_data_cache_v1 — never a per-release path, because the consumers run from SEPARATE release trees and a relative path would create one cache per release (exactly the fragmentation this issue exists to remove). Activation flags are FORBIDDEN in this file (staged rollout stays per-consumer; see deploy/config/mdv1_consumer_activation.v1.json). This file is never mutated at runtime. TTLs: tickers 8s (contract bound <=10s), funding 3600s (aligned with the Issue #341 freshness gate; the #341 provider stays the funding source of truth for ME runtimes — no double caching), lease 30s (crash recovery bound), max_wait 30s (coalescing wait bound).",
+  "mdv1_state_path": "var/state/market_data_cache_v1",
+  "mdv1_tickers_ttl_s": 8.0,
+  "mdv1_funding_ttl_s": 3600.0,
+  "mdv1_lease_ttl_s": 30.0,
+  "mdv1_max_wait_s": 30.0,
+  "mdv1_retention_max_entries": 4096,
+  "mdv1_retention_max_age_s": 172800.0
+}
