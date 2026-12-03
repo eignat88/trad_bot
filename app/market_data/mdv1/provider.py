@@ -590,9 +590,17 @@ class MarketDataCacheV1:
             return None, self._meta_unavailable(
                 key, STATUS_PIT_UNAVAILABLE, "cutoff_expired", pit_mode)
 
+        # ONE monotonic deadline for the WHOLE lease wait cycle (F01):
+        # the initial acquire, the coalesce wait and the re-acquire share
+        # this single budget — every blocking step receives only the
+        # REMAINING time.  The REST fill itself is NOT part of the lease
+        # wait budget.  Once the budget is spent: no new lock wait and no
+        # additional REST fill (LEASE_BUSY), and never a foreign lease
+        # touch.
+        wait_deadline = time.monotonic() + max(0.0, float(self._cfg.max_wait_s))
         wait_start = self._clock()
         try:
-            acquired = self._lease.acquire(key)
+            acquired = self._acquire_within(key, wait_deadline)
         except LeaseStateError as exc:
             return self._degraded_fill(
                 key, endpoint, fill, cutoff, immutable_window, pit_mode, exc)
@@ -600,18 +608,29 @@ class MarketDataCacheV1:
         if acquired is None:
             self.metrics.incr("mdc_coalesced_total")
             entry = self._wait_for_winner(key, ttl_s, immutable_window,
-                                          grid_ms, cutoff, pit_mode)
+                                          grid_ms, cutoff, pit_mode,
+                                          wait_deadline)
             if entry is not None:
                 waited_ms = (self._clock() - wait_start) * _MS
                 self.metrics.observe_ms("mdc_lease_wait_ms", waited_ms)
                 age_s = max(0.0, (now_ms - int(entry["fetched_at_ms"])) / _MS)
                 return entry, self._meta(key, "cache", entry, age_s,
                                          coalesced=True, pit_mode=pit_mode)
+            if time.monotonic() >= wait_deadline:
+                # The budget is exhausted: a second acquire would open a
+                # NEW lock wait and a take-over would burn an extra REST
+                # call after the deadline — both forbidden (F01-R4).
+                self.metrics.incr("mdc_busy_total")
+                self.metrics.journal(
+                    "MDC_BUSY_V1", key=key,
+                    reason="coalesce_budget_exhausted")
+                return None, self._meta_unavailable(
+                    key, STATUS_BUSY, "coalesce_timeout", pit_mode)
             # ARCH-02: NEVER fill without re-obtaining the right to fill —
             # a fallback fill in parallel with a live owner is exactly the
             # REST fanout this lease exists to prevent.
             try:
-                acquired = self._lease.acquire(key)
+                acquired = self._acquire_within(key, wait_deadline)
             except LeaseStateError as exc:
                 return self._degraded_fill(
                     key, endpoint, fill, cutoff, immutable_window, pit_mode, exc)
@@ -634,19 +653,49 @@ class MarketDataCacheV1:
                                           grid_ms, self._now_ms())
                 if fresh and (pit_mode == PIT_HISTORICAL_REPLAY or
                               self._passes_cutoff(entry, cutoff)):
-                    self._lease.release(key)
+                    self._release_owned(key, self._own_token(acquired))
                     age_s = max(
                         0.0, (now_ms - int(entry["fetched_at_ms"])) / _MS)
                     return entry, self._meta(key, "cache", entry, age_s,
                                              coalesced=True,
                                              pit_mode=pit_mode)
+        own_token = self._own_token(acquired)
         try:
             entry = self._do_fill(
                 key, endpoint, fill, cutoff, immutable_window, pit_mode,
-                fill_reason="lease_recovery" if recovery else "normal")
+                fill_reason="lease_recovery" if recovery else "normal",
+                owner_token=own_token)
         finally:
-            self._lease.release(key)
+            self._release_owned(key, own_token)
         return self._post_fill(entry, key, cutoff, pit_mode, now_ms)
+
+    @staticmethod
+    def _own_token(acquired: Any) -> str | None:
+        """Generation identity captured at ``acquire`` time (F02-B)."""
+        return getattr(acquired, "owner_token", None)
+
+    def _acquire_within(self, key: str, deadline: float) -> Any:
+        """Acquire the lease spending ONLY the remaining budget (F01).
+
+        Lease implementations without a budget-aware ``acquire_within``
+        fall back to plain ``acquire`` (legacy doubles keep working).
+        """
+        fn = getattr(self._lease, "acquire_within", None)
+        if callable(fn):
+            return fn(key, max(0.0, deadline - time.monotonic()))
+        return self._lease.acquire(key)
+
+    def _release_owned(self, key: str, owner_token: str | None) -> None:
+        """Release ONE ownership generation; never the successor's (F02-B).
+
+        Falls back to plain ``release`` for lease doubles and for
+        acquisitions without a generation identity.
+        """
+        fn = getattr(self._lease, "release_owned", None)
+        if callable(fn) and owner_token is not None:
+            fn(key, owner_token)
+        else:
+            self._lease.release(key)
 
     def _post_fill(
         self, entry: dict[str, Any], key: str, cutoff: int | None,
@@ -667,12 +716,15 @@ class MarketDataCacheV1:
     def _wait_for_winner(
         self, key: str, ttl_s: float | None, immutable_window: bool,
         grid_ms: int | None, cutoff: int | None, pit_mode: str,
+        deadline: float,
     ) -> dict[str, Any] | None:
-        deadline = self._clock() + self._cfg.max_wait_s
         replay = pit_mode == PIT_HISTORICAL_REPLAY
-        # The loop is bounded twice: by the wall-clock deadline AND by a
-        # poll budget, so a stalled clock can never spin a wait forever.
-        polls = max(1, int(self._cfg.max_wait_s / 0.02) + 2)
+        # The loop is bounded twice: by the SHARED monotonic deadline of
+        # the whole wait cycle (F01 — a wall clock change can never extend
+        # or shorten it) AND by a poll budget derived from the REMAINING
+        # time, so a stalled monotonic source can never spin a wait
+        # forever.
+        polls = max(1, int(max(0.0, deadline - time.monotonic()) / 0.02) + 2)
         while polls > 0:
             polls -= 1
             entry, reason = self._store.read_with_reason(key)
@@ -683,9 +735,10 @@ class MarketDataCacheV1:
                     return entry
             if self._lease.holder(key) is None:
                 return None  # winner died / released without writing
-            if self._clock() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 return None
-            time.sleep(0.02)
+            time.sleep(min(0.02, remaining))
         return None
 
     def _do_fill(
@@ -698,6 +751,7 @@ class MarketDataCacheV1:
         pit_mode: str = PIT_PROSPECTIVE,
         *,
         fill_reason: str = "normal",
+        owner_token: str | None = None,
     ) -> dict[str, Any]:
         """Run the fill through BybitClient and persist the entry (ARCH-07)."""
         if fill_reason == "normal":
@@ -758,7 +812,7 @@ class MarketDataCacheV1:
                 "MDC_INCOMPLETE_NOT_CACHED_V1", key=key,
                 gap_count=len(gaps), gaps=gaps[:32])
             return entry
-        if not self._persist(key, entry, fill_reason):
+        if not self._persist(key, entry, fill_reason, owner_token):
             return entry
         self.metrics.journal(
             "MDC_FILL_V1", key=key, endpoint=endpoint,
@@ -766,27 +820,52 @@ class MarketDataCacheV1:
             reason=fill_reason)
         return entry
 
-    def _persist(self, key: str, entry: dict[str, Any], fill_reason: str) -> bool:
+    def _persist(self, key: str, entry: dict[str, Any], fill_reason: str,
+                 owner_token: str | None = None) -> bool:
         """Write the entry, honouring ownership and state failures (ARCH-02).
 
         Publication is ownership-FENCED (F02): when the lease provides
         ``publish_fence``, the ownership re-check and the store write run
         inside one stable-key critical section — a reclaim can never
         interleave between the check and the write, so a stale owner can
-        never overwrite its successor's entry.  Lease doubles without the
-        fence keep the historical check-then-write contract.
+        never overwrite its successor's entry.  The check is
+        GENERATION-scoped (F02-B): the caller passes the ``owner_token``
+        captured at ``acquire``, so a fill that outlived a reclaim by the
+        very same lease instance cannot publish through the new
+        generation's identity.
+
+        Degraded / emergency fills can never confirm ownership at all:
+        the documented degraded contract is in-process single-flight with
+        NO cache write (D-R5) — the result is still served to its caller,
+        so it can never corrupt the shared cache or overwrite a
+        legitimate owner's result.  Lease doubles without the fence keep
+        the historical check-then-write contract; when even that cannot
+        confirm ownership, publication is forbidden.
         """
+        if fill_reason not in ("normal", "lease_recovery"):
+            self.metrics.journal(
+                "MDC_DEGRADED_NOT_CACHED_V1", key=key, reason=fill_reason)
+            return False
         fence = getattr(self._lease, "publish_fence", None)
         is_owner = getattr(self._lease, "is_owner", None)
-        if fill_reason in ("normal", "lease_recovery") and callable(fence):
+        if callable(fence):
+            if owner_token is not None:
+                with fence(key, owner_token=owner_token) as owned:
+                    if not owned:
+                        return self._reject_lost_ownership(
+                            key, entry, fill_reason)
+                    return self._write_entry(key, entry, fill_reason)
             with fence(key) as owned:
                 if not owned:
                     return self._reject_lost_ownership(key, entry, fill_reason)
                 return self._write_entry(key, entry, fill_reason)
-        if fill_reason in ("normal", "lease_recovery") and callable(is_owner):
+        if callable(is_owner):
             if not is_owner(key):
                 return self._reject_lost_ownership(key, entry, fill_reason)
-        return self._write_entry(key, entry, fill_reason)
+            return self._write_entry(key, entry, fill_reason)
+        # Ownership cannot be confirmed at all (no fence, no is_owner):
+        # a shared-cache write is forbidden (F02 invariants).
+        return self._reject_lost_ownership(key, entry, fill_reason)
 
     def _reject_lost_ownership(
             self, key: str, entry: dict[str, Any], fill_reason: str) -> bool:
