@@ -1,4 +1,4 @@
-"""MDV1 single-flight lease — cross-process cache-stampede guard (v2).
+"""MDV1 single-flight lease — cross-process cache-stampede guard (v3).
 
 Issue #343 (ADR §"Risk table → stampede").  Exactly ONE process fills a
 cache key at a time; the others either wait for the fill result (they poll
@@ -7,7 +7,8 @@ fanout for one key, never a limiter bypass.
 
 Acceptance hardening (ARCH-02) — the v1 lease had five concurrency defects
 that this module closes; each one has a deterministic regression test in
-``tests/test_mdv1_arch02_lease_races_v1.py``:
+``tests/test_mdv1_acceptance_arch_v1.py`` /
+``tests/test_mdv1_contract_store_lease_v1.py``:
 
 * **D-R1 partial-read steal** — v1 created the lease file with
   ``O_CREAT|O_EXCL`` and wrote the JSON body afterwards; a concurrent
@@ -18,33 +19,53 @@ that this module closes; each one has a deterministic regression test in
   body is written with a single ``os.write``.
 * **D-R2 double reclaim** — v1 reclaimed with ``os.replace`` + re-read
   ("did my token win?"), which allows two reclaimers to interleave
-  replace/read and BOTH conclude they won.  Now a reclaim is
-  ``os.replace`` (atomic move-aside of the stale file — only ONE reclaimer
-  can move it) followed by an ``O_CREAT|O_EXCL`` claim (only ONE creator
-  can win).  Two concurrent reclaimers can never both fill.
+  replace/read and BOTH conclude they won.  v2 used an atomic move-aside
+  followed by an ``O_CREAT|O_EXCL`` claim, but the move-aside was still
+  not bound to the file identity it had judged stale: a contender that
+  decided "stale" before a rival's claim could ``os.replace`` the rival's
+  FRESH lease into its own unique trash name and claim the key itself —
+  two winners again (defect D-V23-1, test
+  ``test_expired_lease_reclaims_to_exactly_one_winner``).  Now the whole
+  read-decide-mutate sequence of ``acquire()``/``renew()``/``release()``
+  runs inside ONE OS-level critical section on a STABLE per-key lock file
+  (``<digest>.lock``, never renamed or deleted), so the staleness
+  decision and the owner change are atomic with respect to every
+  competitor, in every process and every thread.
 * **D-R3 release TOCTOU** — v1 released with read-token-then-``unlink``;
   a stale owner could delete the NEW owner's lease between those steps.
-  Now release moves the lease aside and verifies the moved file really
-  carries OUR token; a foreign lease is restored immediately and the
-  incident is counted (``lease.release_race``), so a stale owner can
-  never silently delete its successor's lease.
+  Now release runs under the same key lock, moves the lease aside and
+  verifies the moved file really carries OUR token; a foreign lease is
+  restored immediately and the incident is counted
+  (``lease.release_race``), so a stale owner can never silently delete
+  its successor's lease.
 * **D-R4 lost ownership during a long fill** — a fill that outlives the
   lease TTL may lose the lease to a reclaimer.  ``renew()`` extends the
-  ownership at fill boundaries and :meth:`is_owner` lets the provider
-  re-validate BEFORE persisting a result, so a stale owner can never
-  overwrite the new owner's entry.
+  ownership at fill boundaries (also under the key lock, so a renewal can
+  never interleave with a reclaim decision) and :meth:`is_owner` lets the
+  provider re-validate BEFORE persisting a result, so a stale owner can
+  never overwrite the new owner's entry.
 * **D-R5 lease-state IO errors** — an unusable lease directory raises
   :class:`LeaseStateError` instead of being misread as "somebody else
   holds it"; the provider degrades bounded (in-process single-flight,
   no cache write) instead of fanning out.
 
 Crash recovery needs NO manual cleanup: a dead owner's lease is detected
-by the dead-pid check / TTL and reclaimed with the atomic sequence above.
+by the dead-pid check / TTL and reclaimed with the locked sequence above,
+and the OS releases the advisory lock the moment the holding process dies
+(any exit path, including SIGKILL) — a killed holder can never leave the
+key locked.
+
+Locking primitive: ``fcntl.flock`` on POSIX and ``msvcrt.locking`` byte
+ranges on Windows, both bound to the open file description of the stable
+lock file.  The mutual exclusion is enforced by the OS kernel, not by
+protocol ordering between peers.
 
 This module performs no HTTP and knows nothing about Bybit or the limiter.
 """
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import time
@@ -113,6 +134,43 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+# -- cross-process mutual exclusion (D-R2 / D-V23-1) --------------------
+# Advisory OS locks bound to a STABLE lock file.  POSIX: flock(2) on the
+# open file description.  Windows: msvcrt byte-range locks (they conflict
+# across handles within one process too, so threads serialize as well).
+# The kernel releases both automatically when the process dies.
+
+if os.name == "nt":  # pragma: no cover - exercised on Windows
+    import msvcrt
+
+    def _lock_fd(fd: int) -> None:
+        # LK_NBLCK + short retry: LK_LOCK's built-in ~1s retry granularity
+        # turns contenders into effectively sequential callers; a ~5ms
+        # wakeup keeps the mutual exclusion tight (flock(2) wakes
+        # immediately on POSIX).
+        while True:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                    raise
+                time.sleep(0.005)
+
+    def _unlock_fd(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock_fd(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def _unlock_fd(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 class SingleFlightLease:
     """Per-key cooperative mutual exclusion with TTL + crash recovery."""
 
@@ -139,10 +197,23 @@ class SingleFlightLease:
                       "release_race": 0, "partial_seen": 0}
 
     # -- internals -----------------------------------------------------
-    def _lease_path(self, key: str) -> str:
+    @staticmethod
+    def _key_digest(key: str) -> str:
         import hashlib
-        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
-        return os.path.join(self._dir, f"{digest}.lease")
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+    def _lease_path(self, key: str) -> str:
+        return os.path.join(self._dir, f"{self._key_digest(key)}.lease")
+
+    def _lock_path(self, key: str) -> str:
+        """STABLE per-key lock file — never renamed, never deleted.
+
+        The advisory lock binds to this file's open file description, so
+        the file identity must survive for the lifetime of the key; a
+        replaced lock file would split contenders onto two inodes and
+        silently disable the mutual exclusion.
+        """
+        return os.path.join(self._dir, f"{self._key_digest(key)}.lock")
 
     def _ensure_dir(self) -> None:
         try:
@@ -150,6 +221,39 @@ class SingleFlightLease:
         except OSError as exc:
             raise LeaseStateError(
                 f"cannot create lease dir {self._dir}: {exc}") from exc
+
+    @contextlib.contextmanager
+    def _key_lock(self, key: str):
+        """Exclusive inter-process+inter-thread lock for one key.
+
+        Every read-decide-mutate sequence (acquire/renew/release) runs
+        inside this single critical section, which makes the staleness
+        decision and the owner change atomic with respect to all
+        competitors (D-R2/D-R3/D-V23-1).  Locking failures raise
+        :class:`LeaseStateError` — the caller degrades bounded instead of
+        mutating lease state without exclusion.
+        """
+        lock_path = self._lock_path(key)
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            raise LeaseStateError(
+                f"cannot open lease lock {lock_path}: {exc}") from exc
+        try:
+            try:
+                _lock_fd(fd)
+            except OSError as exc:
+                raise LeaseStateError(
+                    f"cannot lock lease lock {lock_path}: {exc}") from exc
+            try:
+                yield
+            finally:
+                try:
+                    _unlock_fd(fd)
+                except OSError:
+                    pass
+        finally:
+            os.close(fd)
 
     def _read_lease_state(self, path: str) -> tuple[LeaseInfo | None, str]:
         """Parse a lease file.  Never raises — reports WHY it was rejected."""
@@ -247,8 +351,10 @@ class SingleFlightLease:
     def _move_aside(self, path: str, tag: str) -> str | None:
         """Atomically move ``path`` out of the way; ``None`` when lost.
 
-        Exactly ONE mover can succeed: a second ``os.replace`` on the same
-        source fails because the source no longer exists (D-R2/D-R3).
+        Only ever called while holding the key lock, so exactly ONE mover
+        can succeed for one staleness decision: a second ``os.replace`` on
+        the same source fails because the source no longer exists
+        (D-R2/D-R3).
         """
         trash = f"{path}.{tag}-{uuid.uuid4().hex[:8]}"
         try:
@@ -265,84 +371,110 @@ class SingleFlightLease:
         holds it (the caller must NOT fill), and raises
         :class:`LeaseStateError` when the lease state itself is unusable
         (the caller degrades bounded instead of guessing).
+
+        The entire read-decide-mutate sequence runs under the stable
+        per-key lock, so the reclaim decision and the owner change are one
+        atomic step with respect to every competitor (D-R2/D-V23-1): a
+        contender can never move a FRESH claim into its trash, and two
+        concurrent reclaimers can never both fill.
         """
         self._ensure_dir()
         path = self._lease_path(key)
-        info, state = self._read_lease_state(path)
-        if state == STATE_MISSING:
+        with self._key_lock(key):
+            info, state = self._read_lease_state(path)
+            if state == STATE_MISSING:
+                return self._try_create(path, key)
+            if state == STATE_OK and info is not None and \
+                    not self._is_stale(info, path):
+                return None                        # live owner: wait, never fill
+            if state == STATE_PARTIAL:
+                self.stats["partial_seen"] += 1
+                if self._file_age_s(path) <= self._partial_grace_s:
+                    return None                    # in-flight claim: HELD (D-R1)
+            # stale / dead owner / abandoned garbage: reclaim atomically.
+            trash = self._move_aside(path, "stale")
+            if trash is None:
+                return None                        # vanished under us
+            self.stats["reclaim"] += 1
+            try:
+                os.unlink(trash)
+            except OSError:
+                pass
             return self._try_create(path, key)
-        if state == STATE_OK and info is not None and \
-                not self._is_stale(info, path):
-            return None                        # live owner: wait, never fill
-        if state == STATE_PARTIAL:
-            self.stats["partial_seen"] += 1
-            if self._file_age_s(path) <= self._partial_grace_s:
-                return None                    # in-flight claim: HELD (D-R1)
-        # stale / dead owner / abandoned garbage: reclaim atomically (D-R2)
-        trash = self._move_aside(path, "stale")
-        if trash is None:
-            return None                        # another reclaimer won
-        self.stats["reclaim"] += 1
-        try:
-            os.unlink(trash)
-        except OSError:
-            pass
-        return self._try_create(path, key)
 
     def renew(self, key: str) -> bool:
         """Extend OUR ownership (heartbeat at fill boundaries, D-R4).
 
         The heartbeat is written to a file named after THIS owner's token,
-        so a renewal can never touch a successor's state — safety by
-        construction.  A fill that keeps renewing stays authoritative; a
-        fill that stops renewing (crash/hang) lets the TTL lapse and the
-        lease is reclaimed by the atomic move-aside sequence.
+        so a renewal can never touch another owner's state — safety by
+        construction.  The renewal runs under the key lock, so it can
+        never interleave with a reclaim decision: either the reclaimer
+        observes the fresh heartbeat (and does not reclaim) or the
+        renewal observes the lost ownership first.  A fill that keeps
+        renewing stays authoritative; a fill that stops renewing
+        (crash/hang) lets the TTL lapse and the lease is reclaimed by the
+        locked move-aside sequence.
 
         Returns ``False`` when the lease is no longer ours — the caller
         must then treat its fill result as unauthorised (never persist it
         over the new owner's entry).
         """
         path = self._lease_path(key)
-        info, state = self._read_lease_state(path)
-        if state != STATE_OK or info is None or info.owner_token != self._token:
-            return False
         try:
-            with open(self._hb_path(path), "w", encoding="utf-8") as handle:
-                handle.write(str(self._clock()))
-        except OSError:
-            return False
-        info, state = self._read_lease_state(path)
-        return state == STATE_OK and info is not None and \
-            info.owner_token == self._token
+            with self._key_lock(key):
+                info, state = self._read_lease_state(path)
+                if state != STATE_OK or info is None or \
+                        info.owner_token != self._token:
+                    return False
+                try:
+                    with open(self._hb_path(path), "w",
+                              encoding="utf-8") as handle:
+                        handle.write(str(self._clock()))
+                except OSError:
+                    return False
+                info, state = self._read_lease_state(path)
+                return state == STATE_OK and info is not None and \
+                    info.owner_token == self._token
+        except LeaseStateError:
+            return False          # fail closed: unauthorised, never guess
 
     def release(self, key: str) -> None:
-        """Release our lease; NEVER touch a lease that changed hands (D-R3)."""
+        """Release our lease; NEVER touch a lease that changed hands (D-R3).
+
+        Under the key lock the token check and the move-aside are one
+        atomic step; the moved-file token verification and the restore
+        remain as defense-in-depth against out-of-band tampering.
+        """
         path = self._lease_path(key)
-        info, state = self._read_lease_state(path)
-        if state != STATE_OK or info is None or info.owner_token != self._token:
-            self._drop_heartbeat(path)
-            return
-        trash = self._move_aside(path, "released")
-        if trash is None:
-            self._drop_heartbeat(path)
-            return                             # already gone / changed hands
-        moved, moved_state = self._read_lease_state(trash)
-        if moved_state != STATE_OK or moved is None or \
-                moved.owner_token != self._token:
-            # We moved somebody ELSE'S lease (it changed hands in the
-            # window between the token check and the move).  Put it back
-            # and count the incident — a stale owner must never delete the
-            # new owner's lease (D-R3).
-            self.stats["release_race"] += 1
-            self._drop_heartbeat(path)
-            self._restore(trash, path)
-            return
-        self.stats["release"] += 1
-        self._drop_heartbeat(path)
         try:
-            os.unlink(trash)
-        except OSError:
-            pass
+            with self._key_lock(key):
+                info, state = self._read_lease_state(path)
+                if state != STATE_OK or info is None or \
+                        info.owner_token != self._token:
+                    self._drop_heartbeat(path)
+                    return
+                trash = self._move_aside(path, "released")
+                if trash is None:
+                    self._drop_heartbeat(path)
+                    return                             # already gone
+                moved, moved_state = self._read_lease_state(trash)
+                if moved_state != STATE_OK or moved is None or \
+                        moved.owner_token != self._token:
+                    # We moved somebody ELSE'S lease (out-of-band change).
+                    # Put it back and count the incident — a stale owner
+                    # must never delete the new owner's lease (D-R3).
+                    self.stats["release_race"] += 1
+                    self._drop_heartbeat(path)
+                    self._restore(trash, path)
+                    return
+                self.stats["release"] += 1
+                self._drop_heartbeat(path)
+                try:
+                    os.unlink(trash)
+                except OSError:
+                    pass
+        except LeaseStateError:
+            self._drop_heartbeat(path)
 
     def _drop_heartbeat(self, path: str) -> None:
         """Remove OUR OWN heartbeat file (unique name — always safe)."""
