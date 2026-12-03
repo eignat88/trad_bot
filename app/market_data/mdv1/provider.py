@@ -767,19 +767,41 @@ class MarketDataCacheV1:
         return entry
 
     def _persist(self, key: str, entry: dict[str, Any], fill_reason: str) -> bool:
-        """Write the entry, honouring ownership and state failures (ARCH-02)."""
+        """Write the entry, honouring ownership and state failures (ARCH-02).
+
+        Publication is ownership-FENCED (F02): when the lease provides
+        ``publish_fence``, the ownership re-check and the store write run
+        inside one stable-key critical section — a reclaim can never
+        interleave between the check and the write, so a stale owner can
+        never overwrite its successor's entry.  Lease doubles without the
+        fence keep the historical check-then-write contract.
+        """
+        fence = getattr(self._lease, "publish_fence", None)
         is_owner = getattr(self._lease, "is_owner", None)
+        if fill_reason in ("normal", "lease_recovery") and callable(fence):
+            with fence(key) as owned:
+                if not owned:
+                    return self._reject_lost_ownership(key, entry, fill_reason)
+                return self._write_entry(key, entry, fill_reason)
         if fill_reason in ("normal", "lease_recovery") and callable(is_owner):
             if not is_owner(key):
-                # Ownership was lost during the fill (lease TTL expiry +
-                # reclaim).  A stale owner must NEVER overwrite its
-                # successor's entry — the result is served to this caller
-                # only, and the incident is counted (ARCH-02 D-R4).
-                self.metrics.incr("mdc_lease_lost_total")
-                self.metrics.journal(
-                    "MDC_LEASE_LOST_V1", key=key, reason=fill_reason)
-                entry["ownership_lost"] = True
-                return False
+                return self._reject_lost_ownership(key, entry, fill_reason)
+        return self._write_entry(key, entry, fill_reason)
+
+    def _reject_lost_ownership(
+            self, key: str, entry: dict[str, Any], fill_reason: str) -> bool:
+        # Ownership was lost during the fill (lease TTL expiry + reclaim)
+        # or could not be re-verified.  A stale owner must NEVER overwrite
+        # its successor's entry — the result is served to this caller
+        # only, and the incident is counted (ARCH-02 D-R4).
+        self.metrics.incr("mdc_lease_lost_total")
+        self.metrics.journal(
+            "MDC_LEASE_LOST_V1", key=key, reason=fill_reason)
+        entry["ownership_lost"] = True
+        return False
+
+    def _write_entry(
+            self, key: str, entry: dict[str, Any], fill_reason: str) -> bool:
         try:
             self._store.write(key, entry)
         except (StoreError, OSError) as exc:

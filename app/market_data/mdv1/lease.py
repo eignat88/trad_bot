@@ -1,4 +1,4 @@
-"""MDV1 single-flight lease — cross-process cache-stampede guard (v3).
+"""MDV1 single-flight lease — cross-process cache-stampede guard (v4).
 
 Issue #343 (ADR §"Risk table → stampede").  Exactly ONE process fills a
 cache key at a time; the others either wait for the fill result (they poll
@@ -60,6 +60,49 @@ ranges on Windows, both bound to the open file description of the stable
 lock file.  The mutual exclusion is enforced by the OS kernel, not by
 protocol ordering between peers.
 
+Independent-review hardening (v4, F01–F04):
+
+* **Bounded lock acquisition (F01)** — the key lock is taken with
+  non-blocking attempts under a ``time.monotonic()`` deadline
+  (``lock_timeout_s``, default 1.0s — see the class attribute for the
+  budget rationale).  On expiry every entry point fails CLOSED:
+  ``acquire()`` returns ``None`` (coalesce/busy — never an extra REST
+  request, never a shared-limiter bypass), ``renew()`` returns ``False``,
+  ``release()`` is a no-op, the publish fence reports "not owned".
+  The lock budget always stays below the provider coalescing budget
+  (``mdv1_max_wait_s``) and can never extend a request's latency budget.
+* **Atomic publication (F02)** — :meth:`publish_fence` yields ``True``
+  only while the stable key lock is held and the ownership re-check
+  passes: the provider persists ONLY inside that window, so the check
+  and the cache write are one atomic step and a stale owner can never
+  overwrite its successor's published result.
+* **Lifecycle recovery (F03)** — a killed holder (SIGKILL semantics)
+  releases the OS lock through the kernel; a hung holder only ever costs
+  a bounded wait; crash recovery then proceeds via the normal dead-pid /
+  TTL reclaim path.
+
+Operational / version compatibility (F04):
+
+* ``.lock`` files are STABLE infrastructure: they are never renamed,
+  never deleted and never touched by retention/cleanup (the store sweep
+  only prunes ``entries/*.json``).  Do not add cleanup jobs that remove
+  ``leases/*.lock`` — a deleted lock file splits contenders onto two
+  inodes and silently disables the mutual exclusion.
+* Lock files are created with mode ``0o666`` (subject to the process
+  umask) — the same effective rules as the lease payload files.  ALL
+  consumers of one ``mdv1_state_path`` must share a uid (the state
+  directory was never multi-user writable); run one service user per
+  state directory.
+* Lock-file count is bounded by the number of DISTINCT cache keys (one
+  ``<digest>.lock`` per key, kept forever); key cardinality is bounded
+  by symbols x intervals x modes, so the growth is finite and flat.
+* Mixed-version execution is UNSUPPORTED during rollout: the legacy
+  (pre-v3) lease implementation takes no key lock, so old and new
+  processes running against one state path can still race each other.
+  Rollout/rollback must be atomic per state path; rollback itself is
+  safe — legacy code paths ignore ``.lock`` files entirely and a
+  rollback leaves them behind as inert files.
+
 This module performs no HTTP and knows nothing about Bybit or the limiter.
 """
 from __future__ import annotations
@@ -86,6 +129,17 @@ class LeaseStateError(RuntimeError):
     Distinct from "another owner holds the lease" (``acquire() -> None``):
     a caller that gets this error must NOT conclude that a fill is in
     flight — it must degrade bounded instead.
+    """
+
+
+class _LockTimeout(LeaseStateError):
+    """Internal: the BOUNDED key-lock wait elapsed (F01).
+
+    Distinct from a broken lease state: the lock is simply busy (another
+    live process/thread is inside the critical section).  Every public
+    entry point maps this to a fail-closed result (``acquire() -> None``,
+    ``renew() -> False``, ``release()`` no-op, fence -> ``False``) — the
+    caller NEVER degrades into an extra REST fetch because of it.
     """
 
 
@@ -143,20 +197,15 @@ def _pid_alive(pid: int) -> bool:
 if os.name == "nt":  # pragma: no cover - exercised on Windows
     import msvcrt
 
-    def _lock_fd(fd: int) -> None:
-        # LK_NBLCK + short retry: LK_LOCK's built-in ~1s retry granularity
-        # turns contenders into effectively sequential callers; a ~5ms
-        # wakeup keeps the mutual exclusion tight (flock(2) wakes
-        # immediately on POSIX).
-        while True:
-            try:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                return
-            except OSError as exc:
-                if exc.errno not in (errno.EACCES, errno.EDEADLK):
-                    raise
-                time.sleep(0.005)
+    def _try_lock_fd(fd: int) -> None:
+        """ONE non-blocking exclusive attempt; raises OSError on contention.
+
+        LK_NBLCK + caller-side short retry: LK_LOCK's built-in ~1s retry
+        granularity turns contenders into effectively sequential callers;
+        the caller owns the retry policy (and its monotonic deadline).
+        """
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
 
     def _unlock_fd(fd: int) -> None:
         os.lseek(fd, 0, os.SEEK_SET)
@@ -164,15 +213,36 @@ if os.name == "nt":  # pragma: no cover - exercised on Windows
 else:
     import fcntl
 
-    def _lock_fd(fd: int) -> None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    def _try_lock_fd(fd: int) -> None:
+        """ONE non-blocking exclusive attempt; raises OSError on contention."""
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def _unlock_fd(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+# Contention errnos of the non-blocking attempts above (platform-set).
+_LOCK_BUSY_ERRNOS = frozenset(
+    e for e in (errno.EACCES, errno.EDEADLK, errno.EAGAIN,
+                errno.EWOULDBLOCK) if e is not None)
+
+
 class SingleFlightLease:
     """Per-key cooperative mutual exclusion with TTL + crash recovery."""
+
+    # Bounded key-lock wait (F01).  Class attribute on purpose: the
+    # constructor signature is frozen contract surface (AC10) and this is
+    # a runtime tuning knob, not an identity parameter — override per
+    # instance (``lease.lock_timeout_s = 0.2``) when a tighter budget is
+    # required.  Justification of the 1.0s default: the critical section
+    # holds one small JSON read/write (measured << 10 ms under load, so
+    # the margin is >100x) and kernel locks never outlive their process,
+    # so a wait beyond ~1s means a pathological locker; the default is
+    # also far below the provider coalescing budget (``max_wait_s=30.0``)
+    # and never extends a request's latency budget.  On expiry every
+    # entry point fails CLOSED (busy / not-owner / no-op) — never an
+    # extra REST request, never a bypass of the shared limiter.
+    lock_timeout_s: float = 1.0
 
     def __init__(
         self,
@@ -223,28 +293,44 @@ class SingleFlightLease:
                 f"cannot create lease dir {self._dir}: {exc}") from exc
 
     @contextlib.contextmanager
-    def _key_lock(self, key: str):
-        """Exclusive inter-process+inter-thread lock for one key.
+    def _key_lock(self, key: str, timeout_s: float | None = None):
+        """Bounded exclusive inter-process+inter-thread lock for one key.
 
         Every read-decide-mutate sequence (acquire/renew/release) runs
         inside this single critical section, which makes the staleness
         decision and the owner change atomic with respect to all
-        competitors (D-R2/D-R3/D-V23-1).  Locking failures raise
-        :class:`LeaseStateError` — the caller degrades bounded instead of
-        mutating lease state without exclusion.
+        competitors (D-R2/D-R3/D-V23-1).  The wait is BOUNDED by a
+        ``time.monotonic()`` deadline (F01): non-blocking attempts with a
+        short retry until the deadline, then :class:`_LockTimeout` — the
+        caller maps that to a fail-closed result.  Locking failures other
+        than contention raise :class:`LeaseStateError` — the caller
+        degrades bounded instead of mutating lease state without
+        exclusion.
         """
         lock_path = self._lock_path(key)
+        self._ensure_dir()
         try:
-            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666)
         except OSError as exc:
             raise LeaseStateError(
                 f"cannot open lease lock {lock_path}: {exc}") from exc
+        budget = self.lock_timeout_s if timeout_s is None else float(timeout_s)
+        deadline = time.monotonic() + max(0.0, budget)
         try:
-            try:
-                _lock_fd(fd)
-            except OSError as exc:
-                raise LeaseStateError(
-                    f"cannot lock lease lock {lock_path}: {exc}") from exc
+            while True:
+                try:
+                    _try_lock_fd(fd)
+                    break
+                except OSError as exc:
+                    if exc.errno not in _LOCK_BUSY_ERRNOS:
+                        raise LeaseStateError(
+                            f"cannot lock lease lock {lock_path}: {exc}"
+                        ) from exc
+                    if time.monotonic() >= deadline:
+                        raise _LockTimeout(
+                            f"lease lock {lock_path} not acquired within "
+                            f"{budget:.3f}s") from exc
+                    time.sleep(0.005)
             try:
                 yield
             finally:
@@ -377,30 +463,38 @@ class SingleFlightLease:
         atomic step with respect to every competitor (D-R2/D-V23-1): a
         contender can never move a FRESH claim into its trash, and two
         concurrent reclaimers can never both fill.
+
+        Bounded failure (F01): when the key lock cannot be taken within
+        ``lock_timeout_s``, the result is ``None`` — the same fail-closed
+        answer as "a live owner holds the key" (coalesce / busy, never an
+        extra REST request, never a shared-limiter bypass).
         """
         self._ensure_dir()
         path = self._lease_path(key)
-        with self._key_lock(key):
-            info, state = self._read_lease_state(path)
-            if state == STATE_MISSING:
+        try:
+            with self._key_lock(key):
+                info, state = self._read_lease_state(path)
+                if state == STATE_MISSING:
+                    return self._try_create(path, key)
+                if state == STATE_OK and info is not None and \
+                        not self._is_stale(info, path):
+                    return None                        # live owner: wait, never fill
+                if state == STATE_PARTIAL:
+                    self.stats["partial_seen"] += 1
+                    if self._file_age_s(path) <= self._partial_grace_s:
+                        return None                    # in-flight claim: HELD (D-R1)
+                # stale / dead owner / abandoned garbage: reclaim atomically.
+                trash = self._move_aside(path, "stale")
+                if trash is None:
+                    return None                        # vanished under us
+                self.stats["reclaim"] += 1
+                try:
+                    os.unlink(trash)
+                except OSError:
+                    pass
                 return self._try_create(path, key)
-            if state == STATE_OK and info is not None and \
-                    not self._is_stale(info, path):
-                return None                        # live owner: wait, never fill
-            if state == STATE_PARTIAL:
-                self.stats["partial_seen"] += 1
-                if self._file_age_s(path) <= self._partial_grace_s:
-                    return None                    # in-flight claim: HELD (D-R1)
-            # stale / dead owner / abandoned garbage: reclaim atomically.
-            trash = self._move_aside(path, "stale")
-            if trash is None:
-                return None                        # vanished under us
-            self.stats["reclaim"] += 1
-            try:
-                os.unlink(trash)
-            except OSError:
-                pass
-            return self._try_create(path, key)
+        except _LockTimeout:
+            return None            # bounded busy: fail closed, no REST
 
     def renew(self, key: str) -> bool:
         """Extend OUR ownership (heartbeat at fill boundaries, D-R4).
@@ -513,6 +607,38 @@ class SingleFlightLease:
     def is_owner(self, key: str) -> bool:
         info = self._read_lease(self._lease_path(key))
         return info is not None and info.owner_token == self._token
+
+    @contextlib.contextmanager
+    def publish_fence(self, key: str):
+        """Ownership-FENCED publication window (F02).
+
+        Yields ``True`` only when this instance is the owner at the moment
+        the window opens AND the stable key lock is held for the WHOLE
+        window: the caller may persist its result only inside a
+        ``with self.publish_fence(key) as owned:`` block.  A reclaim can
+        never interleave — every reclaimer must take the same key lock
+        before it can move the lease — so the ownership decision and the
+        cache write form one atomic step.  A stale owner therefore can
+        NEVER overwrite its successor's published result.
+
+        Yields ``False`` when the ownership is not ours, or when the lock
+        could not be taken within ``lock_timeout_s`` (bounded, F01): the
+        caller must then skip publication (fail closed) — the fetched
+        data is still served to the current caller only.
+        """
+        try:
+            ctx = self._key_lock(key)
+            ctx.__enter__()
+        except LeaseStateError:
+            yield False
+            return
+        try:
+            yield self.is_owner(key)
+        finally:
+            try:
+                ctx.__exit__(None, None, None)
+            except Exception:  # pragma: no cover - unlock is best-effort
+                pass
 
     @property
     def token(self) -> str:
