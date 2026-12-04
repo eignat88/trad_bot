@@ -149,6 +149,16 @@ STATE_OK = "ok"                # parsed lease record
 STATE_PARTIAL = "partial"      # unreadable / half-written / foreign JSON
 STATE_CORRUPT = "corrupt"      # not JSON at all
 
+# Bounded lock namespace (PR #350, Codex P2): key locks are HASH
+# STRIPES over a FIXED set of stable files — one ``s-NN.lock`` per
+# stripe — instead of one permanent lock file per key.  Historical
+# range requests are unbounded in key cardinality, so a per-key lock
+# namespace created unbounded inodes; a striped namespace is bounded by
+# ``LOCK_STRIPES`` files no matter how many keys ever appear.
+LOCK_STRIPES = 64
+LOCK_SCHEME_NAME = "LOCK_SCHEME"
+LOCK_SCHEME_STRIPED_V1 = "mdv1-lock-stripe-v1"
+
 # Ownership OUTCOME classes (unified state machine, Issue #331):
 # a bookkeeping record may be dropped ONLY for _OUTCOME_RELEASED or
 # _OUTCOME_LOST; _OUTCOME_INDETERMINATE never authorises a mutation.
@@ -326,14 +336,118 @@ class SingleFlightLease:
         return os.path.join(self._dir, f"{self._key_digest(key)}.lease")
 
     def _lock_path(self, key: str) -> str:
-        """STABLE per-key lock file — never renamed, never deleted.
+        """STABLE stripe lock file — fixed namespace (PR #350).
 
-        The advisory lock binds to this file's open file description, so
-        the file identity must survive for the lifetime of the key; a
-        replaced lock file would split contenders onto two inodes and
-        silently disable the mutual exclusion.
+        Keys are hashed into a FIXED number of stripes (``LOCK_STRIPES``):
+        every key of one stripe shares that stripe's stable lock file, so
+        the number of lock files is bounded by a constant no matter how
+        many distinct keys ever appear (bounded namespace), while mutual
+        exclusion per key is fully preserved — the SAME key always maps to
+        the SAME stripe, so two contenders on one key can never hold the
+        critical section together.  Different keys in one stripe merely
+        serialize their short critical sections; their lease lifetimes are
+        independent.
+
+        The stripe file is created on first use and is never renamed and
+        never deleted: the advisory lock binds to this file's open file
+        description, so the file identity must survive for the lifetime of
+        the state directory — a replaced lock file would split contenders
+        onto two inodes and silently disable the mutual exclusion.
         """
-        return os.path.join(self._dir, f"{self._key_digest(key)}.lock")
+        stripe = int(self._key_digest(key)[:8], 16) % LOCK_STRIPES
+        return os.path.join(self._dir, f"s-{stripe:02d}.lock")
+
+    @staticmethod
+    def _is_legacy_lock_name(name: str) -> bool:
+        """Old per-key scheme: ``<sha256(key)[:32]>.lock`` (pre PR #350)."""
+        stem = name[:-5] if name.endswith(".lock") else ""
+        return len(stem) == 32 and all(
+            c in "0123456789abcdef" for c in stem)
+
+    def _lock_scheme_guard(self) -> None:
+        """Enforce ONE lock algorithm per state directory (transition).
+
+        The old per-key algorithm (``<sha256>.lock``) and the striped one
+        lock DIFFERENT files, so mixing them in one state directory would
+        silently disable mutual exclusion.  The striped scheme is
+        therefore entered only via the ``LOCK_SCHEME`` marker, and any
+        visible legacy lock file is refused FAIL-CLOSED — both on an
+        unmarked directory (pre-migration) and on a marked one (an
+        uncoordinated old process just ran).  Coordinated transition:
+        stop all old-version processes using the directory, remove the
+        legacy ``<sha256>.lock`` files (safe: nothing holds them), then
+        run the striped code — it stamps the marker on first use.
+
+        Fail-closed on any I/O error, exactly like the lock itself.
+        """
+        marker = os.path.join(self._dir, LOCK_SCHEME_NAME)
+        try:
+            entries = os.listdir(self._dir)
+        except OSError as exc:
+            raise LeaseStateError(
+                f"cannot list lease dir {self._dir}: {exc}") from exc
+        legacy = next(
+            (n for n in entries if self._is_legacy_lock_name(n)), None)
+        try:
+            with open(marker, "r", encoding="utf-8") as handle:
+                content = handle.read().strip()
+        except FileNotFoundError:
+            content = None
+        except OSError as exc:
+            raise LeaseStateError(
+                f"cannot read lock scheme marker {marker}: {exc}") from exc
+        if content is not None and content != LOCK_SCHEME_STRIPED_V1:
+            raise LeaseStateError(
+                f"unknown lock scheme {content!r} in {self._dir}")
+        if legacy is not None:
+            raise LeaseStateError(
+                f"legacy per-key lock file {legacy!r} present in "
+                f"{self._dir}: old and new lock algorithms cannot share a "
+                "state directory (coordinated transition required: stop "
+                "old processes, remove legacy <sha256>.lock files, then "
+                "run the striped code)")
+        if content is None:
+            self._stamp_scheme_marker(marker)
+
+    @staticmethod
+    def _stamp_scheme_marker(marker: str) -> None:
+        """Publish the scheme marker ATOMICALLY (staged temp + replace).
+
+        A bare ``O_CREAT|O_EXCL`` create would expose a BRIEF EMPTY
+        marker to concurrent readers (empirically observed: 3 windows in
+        200 barrier-synchronized trials), fail-closing them with
+        "unknown lock scheme"; a crash between create and write would
+        poison the directory with a permanently empty marker.  Staging
+        the content in a temp file and ``os.replace``-ing it into place
+        is atomic: readers see the marker absent or COMPLETE, never
+        half-written, and a crashed bootstrap only leaves a stray
+        ``.tmp`` file.  Concurrent bootstraps replace with identical
+        content; a replace blocked by a transient reader (Windows) is
+        retried within a tiny bound, then fail-closed.
+        """
+        payload = (LOCK_SCHEME_STRIPED_V1 + "\n").encode("utf-8")
+        tmp = f"{marker}.tmp-{os.getpid()}-{time.time_ns()}"
+        try:
+            with open(tmp, "wb") as handle:
+                handle.write(payload)
+        except OSError as exc:
+            raise LeaseStateError(
+                f"cannot stage lock scheme marker {marker}: {exc}") from exc
+        try:
+            for _attempt in range(20):
+                try:
+                    os.replace(tmp, marker)     # atomic publish
+                    return
+                except PermissionError:
+                    time.sleep(0.005)   # a concurrent reader holds it open
+            raise LeaseStateError(
+                f"cannot publish lock scheme marker {marker}: replace "
+                "kept failing")
+        finally:
+            try:
+                os.unlink(tmp)                  # no-op after a good replace
+            except OSError:
+                pass
 
     def _ensure_dir(self) -> None:
         try:
@@ -359,6 +473,7 @@ class SingleFlightLease:
         """
         lock_path = self._lock_path(key)
         self._ensure_dir()
+        self._lock_scheme_guard()     # one algorithm per dir (PR #350)
         try:
             fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666)
         except OSError as exc:
