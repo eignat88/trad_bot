@@ -482,11 +482,34 @@ class SingleFlightLease:
 
         Never touches another generation's entry: only an exact token
         match removes the record, so a stale generation's teardown can
-        not erase its successor's identity.
+        not erase its successor's identity.  Callers must invoke this
+        ONLY for a CONFIRMED outcome (released / already gone / claim
+        superseded) — an indeterminate failure keeps its record so the
+        documented retry can still address the generation (MK-S04).
         """
         with self._owned_lock:
             if self._owned.get(key) == owner_token:
                 del self._owned[key]
+
+    def _prune_owned(self) -> None:
+        """Bound the ownership bookkeeping (RF08).
+
+        Drops every record whose generation needs no management any
+        more: the lease file is gone, superseded by another generation,
+        or expired (stale).  Runs before every claim — the only place
+        new records are created — so the map can never exceed "keys with
+        a LIVE claim of this instance" plus "keys claimed since the last
+        sweep"; a fill in flight is unaffected because publication is
+        fenced by the file token, not by this map.
+        """
+        with self._owned_lock:
+            items = list(self._owned.items())
+        for key, token in items:
+            path = self._lease_path(key)
+            info = self._read_lease(path)
+            if info is None or info.owner_token != token or \
+                    self._is_stale(info, path):
+                self._forget(key, token)
 
     @staticmethod
     def _hb_path_for(path: str, owner_token: str) -> str:
@@ -538,6 +561,7 @@ class SingleFlightLease:
         ``timeout_s=0`` is a single non-blocking attempt (no waiting at
         all); the result semantics are identical to :meth:`acquire`.
         """
+        self._prune_owned()        # bounded ownership bookkeeping (RF08)
         return self._acquire_locked(key, max(0.0, float(timeout_s)))
 
     def _acquire_locked(
@@ -613,6 +637,10 @@ class SingleFlightLease:
                 info, state = self._read_lease_state(path)
                 if state != STATE_OK or info is None or \
                         info.owner_token != owner_token:
+                    # CONFIRMED: this generation no longer exists — its
+                    # bookkeeping is dropped (bounded, RF08); the current
+                    # generation's record (if any) is never touched.
+                    self._forget(key, owner_token)
                     return False
                 try:
                     with open(self._hb_path_for(path, owner_token), "w",
@@ -647,43 +675,74 @@ class SingleFlightLease:
         When the lease is no longer the caller's generation, NOTHING of
         the new generation is touched (D-R3): only the caller's own
         heartbeat file is cleaned up.  This is what keeps a stale fill's
-        teardown from deleting its successor's live lease.  The caller's
-        ownership bookkeeping is dropped on every outcome (F03-MK) — a
-        stale generation's teardown never erases its successor's record.
+        teardown from deleting its successor's live lease.
+
+        Outcome classes (MK-S04): the ownership bookkeeping is dropped
+        ONLY on a CONFIRMED outcome — released, already gone, or the
+        claim superseded.  An INDETERMINATE outcome (key lock
+        unavailable, lease state unverifiable, move not completed while
+        the lease is still in place) keeps the record and touches
+        nothing at all: the caller may safely RETRY ``release`` later
+        (RF01..RF03, RF09) and a lapsed record is swept by
+        :meth:`_prune_owned` (RF08).
         """
         path = self._lease_path(key)
         try:
-            try:
-                with self._key_lock(key):
-                    info, state = self._read_lease_state(path)
-                    if state != STATE_OK or info is None or \
-                            info.owner_token != owner_token:
-                        self._drop_heartbeat_for(path, owner_token)
+            with self._key_lock(key):
+                info, state = self._read_lease_state(path)
+                if state == STATE_MISSING:
+                    # CONFIRMED: the generation is already gone.
+                    self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)
+                    return
+                if state != STATE_OK or info is None:
+                    # INDETERMINATE (PARTIAL/CORRUPT): the ownership
+                    # cannot be verified — keep everything for a retry.
+                    return
+                if info.owner_token != owner_token:
+                    # CONFIRMED: the claim is superseded.  Drop only OUR
+                    # generation's heartbeat and record — the successor's
+                    # lease is never touched (RF04).
+                    self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)
+                    return
+                trash = self._move_aside(path, "released")
+                if trash is None:
+                    if os.path.exists(path):
+                        # INDETERMINATE: the move failed but OUR lease is
+                        # still in place — keep the record for a retry.
                         return
-                    trash = self._move_aside(path, "released")
-                    if trash is None:
-                        self._drop_heartbeat_for(path, owner_token)
-                        return                             # already gone
-                    moved, moved_state = self._read_lease_state(trash)
-                    if moved_state != STATE_OK or moved is None or \
-                            moved.owner_token != owner_token:
-                        # We moved somebody ELSE'S lease (out-of-band change).
-                        # Put it back and count the incident — a stale owner
-                        # must never delete the new owner's lease (D-R3).
-                        self.stats["release_race"] += 1
-                        self._drop_heartbeat_for(path, owner_token)
-                        self._restore(trash, path)
-                        return
+                    self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)      # vanished
+                    return
+                moved, moved_state = self._read_lease_state(trash)
+                if moved_state == STATE_OK and moved is not None and \
+                        moved.owner_token == owner_token:
                     self.stats["release"] += 1
                     self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)      # released (RF07)
                     try:
                         os.unlink(trash)
                     except OSError:
                         pass
-            except LeaseStateError:
-                self._drop_heartbeat_for(path, owner_token)
-        finally:
-            self._forget(key, owner_token)
+                    return
+                # Out-of-band tampering between the read and the move:
+                # put the file back and never delete it (D-R3).
+                self.stats["release_race"] += 1
+                self._restore(trash, path)
+                if moved_state == STATE_OK and moved is not None:
+                    # the restored file belongs to ANOTHER generation:
+                    # our claim is confirmed gone (RF04)
+                    self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)
+                # else: unverifiable — keep the record for a retry (RF09)
+        except LeaseStateError:
+            # INDETERMINATE (MK-S04): the key lock could not be taken (or
+            # the state machinery failed) — the release did NOT happen.
+            # Keep the bookkeeping so a retry can still address THIS
+            # generation, and touch nothing: dropping the heartbeat here
+            # would silently age our own live lease.
+            pass
 
     def _drop_heartbeat_for(self, path: str, owner_token: str) -> None:
         """Remove one GENERATION's heartbeat file (unique name — always safe)."""
