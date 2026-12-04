@@ -97,9 +97,15 @@ Residual-safety hardening (v5, Issue #331 follow-up):
   generation-scoped operations — :meth:`publish_fence` (``owner_token=``),
   :meth:`renew_owned`, :meth:`release_owned` — so a fill that outlived a
   reclaim can neither publish through, renew, nor release its
-  successor's lease.  Plain :meth:`renew` / :meth:`release` keep their
-  frozen signatures and always refer to the instance's CURRENT
-  generation.
+  successor's lease.
+* **Per-key ownership bookkeeping (F03-MK)** — one instance fills MANY
+  keys concurrently (production topology), so the current generation of
+  EVERY key is tracked independently: plain :meth:`renew` /
+  :meth:`release` / :meth:`is_owner` / legacy :meth:`publish_fence`
+  always address THAT key's own claim, never "the last claim made".
+  The bookkeeping map is thread-safe and drained on release — at most
+  one entry per concurrently held key.  Public signatures and the
+  persisted schema stay frozen.
 
 Operational / version compatibility (F04):
 
@@ -131,6 +137,7 @@ import contextlib
 import errno
 import json
 import os
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -276,6 +283,17 @@ class SingleFlightLease:
         self._ttl_s = float(ttl_s)
         self._clock = clock
         self._token = f"{os.getpid()}-{uuid.uuid4().hex}"
+        # PER-KEY ownership bookkeeping (F03-MK): one instance fills MANY
+        # keys concurrently (production topology: one lease per cache), so
+        # the current generation identity of EVERY key is tracked
+        # independently.  The map holds at most one entry per key this
+        # instance currently claims and is drained by ``release_owned`` —
+        # it can never grow beyond the set of concurrently held claims.
+        # ``self._token`` stays the identity of the MOST RECENT claim
+        # (diagnostics / ``token``); it must never be used to address a
+        # SPECIFIC key.
+        self._owned: dict[str, str] = {}
+        self._owned_lock = threading.Lock()
         # A half-written lease file is treated as HELD for this long
         # (D-R1).  It only has to cover the instant between the atomic
         # claim and its single payload write: 1..2 seconds, bounded — a
@@ -446,20 +464,29 @@ class SingleFlightLease:
             os.write(fd, self._payload(key, token))  # single write
         finally:
             os.close(fd)
-        self._token = token                   # identity of THIS generation
+        with self._owned_lock:
+            self._token = token               # most recent claim identity
+            self._owned[key] = token          # THIS key's generation
         self.stats["claim"] += 1
         return LeaseInfo(
             key=key, owner_pid=os.getpid(), owner_token=token,
             acquired_at=self._clock(), ttl_s=self._ttl_s)
 
-    def _hb_path(self, path: str) -> str:
-        """Per-owner heartbeat file (D-R4).
+    def _claim_token(self, key: str) -> str | None:
+        """Identity of THIS key's current claim by this instance (F03-MK)."""
+        with self._owned_lock:
+            return self._owned.get(key)
 
-        The heartbeat lives under a name that is UNIQUE to this owner's
-        token, so writing it can never touch another owner's state — the
-        renewal is safe by construction (no compare-and-swap needed).
+    def _forget(self, key: str, owner_token: str) -> None:
+        """Drop the bookkeeping of ONE generation once it is torn down.
+
+        Never touches another generation's entry: only an exact token
+        match removes the record, so a stale generation's teardown can
+        not erase its successor's identity.
         """
-        return self._hb_path_for(path, self._token)
+        with self._owned_lock:
+            if self._owned.get(key) == owner_token:
+                del self._owned[key]
 
     @staticmethod
     def _hb_path_for(path: str, owner_token: str) -> str:
@@ -556,9 +583,13 @@ class SingleFlightLease:
 
         Returns ``False`` when the lease is no longer ours — the caller
         must then treat its fill result as unauthorised (never persist it
-        over the new owner's entry).
+        over the new owner's entry).  ``renew`` targets THIS key's own
+        current generation (F03-MK): holding other keys never changes it.
         """
-        return self.renew_owned(key, self._token)
+        token = self._claim_token(key)
+        if token is None:
+            return False                      # this key is not ours at all
+        return self.renew_owned(key, token)
 
     def renew_owned(self, key: str, owner_token: str) -> bool:
         """Heartbeat for ONE specific ownership generation (F02-B).
@@ -603,8 +634,12 @@ class SingleFlightLease:
         token check and the move-aside are one atomic step; the
         moved-file token verification and the restore remain as
         defense-in-depth against out-of-band tampering (D-R3).
+        ``release`` targets THIS key's own current generation (F03-MK):
+        releasing one key can never touch the others.
         """
-        self.release_owned(key, self._token)
+        token = self._claim_token(key)
+        if token is not None:
+            self.release_owned(key, token)
 
     def release_owned(self, key: str, owner_token: str) -> None:
         """Release ONE specific ownership generation (F02-B).
@@ -612,38 +647,43 @@ class SingleFlightLease:
         When the lease is no longer the caller's generation, NOTHING of
         the new generation is touched (D-R3): only the caller's own
         heartbeat file is cleaned up.  This is what keeps a stale fill's
-        teardown from deleting its successor's live lease.
+        teardown from deleting its successor's live lease.  The caller's
+        ownership bookkeeping is dropped on every outcome (F03-MK) — a
+        stale generation's teardown never erases its successor's record.
         """
         path = self._lease_path(key)
         try:
-            with self._key_lock(key):
-                info, state = self._read_lease_state(path)
-                if state != STATE_OK or info is None or \
-                        info.owner_token != owner_token:
+            try:
+                with self._key_lock(key):
+                    info, state = self._read_lease_state(path)
+                    if state != STATE_OK or info is None or \
+                            info.owner_token != owner_token:
+                        self._drop_heartbeat_for(path, owner_token)
+                        return
+                    trash = self._move_aside(path, "released")
+                    if trash is None:
+                        self._drop_heartbeat_for(path, owner_token)
+                        return                             # already gone
+                    moved, moved_state = self._read_lease_state(trash)
+                    if moved_state != STATE_OK or moved is None or \
+                            moved.owner_token != owner_token:
+                        # We moved somebody ELSE'S lease (out-of-band change).
+                        # Put it back and count the incident — a stale owner
+                        # must never delete the new owner's lease (D-R3).
+                        self.stats["release_race"] += 1
+                        self._drop_heartbeat_for(path, owner_token)
+                        self._restore(trash, path)
+                        return
+                    self.stats["release"] += 1
                     self._drop_heartbeat_for(path, owner_token)
-                    return
-                trash = self._move_aside(path, "released")
-                if trash is None:
-                    self._drop_heartbeat_for(path, owner_token)
-                    return                             # already gone
-                moved, moved_state = self._read_lease_state(trash)
-                if moved_state != STATE_OK or moved is None or \
-                        moved.owner_token != owner_token:
-                    # We moved somebody ELSE'S lease (out-of-band change).
-                    # Put it back and count the incident — a stale owner
-                    # must never delete the new owner's lease (D-R3).
-                    self.stats["release_race"] += 1
-                    self._drop_heartbeat_for(path, owner_token)
-                    self._restore(trash, path)
-                    return
-                self.stats["release"] += 1
+                    try:
+                        os.unlink(trash)
+                    except OSError:
+                        pass
+            except LeaseStateError:
                 self._drop_heartbeat_for(path, owner_token)
-                try:
-                    os.unlink(trash)
-                except OSError:
-                    pass
-        except LeaseStateError:
-            self._drop_heartbeat_for(path, owner_token)
+        finally:
+            self._forget(key, owner_token)
 
     def _drop_heartbeat_for(self, path: str, owner_token: str) -> None:
         """Remove one GENERATION's heartbeat file (unique name — always safe)."""
@@ -680,8 +720,18 @@ class SingleFlightLease:
         return info
 
     def is_owner(self, key: str) -> bool:
+        """Do WE currently own THIS key (its own generation, F03-MK)?
+
+        The check is PER-KEY: holding or claiming other keys never
+        changes the answer for ``key``.  The identity is the one captured
+        by this key's own ``acquire``; generation-scoped callers should
+        prefer ``publish_fence(key, owner_token=...)``.
+        """
+        token = self._claim_token(key)
+        if token is None:
+            return False                      # this key is not ours at all
         info = self._read_lease(self._lease_path(key))
-        return info is not None and info.owner_token == self._token
+        return info is not None and info.owner_token == token
 
     @contextlib.contextmanager
     def publish_fence(self, key: str, owner_token: str | None = None):
@@ -701,8 +751,8 @@ class SingleFlightLease:
         then yields ``True`` only for THAT ownership generation, so a
         fill that survived a reclaim by the very same instance can never
         publish through the new generation's identity.  Without
-        ``owner_token`` the fence checks the instance's CURRENT
-        generation (legacy semantics).
+        ``owner_token`` the fence checks THIS key's CURRENT generation
+        (legacy semantics — per-key, F03-MK).
 
         Yields ``False`` when the ownership is not ours, or when the lock
         could not be taken within ``lock_timeout_s`` (bounded, F01): the
@@ -729,12 +779,13 @@ class SingleFlightLease:
 
     @property
     def token(self) -> str:
-        """Ownership token of this instance's CURRENT generation.
+        """Ownership token of this instance's MOST RECENT claim.
 
         The token is minted fresh at every successful claim (F02-B): two
-        ownership generations of the same instance never share an
-        identity.  Callers that span a fill must capture the token from
-        the :class:`LeaseInfo` returned by :meth:`acquire` and pass it to
-        the generation-scoped operations.
+        ownership generations never share an identity.  This property
+        reflects the LAST claim of this instance across ALL keys — it is
+        diagnostics only; to address a SPECIFIC key use the
+        :class:`LeaseInfo` returned by that key's :meth:`acquire`
+        (or :meth:`is_owner` / the generation-scoped operations).
         """
         return self._token
