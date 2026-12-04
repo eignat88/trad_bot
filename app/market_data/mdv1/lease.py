@@ -149,6 +149,14 @@ STATE_OK = "ok"                # parsed lease record
 STATE_PARTIAL = "partial"      # unreadable / half-written / foreign JSON
 STATE_CORRUPT = "corrupt"      # not JSON at all
 
+# Ownership OUTCOME classes (unified state machine, Issue #331):
+# a bookkeeping record may be dropped ONLY for _OUTCOME_RELEASED or
+# _OUTCOME_LOST; _OUTCOME_INDETERMINATE never authorises a mutation.
+_OUTCOME_OWNED = "confirmed_owned"
+_OUTCOME_RELEASED = "confirmed_released"
+_OUTCOME_LOST = "confirmed_lost"
+_OUTCOME_INDETERMINATE = "indeterminate"
+
 
 class LeaseStateError(RuntimeError):
     """The lease state (directory / files) is unusable.
@@ -293,6 +301,10 @@ class SingleFlightLease:
         # (diagnostics / ``token``); it must never be used to address a
         # SPECIFIC key.
         self._owned: dict[str, str] = {}
+        # Expiry bound per record (in-memory, refreshed on every
+        # CONFIRMED_OWNED outcome).  The sweep uses it to skip LIVE
+        # records WITHOUT any file I/O — see :meth:`_prune_owned`.
+        self._owned_exp: dict[str, float] = {}
         self._owned_lock = threading.Lock()
         # A half-written lease file is treated as HELD for this long
         # (D-R1).  It only has to cover the instant between the atomic
@@ -467,6 +479,7 @@ class SingleFlightLease:
         with self._owned_lock:
             self._token = token               # most recent claim identity
             self._owned[key] = token          # THIS key's generation
+            self._owned_exp[key] = self._clock() + self._ttl_s
         self.stats["claim"] += 1
         return LeaseInfo(
             key=key, owner_pid=os.getpid(), owner_token=token,
@@ -486,30 +499,118 @@ class SingleFlightLease:
         ONLY for a CONFIRMED outcome (released / already gone / claim
         superseded) — an indeterminate failure keeps its record so the
         documented retry can still address the generation (MK-S04).
+        By construction every caller holds the key lock of ``key``, so
+        the check-and-drop is atomic with respect to renew/release.
         """
         with self._owned_lock:
             if self._owned.get(key) == owner_token:
                 del self._owned[key]
+                self._owned_exp.pop(key, None)
 
-    def _prune_owned(self) -> None:
-        """Bound the ownership bookkeeping (RF08).
+    # -- ownership state machine (Issue #331 hardening) ---------------
+    #
+    #           +------------------- CONFIRMED_OWNED ------------------+
+    #           |                     (token match)                    |
+    #           v                                                      |
+    #     [ lease state read ] -- MISSING --> CONFIRMED_RELEASED        |
+    #           |                   (generation gone: drop record)     |
+    #           |                                                      |
+    #           |------- PARTIAL / CORRUPT --> INDETERMINATE           |
+    #           |              (never drop: retry / later confirm)     |
+    #           |                                                      |
+    #           |------- OK + token mismatch --> CONFIRMED_LOST        |
+    #                          (superseded: drop ONLY our record)      |
+    #                                                                |
+    #     CONFIRMED_OWNED + TTL lapsed (hb checked under key lock) ----+
+    #                          -> record dropped by the sweep         |
+    #                          -> a concurrent renew RE-REGISTERS     |
+    @staticmethod
+    def _classify(state: str, info: "LeaseInfo | None",
+                  owner_token: str) -> str:
+        """Map a lease-state read onto the ownership outcome machine."""
+        if state == STATE_MISSING:
+            return _OUTCOME_RELEASED          # the generation is gone
+        if state != STATE_OK or info is None:
+            return _OUTCOME_INDETERMINATE     # PARTIAL/CORRUPT: unverifiable
+        if info.owner_token != owner_token:
+            return _OUTCOME_LOST              # superseded by another gen
+        return _OUTCOME_OWNED
 
-        Drops every record whose generation needs no management any
-        more: the lease file is gone, superseded by another generation,
-        or expired (stale).  Runs before every claim — the only place
-        new records are created — so the map can never exceed "keys with
-        a LIVE claim of this instance" plus "keys claimed since the last
-        sweep"; a fill in flight is unaffected because publication is
-        fenced by the file token, not by this map.
+    def _re_register(self, key: str, owner_token: str) -> None:
+        """Refresh the bookkeeping of a CONFIRMED_OWNED generation.
+
+        A successful renew PROVES the generation alive — re-registering
+        closes the TOCTOU window against a concurrent sweep: either the
+        sweep observes the fresh heartbeat first (and keeps the record)
+        or the renew restores it afterwards.  Runs under the key lock,
+        and never overwrites a DIFFERENT generation's record (exact
+        token guard, symmetric with :meth:`_forget`).
         """
         with self._owned_lock:
-            items = list(self._owned.items())
-        for key, token in items:
-            path = self._lease_path(key)
-            info = self._read_lease(path)
-            if info is None or info.owner_token != token or \
-                    self._is_stale(info, path):
-                self._forget(key, token)
+            if self._owned.get(key) in (None, owner_token):
+                self._owned[key] = owner_token
+                self._owned_exp[key] = self._clock() + self._ttl_s
+
+    def _confirm_and_drop(self, key: str, owner_token: str) -> None:
+        """Atomically confirm a sweep candidate and drop it if proven.
+
+        Runs the check-and-drop inside ONE critical section of the key
+        lock (non-blocking: ``timeout_s=0`` — a busy key is simply
+        skipped and kept for the next sweep, never waited on).  The
+        record is dropped ONLY for a CONFIRMED outcome; a lapsed TTL is
+        additionally verified against the heartbeat BEFORE anything is
+        dropped (and a concurrent renew re-registers — see
+        :meth:`_re_register`).
+        """
+        path = self._lease_path(key)
+        try:
+            with self._key_lock(key, timeout_s=0):
+                info, state = self._read_lease_state(path)
+                outcome = self._classify(state, info, owner_token)
+                if outcome in (_OUTCOME_RELEASED, _OUTCOME_LOST):
+                    self._forget(key, owner_token)
+                    return
+                if outcome == _OUTCOME_OWNED and \
+                        self._is_stale(info, path):
+                    # TTL lapsed: heartbeat is checked HERE, under the
+                    # key lock — a concurrent renew is serialized with
+                    # this decision (either it refreshed the heartbeat
+                    # already, or it re-registers after us).
+                    self._drop_heartbeat_for(path, owner_token)
+                    self._forget(key, owner_token)
+                    return
+                if outcome == _OUTCOME_OWNED:
+                    # verified LIVE: refresh the expiry bound so the
+                    # next sweep skips this record without file I/O
+                    self._re_register(key, owner_token)
+                # CONFIRMED_OWNED and live, or INDETERMINATE: keep.
+        except LeaseStateError:
+            pass                    # lock busy: keep, retry next sweep
+
+    def _prune_owned(self, deadline: float) -> None:
+        """Bound the ownership bookkeeping (RF08 / OS11 / OS12).
+
+        Called before every claim — the only place new records are
+        created — so the map can never exceed "keys with a LIVE claim of
+        this instance" plus "keys claimed since the last sweep".
+
+        Cost model: O(K) in-memory comparisons for K records and ZERO
+        file operations for live ones (the ``_owned_exp`` pre-filter),
+        plus one non-blocking key-lock section and one lease read per
+        LAPSED candidate.  The sweep stops at ``deadline`` (the caller's
+        monotonic F01 wait budget) so it can never overrun it: a busy or
+        unfished candidate is kept and retried on a later sweep.
+        """
+        now = self._clock()
+        with self._owned_lock:
+            items = [(k, t, self._owned_exp.get(k, 0.0))
+                     for k, t in self._owned.items()]
+        for key, token, expires_at in items:
+            if time.monotonic() >= deadline:
+                return                # F01: never overrun the wait budget
+            if now < expires_at:
+                continue              # LIVE: no file I/O at all
+            self._confirm_and_drop(key, token)
 
     @staticmethod
     def _hb_path_for(path: str, owner_token: str) -> str:
@@ -561,8 +662,14 @@ class SingleFlightLease:
         ``timeout_s=0`` is a single non-blocking attempt (no waiting at
         all); the result semantics are identical to :meth:`acquire`.
         """
-        self._prune_owned()        # bounded ownership bookkeeping (RF08)
-        return self._acquire_locked(key, max(0.0, float(timeout_s)))
+        # ONE monotonic wait budget covers the sweep AND the lock wait
+        # (F01 / OS12): the sweep may spend part of it, the lock gets
+        # only what is left.
+        timeout_s = max(0.0, float(timeout_s))
+        deadline = time.monotonic() + timeout_s
+        self._prune_owned(deadline)   # bounded ownership bookkeeping
+        remaining = max(0.0, deadline - time.monotonic())
+        return self._acquire_locked(key, remaining)
 
     def _acquire_locked(
             self, key: str, timeout_s: float) -> LeaseInfo | None:
@@ -635,12 +742,18 @@ class SingleFlightLease:
         try:
             with self._key_lock(key):
                 info, state = self._read_lease_state(path)
-                if state != STATE_OK or info is None or \
-                        info.owner_token != owner_token:
+                outcome = self._classify(state, info, owner_token)
+                if outcome in (_OUTCOME_RELEASED, _OUTCOME_LOST):
                     # CONFIRMED: this generation no longer exists — its
                     # bookkeeping is dropped (bounded, RF08); the current
                     # generation's record (if any) is never touched.
                     self._forget(key, owner_token)
+                    return False
+                if outcome == _OUTCOME_INDETERMINATE:
+                    # UNVERIFIABLE read (PARTIAL/CORRUPT/transient I/O):
+                    # fail closed but NEVER drop ownership on an
+                    # indeterminate result (OS04) — the retry path stays
+                    # available.
                     return False
                 try:
                     with open(self._hb_path_for(path, owner_token), "w",
@@ -649,8 +762,13 @@ class SingleFlightLease:
                 except OSError:
                     return False
                 info, state = self._read_lease_state(path)
-                return state == STATE_OK and info is not None and \
-                    info.owner_token == owner_token
+                if self._classify(state, info, owner_token) != \
+                        _OUTCOME_OWNED:
+                    return False
+                # CONFIRMED_OWNED: refresh the bookkeeping (closes the
+                # TOCTOU window against a concurrent sweep — OS06).
+                self._re_register(key, owner_token)
+                return True
         except LeaseStateError:
             return False          # fail closed: unauthorised, never guess
 
@@ -690,21 +808,19 @@ class SingleFlightLease:
         try:
             with self._key_lock(key):
                 info, state = self._read_lease_state(path)
-                if state == STATE_MISSING:
-                    # CONFIRMED: the generation is already gone.
+                outcome = self._classify(state, info, owner_token)
+                if outcome in (_OUTCOME_RELEASED, _OUTCOME_LOST):
+                    # CONFIRMED: the generation is already gone or
+                    # superseded.  Drop only OUR generation's heartbeat
+                    # and record — the successor's lease is never
+                    # touched (RF04/OS10).
                     self._drop_heartbeat_for(path, owner_token)
                     self._forget(key, owner_token)
                     return
-                if state != STATE_OK or info is None:
-                    # INDETERMINATE (PARTIAL/CORRUPT): the ownership
-                    # cannot be verified — keep everything for a retry.
-                    return
-                if info.owner_token != owner_token:
-                    # CONFIRMED: the claim is superseded.  Drop only OUR
-                    # generation's heartbeat and record — the successor's
-                    # lease is never touched (RF04).
-                    self._drop_heartbeat_for(path, owner_token)
-                    self._forget(key, owner_token)
+                if outcome == _OUTCOME_INDETERMINATE:
+                    # UNVERIFIABLE (PARTIAL/CORRUPT): the ownership
+                    # cannot be confirmed — keep everything for a retry
+                    # (OS02/OS03/OS14).
                     return
                 trash = self._move_aside(path, "released")
                 if trash is None:
