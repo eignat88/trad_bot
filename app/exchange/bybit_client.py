@@ -1155,6 +1155,32 @@ class BybitClient:
         rows.reverse()
         return [Candle(int(r[0]), *(float(value) for value in r[1:6])) for r in rows]
 
+    def get_klines_raw(
+        self, symbol: str, interval: str = "1", limit: int = 200,
+        *, start_ms: int | None = None, end_ms: int | None = None,
+    ) -> list[list]:
+        """Raw Bybit kline rows ASCENDING, fields UNPARSED.
+
+        Issue #359: ``get_klines`` parses only ``r[1:6]`` and silently drops
+        the seventh raw field (``turnover``).  VWAP-120 needs the EXACT
+        exchange turnover, so this thin accessor returns the raw rows
+        (``[open_ts, open, high, low, close, volume, turnover, ...]``) for
+        callers that normalize through ``market_data.mdv1.rows`` (which
+        rejects — never fixes — malformed rows).  All requests go through the
+        same ``_public_get`` path and therefore the global API rate limiter;
+        existing consumers are unchanged.
+        """
+        params: dict[str, Any] = {"category": "linear", "symbol": symbol,
+                                  "interval": interval, "limit": limit}
+        if start_ms is not None:
+            params["start"] = start_ms
+        if end_ms is not None:
+            params["end"] = end_ms
+        payload = self._public_get("/v5/market/kline", **params)
+        rows = payload["result"]["list"]
+        rows.reverse()
+        return [list(r) for r in rows]
+
     def get_klines_range(
         self, symbol: str, interval: str = "5", *, start_ms: int, end_ms: int,
         page_size: int = 1000, max_pages: int = 200,
