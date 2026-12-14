@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import time
 import uuid
 from pathlib import Path
@@ -80,6 +81,19 @@ from .source import SourceCaptureStore
 from .source_integration import SourcePipeline, UpstreamSourceAdapter
 
 MINUTE_MS = 60_000
+
+logger = logging.getLogger(__name__)
+
+#: TIMEOUT price rule (п.5): a decision made within this many seconds of the
+#: deadline fills at the live observed quote (the working contour's own
+#: behaviour); after a longer lag the newest quote observed at-or-before the
+#: deadline is required (PIT), and without one the outcome is DEFERRED.
+TIMEOUT_QUOTE_LAG_LIMIT_S = 180.0
+
+#: Missing-range fetch budget per position per cycle (п.4.6/п.4.12): the
+#: rest of a long gap is retried in later cycles instead of hammering the
+#: shared rate-limited API in one cycle.
+WALK_FETCH_BUDGET_PER_CYCLE = 8
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +325,13 @@ class RuntimeService:
         #: Exit-evaluation cursor per position: the close_ms of the newest
         #: 1m bar already walked through the STOP_FIRST ladder (Issue #359 —
         #: several candles may elapse between two service cycles).
-        self._exit_bar_ms: dict[str, int] = {}
+        self._exit_bar_ms: dict[str, int] = {}   # legacy in-memory probe only
+        # -- exit-path integrity (Issue #359 follow-up) --------------------
+        # gap taxonomy (п.4.10): TEMPORARY -> RECOVERED / UNRESOLVED
+        self._exit_gaps: dict[str, dict[str, Any]] = {}
+        self._gap_counters: dict[str, int] = {
+            "temporary": 0, "recovered": 0, "unresolved": 0,
+        }
         self.last_cycle: dict[str, Any] | None = None
         self.cycle_count = 0
         if self.freeze_ts is None:
@@ -508,7 +528,8 @@ class RuntimeService:
             cov = feed.coverage(symbol) if hasattr(feed, "coverage") else {}
             diag = feed.diagnostics() if hasattr(feed, "diagnostics") else {}
             status_fn = getattr(feed, "health_status", None)
-            status = status_fn() if status_fn is not None else None
+            status = ((status_fn(now) if _accepts_now(status_fn) else status_fn())
+                      if status_fn is not None else None)
             prov = {}
             get_obs = getattr(feed, "last_observation", None)
             if get_obs is not None:
@@ -534,6 +555,16 @@ class RuntimeService:
                                        else None),
                     "coverage": cov,
                     "counters": diag.get("counters", {}),
+                    "current_cycle_errors": diag.get("current_cycle_errors", 0),
+                    "consecutive_successful_cycles":
+                        diag.get("consecutive_successful_cycles", 0),
+                    "last_successful_cycle_at":
+                        diag.get("last_successful_cycle_at"),
+                    "unresolved_gaps": diag.get("unresolved_gaps", {}),
+                    "required_symbol_freshness":
+                        diag.get("required_symbol_freshness", {}),
+                    "unresolved_exit_gaps": len(self._exit_gaps),
+                    "exit_gap_counters": dict(self._gap_counters),
                     "cache_identity": getattr(feed, "cache_identity", None),
                 },
                 variant_id=None)
@@ -542,8 +573,17 @@ class RuntimeService:
 
     def _persist_exit_eval(self, pos: Position, now: dt.datetime,
                            bars_evaluated: int, expected: int,
-                           data_gap: bool) -> None:
-        """Persist one EXIT_EVAL state row (Grafana exit-eval coverage)."""
+                           data_gap: bool, *,
+                           gap_state: str = "NONE",
+                           cursor_next_open_ms: int | None = None,
+                           gap_range: tuple[int, int] | None = None,
+                           deferred: str | None = None) -> None:
+        """Persist one EXIT_EVAL state row (Grafana exit-eval coverage).
+
+        ``bars_evaluated`` counts bars ACTUALLY processed by the ladder
+        (п.4.11) — never the requested count; ``gap_state`` carries the
+        temporary/recovered/unresolved gap taxonomy (п.4.10).
+        """
         if self.repository is None:
             return
         obs = self.observation_capture.record_decision_input(
@@ -555,7 +595,14 @@ class RuntimeService:
             source_coverage={"kind": "EXIT_EVAL",
                              "bars_evaluated": bars_evaluated,
                              "expected_bars": expected,
-                             "data_gap": data_gap},
+                             "data_gap": data_gap,
+                             "gap_state": gap_state,
+                             "cursor_next_open_ms": cursor_next_open_ms,
+                             "gap_start_ms": (gap_range[0]
+                                              if gap_range else None),
+                             "gap_end_ms": (gap_range[1]
+                                            if gap_range else None),
+                             "deferred_reason": deferred},
             source_event_key=pos.source_event_key,
             position_key=pos.position_key, variant_id=pos.variant_id)
         self.observation_capture.safe(
@@ -626,12 +673,292 @@ class RuntimeService:
         return out
 
     # -- exits / deadline / funding --------------------------------------
-    def _exit_bar(self, symbol: str, at_ms: int) -> tuple[float | None, float | None]:
+    def _ceil_open_ms(self, ts_ms: int) -> int:
+        """First UTC minute-grid OPEN at-or-after ``ts_ms``."""
+        return (ts_ms + MINUTE_MS - 1) // MINUTE_MS * MINUTE_MS
+
+    def _walk_bar(self, symbol: str, open_ms: int,
+                  at_ms: int) -> Any | None:
+        """PIT bar lookup across feed implementations (п.4.2/4.7)."""
         bar_fn = getattr(self.market_feed, "bar_1m_at", None)
         if bar_fn is None:
-            return (None, None)
-        bar = bar_fn(symbol, at_ms)
-        return ((bar.high, bar.low) if bar is not None else (None, None))
+            return None
+        try:
+            return bar_fn(symbol, open_ms, at_ms)
+        except TypeError:
+            return bar_fn(symbol, open_ms)
+
+    def _load_exit_cursor(self, pos: Position) -> dict[str, Any]:
+        """The durable exit-walk cursor (п.4.9), with safe reconstruction.
+
+        A persisted cursor resumes EXACTLY where the walk stopped.  Without
+        one (upgrade path / legacy position) the walk is reconstructed from
+        the first eligible bar and is IDEMPOTENT: the frozen stage guards
+        skip already-taken TP legs, terminal closes are already persisted and
+        ``insert_close_leg`` deduplicates by ``(position_key, leg_seq)``.
+        """
+        rec = None
+        if self.repository is not None:
+            getter = getattr(self.repository, "get_exit_cursor", None)
+            if getter is not None:
+                rec = getter(pos.position_key)
+        if rec is not None:
+            # the persisted cursor is the authoritative WALK state
+            return {"next_open_ms": int(rec["next_open_ms"]),
+                    "provenance": "WALK",
+                    "bars_total": int(rec.get("bars_evaluated_total") or 0)}
+        entered_ms = int(pos.entered_at.timestamp() * 1000)
+        return {"next_open_ms": self._ceil_open_ms(entered_ms),
+                "provenance": "RECONSTRUCTED", "bars_total": 0}
+
+    def _save_exit_cursor(self, pos: Position, next_open_ms: int,
+                          bars_total: int, provenance: str,
+                          gap_state: str = "NONE",
+                          gap_range: tuple[int, int] | None = None,
+                          gap_first_seen: dt.datetime | None = None) -> None:
+        if self.repository is None:
+            return
+        save = getattr(self.repository, "upsert_exit_cursor", None)
+        if save is None:
+            return
+        self.observation_capture.safe(lambda: save(
+            pos.position_key, symbol=pos.symbol, variant_id=pos.variant_id,
+            next_open_ms=int(next_open_ms),
+            cursor_provenance=provenance,
+            bars_evaluated_total=int(bars_total),
+            gap_state=gap_state,
+            gap_start_ms=(gap_range[0] if gap_range else None),
+            gap_end_ms=(gap_range[1] if gap_range else None),
+            gap_first_seen_at=gap_first_seen))
+
+    def _fetch_walk_bar(self, symbol: str, missing_open_ms: int,
+                        walk_end: int, now: dt.datetime,
+                        at_ms: int) -> Any | None:
+        """п.4.6/4.12: retry the missing range THROUGH the shared limiter.
+
+        The fetch starts at the MISSING bar (the beginning of the range is
+        never skipped) and is chunked by the adapter (``MAX_KLINE_LIMIT``).
+        """
+        fetch = getattr(self.market_feed, "fetch_closed_1m_range", None)
+        if fetch is None:
+            return None
+        chunk_end = min(missing_open_ms + 239 * MINUTE_MS, walk_end)
+        try:
+            if _accepts_now(fetch):
+                fetch(symbol, missing_open_ms, chunk_end, now=now)
+            else:
+                fetch(symbol, missing_open_ms, chunk_end)
+        except Exception:  # noqa: BLE001 — a fetch failure stays a visible gap
+            logger.warning("exit walk: missing-range fetch failed for %s "
+                           "at %s (gap stays visible, retried next cycle)",
+                           symbol, missing_open_ms, exc_info=True)
+            return None
+        return self._walk_bar(symbol, missing_open_ms, at_ms)
+
+    def _deadline_quote(self, pos: Position, now: dt.datetime, price: float | None,
+                        deadline_ms: int) -> tuple[float | None, str]:
+        """The TIMEOUT fill price (п.5) — the OBSERVED quote, never fabricated.
+
+        * decision within ``TIMEOUT_QUOTE_LAG_LIMIT_S`` of the deadline: the
+          live observed quote — exactly what the working contour uses at its
+          own cycle (frozen protocol: "TIMEOUT fills at the observed quote");
+        * after a longer lag the newest quote observed AT-OR-BEFORE the
+          deadline (PIT: a later quote is never applied to the deadline);
+        * neither available -> ``(None, ...)``: the outcome is DEFERRED —
+          a knowingly unconfirmed close is never formed.
+        """
+        deadline_at = dt.datetime.fromtimestamp(
+            deadline_ms / 1000.0, tz=dt.timezone.utc)
+        lag_s = (now - deadline_at).total_seconds()
+        if lag_s <= TIMEOUT_QUOTE_LAG_LIMIT_S and price is not None:
+            return float(price), "LIVE_QUOTE_AT_DECISION"
+        getter = getattr(self.market_feed, "quote_at_or_before", None)
+        if getter is not None:
+            res = getter(pos.symbol, deadline_ms)
+            if res is not None and getattr(res, "usable", False):
+                return float(res.value), "QUOTE_AT_OR_BEFORE_DEADLINE"
+        return None, "NO_DEADLINE_QUOTE"
+
+    def _exit_cycle(self, rt: "ProspectiveVariantRuntime", pos: Position,
+                    now: dt.datetime, price: float | None, at_ms: int,
+                    events: list[dict[str, Any]]) -> None:
+        """One causally ordered exit evaluation for one open position.
+
+        (п.4 / п.5 — Issue #359 exit-path integrity)
+
+        1. the expected bars are the exact UTC minute-grid sequence from the
+           first bar whose WHOLE interval lies after the entry (Codex R2 P1:
+           the entry-straddling candle is inadmissible) up to the last closed
+           bar (or up to the deadline for a deadline decision);
+        2. every bar is walked STRICTLY IN ORDER through the frozen
+           STOP_FIRST ladder, widened by its OWN close only — a future quote
+           is never applied to an earlier candle;
+        3. the cursor advances ONLY over the confirmed contiguous sequence —
+           the first missing bar stops the walk and is retried in later
+           cycles through the shared rate-limited API (п.4.5/4.6/4.12);
+        4. with an unknown mandatory-candle sequence NO outcome is formed
+           (no fallback evaluation, no TIMEOUT — п.4.8/п.5);
+        5. TIMEOUT is finalized only after every eligible candle up to the
+           deadline has been evaluated; a pre-deadline SL/TP fires first
+           (frozen STOP_FIRST policy) and the fill price is the observed
+           quote of the timeout decision (see ``_deadline_quote``).
+        """
+        entered_ms = int(pos.entered_at.timestamp() * 1000)
+        deadline_ms = int(pos.deadline_at.timestamp() * 1000)
+        first_open = self._ceil_open_ms(entered_ms)
+        # a candle is SL/TP-eligible only when its WHOLE interval lies before
+        # the deadline (same admissibility rule as at the entry boundary)
+        last_eligible_open = (deadline_ms - MINUTE_MS) // MINUTE_MS * MINUTE_MS
+        at_deadline = now >= pos.deadline_at
+        walk_end = last_eligible_open if at_deadline else \
+            (at_ms // MINUTE_MS) * MINUTE_MS - MINUTE_MS
+
+        cur = self._load_exit_cursor(pos)
+        provenance = cur["provenance"]
+        bars_total = cur["bars_total"]
+        next_open = max(cur["next_open_ms"], first_open)
+        expected = (max(walk_end - next_open, 0) // MINUTE_MS) + 1 \
+            if walk_end >= next_open else 0
+
+        gap: tuple[int, int] | None = None
+        processed = 0
+        open_ms = next_open
+        fetch_budget = WALK_FETCH_BUDGET_PER_CYCLE
+        while open_ms <= walk_end:
+            bar = self._walk_bar(pos.symbol, open_ms, at_ms)
+            if bar is None and fetch_budget > 0:
+                fetch_budget -= 1
+                bar = self._fetch_walk_bar(pos.symbol, open_ms, walk_end,
+                                           now, at_ms)
+            if bar is None:
+                # STOP at the first missing bar: the cursor never advances
+                # across it and the range is retried in later cycles.
+                gap = (open_ms, walk_end)
+                break
+            leg = rt.evaluate_exits(pos, now, bar.close,
+                                    high=bar.high, low=bar.low)
+            processed += 1
+            open_ms += MINUTE_MS
+            self._emit_exit(events, rt, pos, leg, now)
+            if pos.status != STATUS_OPEN:
+                break
+        bars_total += processed
+
+        # -- gap taxonomy (п.4.10) ---------------------------------------
+        gap_state = "NONE"
+        gap_first_seen: dt.datetime | None = None
+        if gap is not None:
+            gap_first_seen = now
+            seen = self._exit_gaps.get(pos.position_key)
+            if seen is None:
+                gap_state = "TEMPORARY"
+                self._gap_counters["temporary"] += 1
+                self._exit_gaps[pos.position_key] = {
+                    "symbol": pos.symbol,
+                    "start_open_ms": gap[0], "end_open_ms": gap[1],
+                    "first_seen_at": now, "retries": 1,
+                }
+            else:
+                seen["retries"] += 1
+                gap_state = "UNRESOLVED"
+                gap_first_seen = seen.get("first_seen_at", now)
+                if not seen.get("counted_unresolved"):
+                    seen["counted_unresolved"] = True
+                    self._gap_counters["unresolved"] += 1
+        else:
+            if self._exit_gaps.pop(pos.position_key, None) is not None:
+                gap_state = "RECOVERED"
+                self._gap_counters["recovered"] += 1
+
+        if gap is not None and pos.status != STATUS_OPEN:
+            gap = None  # the walk finished terminally before the gap
+        self._save_exit_cursor(pos, open_ms, bars_total, provenance,
+                               gap_state if gap is not None else
+                               ("RECOVERED" if gap_state == "RECOVERED"
+                                else "NONE"),
+                               gap, gap_first_seen)
+
+        # -- EXIT_EVAL bookkeeping ---------------------------------------
+        data_gap = gap is not None
+        if pos.status != STATUS_OPEN:
+            events.append({"position_key": pos.position_key,
+                           "action": "EXIT_EVAL",
+                           "bars_evaluated": processed, "expected_bars": expected,
+                           "data_gap": data_gap, "gap_state": gap_state,
+                           "cursor_next_open_ms": open_ms})
+            self._persist_exit_eval(pos, now, processed, expected, data_gap,
+                                    gap_state=gap_state,
+                                    cursor_next_open_ms=open_ms,
+                                    gap_range=gap)
+            return
+        if data_gap:
+            # п.4.8: with an unknown mandatory-candle sequence NO outcome is
+            # formed — no fallback, no TIMEOUT.  The range is retried later.
+            events.append({"position_key": pos.position_key,
+                           "action": "EXIT_EVAL_INCOMPLETE",
+                           "bars_evaluated": processed, "expected_bars": expected,
+                           "data_gap": True, "gap_state": gap_state,
+                           "gap_start_ms": gap[0] if gap else None,
+                           "cursor_next_open_ms": open_ms})
+            self._persist_exit_eval(pos, now, processed, expected, True,
+                                    gap_state=gap_state,
+                                    cursor_next_open_ms=open_ms,
+                                    gap_range=gap)
+            return
+
+        if at_deadline:
+            # п.5: every eligible candle up to the deadline is walked above;
+            # TIMEOUT is finalized ONLY now — a pre-deadline SL/TP has already
+            # fired through the ladder.
+            quote, quote_src = self._deadline_quote(pos, now, price, deadline_ms)
+            if quote is None:
+                events.append({"position_key": pos.position_key,
+                               "action": "EXIT_EVAL_DEFERRED",
+                               "reason": "NO_DEADLINE_QUOTE",
+                               "bars_evaluated": processed,
+                               "expected_bars": expected})
+                self._persist_exit_eval(pos, now, processed, expected, False,
+                                        gap_state="UNRESOLVED",
+                                        cursor_next_open_ms=open_ms,
+                                        deferred="NO_DEADLINE_QUOTE")
+                return
+            # STOP_FIRST at the timeout instant: a level touched by the
+            # observed quote fires BEFORE the TIMEOUT close.
+            leg = rt.evaluate_exits(pos, now, quote)
+            self._emit_exit(events, rt, pos, leg, now)
+            if pos.status == STATUS_OPEN:
+                before = len(pos.legs)
+                rt.close_at_deadline(pos, now, quote)
+                for lgc in pos.legs[before:]:
+                    self._persist_leg(rt, pos, lgc)
+                if pos.status == STATUS_CLOSED:
+                    self._persist_position_update(rt, pos, now)
+                events.append({"position_key": pos.position_key,
+                               "action": "TIMEOUT_CLOSE",
+                               "deadline_quote_source": quote_src})
+            self._persist_exit_eval(pos, now, processed, expected, False,
+                                    cursor_next_open_ms=open_ms)
+            return
+
+        # -- current-cycle live check (frozen ``_merge_bars`` semantics) ---
+        # the last admissible closed bar widened by the LIVE observed quote:
+        # a level touched during the still-forming bar is never missed.  Only
+        # runs on a COMPLETE walk (п.4.8).
+        last_bar = self._walk_bar(pos.symbol, open_ms - MINUTE_MS, at_ms) \
+            if open_ms > first_open else None
+        high = last_bar.high if last_bar is not None else None
+        low = last_bar.low if last_bar is not None else None
+        if price is not None:
+            leg = rt.evaluate_exits(pos, now, price, high=high, low=low)
+            self._emit_exit(events, rt, pos, leg, now)
+        events.append({"position_key": pos.position_key,
+                       "action": "EXIT_EVAL",
+                       "bars_evaluated": processed, "expected_bars": expected,
+                       "data_gap": False, "gap_state": gap_state,
+                       "cursor_next_open_ms": open_ms})
+        self._persist_exit_eval(pos, now, processed, expected, False,
+                                gap_state=gap_state,
+                                cursor_next_open_ms=open_ms)
 
     def _process_positions(self, rt: ProspectiveVariantRuntime,
                            now: dt.datetime) -> list[dict[str, Any]]:
@@ -641,12 +968,13 @@ class RuntimeService:
                 continue
             at_ms = int(now.timestamp() * 1000)
             quote = self.market_feed.observed_price(pos.symbol, at_ms)
-            if not quote.usable:
-                # No observation -> no decision.  Never zero-filled.
+            price = float(quote.value) if quote.usable else None
+            if price is None:
+                # No observation -> no live-quote decision.  Never
+                # zero-filled.  The historical bar walk still runs (it needs
+                # no live quote) and only the quote-dependent steps defer.
                 events.append({"position_key": pos.position_key,
                                "action": "DEFERRED_NO_QUOTE"})
-                continue
-            price = float(quote.value)
 
             # funding settlement (idempotent; resumes at the first uncharged
             # period — never double-books across restarts)
@@ -660,70 +988,8 @@ class RuntimeService:
                                "funding_periods_charged":
                                    pos.funding_periods_charged})
 
-            if now >= pos.deadline_at:
-                before = len(pos.legs)
-                rt.close_at_deadline(pos, now, price)
-                for leg in pos.legs[before:]:
-                    self._persist_leg(rt, pos, leg)
-                if pos.status == STATUS_CLOSED:
-                    self._persist_position_update(rt, pos, now)
-                events.append({"position_key": pos.position_key,
-                               "action": "TIMEOUT_CLOSE"})
-                continue
-
-            self._walk_exit_bars(rt, pos, now, price, at_ms, events)
+            self._exit_cycle(rt, pos, now, price, at_ms, events)
         return events
-
-    def _walk_exit_bars(self, rt: "ProspectiveVariantRuntime", pos: Position,
-                        now: dt.datetime, price: float, at_ms: int,
-                        events: list[dict[str, Any]]) -> None:
-        """Evaluate EVERY closed 1m bar since the last evaluation (Issue #359).
-
-        Service cycles can lag, so several minute candles may elapse between
-        two evaluations.  Each closed bar is walked IN ORDER through the
-        frozen STOP_FIRST ladder (one ``evaluate_exits`` call per bar, the
-        ladder itself untouched); the newest bar is widened by the live
-        quote exactly as before.  Bars that OPEN before the position did are
-        never used — their high/low span pre-entry time.  When required bars
-        are missing the cycle is reported ``EXIT_EVAL_INCOMPLETE``: missing
-        data is never counted as a successful exit evaluation.
-        """
-        entered_ms = int(pos.entered_at.timestamp() * 1000)
-        last_ms = self._exit_bar_ms.get(pos.position_key, entered_ms)
-        closed_fn = getattr(self.market_feed, "closed_1m", None)
-        expected = max(int((at_ms - last_ms) / 60_000), 0)
-        bars: list[Any] = []
-        if closed_fn is not None and expected > 0:
-            bars = [b for b in closed_fn(pos.symbol, at_ms,
-                                         min(expected + 2, 240))
-                    if b.open_ms >= entered_ms and b.close_ms > last_ms]
-        data_gap = len(bars) < expected
-        if not bars:
-            if expected == 0:
-                return  # nothing due yet — not an evaluation at all
-            high, low = self._exit_bar(pos.symbol, at_ms)
-            leg = rt.evaluate_exits(pos, now, price, high=high, low=low)
-            self._emit_exit(events, rt, pos, leg, now)
-            events.append({"position_key": pos.position_key,
-                           "action": "EXIT_EVAL_INCOMPLETE",
-                           "bars_evaluated": 0, "expected_bars": expected,
-                           "data_gap": data_gap or expected > 0})
-            self._persist_exit_eval(pos, now, 0, expected,
-                                    data_gap or expected > 0)
-            return
-        for i, bar in enumerate(bars):
-            is_newest = i == len(bars) - 1
-            quote = price if is_newest else bar.close
-            leg = rt.evaluate_exits(pos, now, quote, high=bar.high, low=bar.low)
-            self._exit_bar_ms[pos.position_key] = bar.close_ms
-            self._emit_exit(events, rt, pos, leg, now)
-            if pos.status != STATUS_OPEN:
-                break
-        events.append({"position_key": pos.position_key,
-                       "action": "EXIT_EVAL",
-                       "bars_evaluated": len(bars), "expected_bars": expected,
-                       "data_gap": data_gap})
-        self._persist_exit_eval(pos, now, len(bars), expected, data_gap)
 
     def _emit_exit(self, events: list[dict[str, Any]],
                    rt: "ProspectiveVariantRuntime", pos: Position,
@@ -895,7 +1161,7 @@ class RuntimeService:
         diag: dict[str, Any] = diag_fn() if diag_fn is not None else {}
         status_fn = getattr(feed, "health_status", None)
         if status_fn is not None:
-            status = status_fn()
+            status = status_fn(now) if _accepts_now(status_fn) else status_fn()
         elif diag:
             status = "MARKET_FEED_HEALTHY"
         else:
@@ -904,6 +1170,20 @@ class RuntimeService:
             "provider": provider,
             "status": status,
             "diagnostics": diag,
+            # exit-walk gap taxonomy (п.4.10/п.6): unresolved data gaps are
+            # first-class health facts, cumulative vs current separated
+            "unresolved_exit_gaps": {
+                key: {
+                    "symbol": rec.get("symbol"),
+                    "start_open_ms": rec.get("start_open_ms"),
+                    "end_open_ms": rec.get("end_open_ms"),
+                    "first_seen_at": (rec.get("first_seen_at").isoformat()
+                                      if rec.get("first_seen_at") else None),
+                    "retries": rec.get("retries"),
+                }
+                for key, rec in self._exit_gaps.items()
+            },
+            "exit_gap_counters": dict(self._gap_counters),
             "generated_at": (now or self.now_fn()).isoformat(),
         }
 

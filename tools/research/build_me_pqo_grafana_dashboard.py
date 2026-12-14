@@ -900,12 +900,15 @@ def build() -> dict:
                        "полученные ПОСЛЕ запрошенного момента, не "
                        "используются ретроспективно).",
                        decimals=0, w=6, x=18, y=y + 4))
-    panels.append(stat(988, "API errors",
+    panels.append(stat(988, "API errors (cumulative)",
                        "SELECT COALESCE(sum((o.source_coverage->'counters'"
                        "->>'api_errors')::bigint), 0) " + fh +
                        " AND $__timeFilter(o.captured_at)",
-                       "Ошибки API Bybit на пути market feed (fetch котировок "
-                       "/ 1-мин свечей / funding).",
+                       "КУМУЛЯТИВНЫЕ ошибки API Bybit на пути market feed "
+                       "(fetch котировок / 1-мин свечей / funding). Диагностический "
+                       "счётчик: НИКОГДА не сбрасывается и НИКОГДА не участвует в "
+                       "автоматическом восстановлении статуса (DEGRADED->HEALTHY "
+                       "определяется только текущим циклом, панель 1010).",
                        decimals=0, w=6, y=y + 8))
     panels.append(stat(989, "Funding availability",
                        "SELECT round((SELECT count(*) " + fh +
@@ -945,7 +948,74 @@ def build() -> dict:
                        "рыночный фид — независимые зависимости. "
                        "SOURCE_CAPTURE_FAILED / MARKET_FEED_OFFLINE / HEALTHY.",
                        unit="string", decimals=None, w=6, x=18, y=y + 8))
-    y += 12
+    # ---- split health facts (Issue #359 exit-path integrity, п.6) --------
+    # cumulative vs current-cycle errors are DIFFERENT facts; freshness is
+    # per REQUIRED symbol (never min(quote_age)); unresolved data gaps and
+    # successful-cycle streaks drive the automatic DEGRADED->HEALTHY recovery.
+    panels.append(stat(1010, "API errors (current cycle)",
+                       "SELECT COALESCE((SELECT (o.source_coverage"
+                       "->>'current_cycle_errors')::int " + fh_latest + "), 0) "
+                       "AS value",
+                       "Ошибки API ИМЕННО в текущем цикле. Статус DEGRADED "
+                       "автоматически снимается при нуле в новом успешном цикле, "
+                       "даже если кумулятивный счётчик (988) ненулевой. "
+                       "Скопировано из cumulative-счётчиков никогда не бывает.",
+                       decimals=0, w=6, y=y + 12))
+    panels.append(stat(1011, "Consecutive successful feed cycles",
+                       "SELECT COALESCE((SELECT (o.source_coverage"
+                       "->>'consecutive_successful_cycles')::int " + fh_latest +
+                       "), 0) AS value",
+                       "Сколько циклов подряд feed отработал без единой ошибки "
+                       "и без непокрытых окон. Обнуляется только текущей ошибкой; "
+                       "диагностические кумулятивные счётчики при этом не трогаются.",
+                       decimals=0, w=6, x=6, y=y + 12))
+    panels.append(stat(1012, "Unresolved exit data gaps",
+                       "SELECT COALESCE((SELECT (o.source_coverage"
+                       "->>'unresolved_exit_gaps')::int " + fh_latest + "), 0) "
+                       "AS value",
+                       "Число позиций с НЕвосстановленным разрывом обязательных "
+                       "свечей в exit-walk (п.4.10: NONE/TEMPORARY/RECOVERED/"
+                       "UNRESOLVED). Пока разрыв не закрыт, ни SL/TP, ни TIMEOUT "
+                       "не формируются (никакой fallback-оценки).",
+                       decimals=0, w=6, x=12, y=y + 12))
+    panels.append(stat(1013, "Stale required symbols",
+                       "SELECT COALESCE((SELECT count(*) FROM jsonb_each("
+                       "o.source_coverage->'required_symbol_freshness') e "
+                       "WHERE (e.value->>'fresh')::bool = FALSE) " + fh_latest +
+                       "), 0) AS value",
+                       "Число ОБЯЗАТЕЛЬНЫХ символов с устаревшей котировкой. "
+                       "Свежесть проверяется по каждому символу отдельно: "
+                       "min(quote_age) запрещён — одна свежая котировка никогда "
+                       "не маскирует устаревшие (п.6).",
+                       decimals=0, w=6, x=18, y=y + 12))
+    panels.append(stat(1014, "Required-symbol freshness (detail)",
+                       "SELECT (SELECT COALESCE(o.source_coverage"
+                       "->'required_symbol_freshness', '{}'::jsonb)::text " +
+                       fh_latest + ") AS value",
+                       "Текущая свежесть котировок по каждому обязательному "
+                       "символу (age_s / fresh). Карта состояния для диагностики "
+                       "старения конкретного символа.",
+                       unit="string", decimals=None, w=12, y=y + 16))
+    panels.append(stat(1015, "Last successful feed cycle",
+                       "SELECT to_char((SELECT (o.source_coverage"
+                       "->>'last_successful_cycle_at')::timestamptz " +
+                       fh_latest + ") AT TIME ZONE 'UTC', "
+                       "'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS value",
+                       "Момент последнего полностью успешного цикла market feed "
+                       "(0 ошибок и 0 непокрытых окон) — восстанавливается "
+                       "автоматически при возврате к HEALTHY.",
+                       unit="string", decimals=None, w=6, x=12, y=y + 16))
+    panels.append(stat(1016, "Unresolved window gaps (feed)",
+                       "SELECT COALESCE((SELECT count(*) FROM jsonb_each("
+                       "o.source_coverage->'unresolved_gaps') g "
+                       "WHERE (g.value->>'unresolved')::bool = TRUE) " +
+                       fh_latest + "), 0) AS value",
+                       "Число символов с невосстановленными пропусками свечей в "
+                       "рабочем окне market feed (window-разрывы, не exit-walk). "
+                       "Любой ненулевой разрыв держит статус DEGRADED до "
+                       "восстановления данных через rate-limited API.",
+                       decimals=0, w=6, x=18, y=y + 16))
+    y += 20
 
     # ---- Market Feed Fix & Trading Accumulation (Issue #359) ----
     panels.append(row(958, "Market Feed Fix & Trading Accumulation", y)); y += 1

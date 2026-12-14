@@ -183,6 +183,31 @@ SQL_STATEMENTS: dict[str, str] = {
         DELETE FROM {_S}.event_state
          WHERE variant_id = %s AND source_event_key = %s
     """,
+    # -- exit candle walk cursor (migration 101; durable, п.4.9) ----------
+    "upsert_exit_cursor": f"""
+        INSERT INTO {_S}.exit_eval_cursor (
+            position_key, symbol, variant_id, next_open_ms,
+            cursor_provenance, bars_evaluated_total,
+            gap_state, gap_start_ms, gap_end_ms, gap_first_seen_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (position_key) DO UPDATE
+           SET next_open_ms = EXCLUDED.next_open_ms,
+               cursor_provenance = EXCLUDED.cursor_provenance,
+               bars_evaluated_total = EXCLUDED.bars_evaluated_total,
+               gap_state = EXCLUDED.gap_state,
+               gap_start_ms = EXCLUDED.gap_start_ms,
+               gap_end_ms = EXCLUDED.gap_end_ms,
+               gap_first_seen_at = EXCLUDED.gap_first_seen_at,
+               updated_at = NOW()
+    """,
+    "select_exit_cursor": f"""
+        SELECT position_key, symbol, variant_id, next_open_ms,
+               cursor_provenance, bars_evaluated_total,
+               gap_state, gap_start_ms, gap_end_ms, gap_first_seen_at,
+               updated_at
+          FROM {_S}.exit_eval_cursor
+         WHERE position_key = %s
+    """,
     "insert_protocol_manifest": f"""
         INSERT INTO {_S}.protocol_manifest (
             fingerprint, protocol_version, manifest
@@ -303,12 +328,13 @@ SQL_STATEMENTS: dict[str, str] = {
     "ping": "SELECT 1",
 }
 
-#: Tables created by migrations 098/099/100 (used by ``migrate-check``).
+#: Tables created by migrations 098/099/100/101 (used by ``migrate-check``).
 EXPECTED_TABLES: tuple[str, ...] = (
     "activation", "source_event", "feature_snapshot", "admission_decision",
     "position_ledger", "close_leg_ledger", "virtual_balance",
     "execution_observation", "diagnostic_feature", "event_state",
     "protocol_manifest", "source_disposition", "runtime_run",
+    "exit_eval_cursor",
 )
 
 #: Functions created by migrations 098/099/100.
@@ -1291,6 +1317,32 @@ class Repository:
         """
         self._execute("upsert_event_state", (
             variant_id, source_event_key, state, int(last_attempt_no)))
+
+    # -- exit candle walk cursor (migration 101; durable) -----------------
+    def upsert_exit_cursor(self, position_key: str, *, symbol: str,
+                           variant_id: str, next_open_ms: int,
+                           cursor_provenance: str = "WALK",
+                           bars_evaluated_total: int = 0,
+                           gap_state: str = "NONE",
+                           gap_start_ms: int | None = None,
+                           gap_end_ms: int | None = None,
+                           gap_first_seen_at: dt.datetime | None = None
+                           ) -> None:
+        """Persist the exit-walk cursor (п.4.9).
+
+        The cursor marks the open of the next 1-minute candle to walk; it is
+        written AFTER the legs of the bars behind it (a crash in between only
+        replays those bars, which is idempotent through the frozen stage
+        guards — never the other way around).
+        """
+        self._execute("upsert_exit_cursor", (
+            position_key, symbol, variant_id, int(next_open_ms),
+            cursor_provenance, int(bars_evaluated_total), gap_state,
+            gap_start_ms, gap_end_ms, gap_first_seen_at))
+
+    def get_exit_cursor(self, position_key: str) -> dict[str, Any] | None:
+        rows = self._execute("select_exit_cursor", (position_key,))
+        return rows[0] if rows else None
 
     def insert_protocol_manifest(self, manifest: dict[str, Any]) -> bool:
         row = protocol_manifest_row(manifest)

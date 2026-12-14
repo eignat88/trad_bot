@@ -128,7 +128,9 @@ def test_every_relation_is_schema_qualified(dashboard):
         ctes = {x.lower() for x in re.findall(
             r"(?:\bwith\b|,)\s*([a-zA-Z_]\w*)\s+as\s*\(", body, re.I)}
         for rel in re.findall(r"(?:from|join)\s+([a-zA-Z_][\w.]*)", body, re.I):
-            if rel.lower() in ("values", "lateral", "unnest", "generate_series"):
+            if rel.lower() in ("values", "lateral", "unnest",
+                               "generate_series", "jsonb_each",
+                               "jsonb_each_text", "jsonb_array_elements"):
                 continue
             if rel.lower() in ctes:
                 continue
@@ -389,15 +391,20 @@ def test_cursor_and_disposition_ledgers_are_visible(dashboard):
 # Market Feed Health (Issue #359) — SEPARATE from Source Capture Health
 # ==========================================================================
 def test_market_feed_health_section_is_complete_and_separated(dashboard):
-    """The 13 required market-feed metrics live in their own row."""
+    """The required market-feed metrics live in their own row."""
     titles = {p.get("title") for p in _real_panels(dashboard["panels"])}
     required = [
         "Market Feed Status", "Market Provider Type",
         "Last successful market observation", "Entry price coverage",
         "Complete VWAP120 windows", "Turnover coverage", "Quote freshness",
-        "PIT rejection count", "API errors", "Funding availability",
+        "PIT rejection count", "API errors (cumulative)",
+        "API errors (current cycle)", "Funding availability",
         "Exit evaluation coverage", "MARKET_FEED_FIX_TS",
         "Clean Trading Accumulation Days",
+        # п.6: split health facts (exit-path integrity)
+        "Consecutive successful feed cycles", "Unresolved exit data gaps",
+        "Stale required symbols", "Required-symbol freshness (detail)",
+        "Last successful feed cycle", "Unresolved window gaps (feed)",
     ]
     for title in required:
         assert title in titles, f"missing market-feed panel: {title}"
@@ -457,7 +464,10 @@ def test_market_feed_ratio_panels_are_nullif_safe(dashboard):
         assert p is not None, f"missing market-feed ratio panel: {title}"
         sql = p["targets"][0]["rawSql"].upper()
         assert "NULLIF" in sql, f"{title}: must render N/A on an empty window"
-    for title in ("PIT rejection count", "API errors"):
+    for title in ("PIT rejection count", "API errors (cumulative)",
+                  "API errors (current cycle)", "Consecutive successful feed "
+                  "cycles", "Unresolved exit data gaps", "Stale required "
+                  "symbols", "Unresolved window gaps (feed)"):
         p = _panel_by_title(dashboard, title)
         sql = p["targets"][0]["rawSql"].upper()
         assert "COALESCE" in sql, f"{title}: empty sample must not be NULL"
@@ -483,3 +493,50 @@ def test_market_feed_health_rows_come_from_pit_observation_rows(dashboard):
     e = _panel_by_title(dashboard, "Exit evaluation coverage") \
         ["targets"][0]["rawSql"]
     assert "EXIT_EVAL" in e and "bars_evaluated" in e and "expected_bars" in e
+
+
+# ==========================================================================
+# п.6: cumulative vs current-cycle health facts (exit-path integrity)
+# ==========================================================================
+def test_api_errors_are_split_into_cumulative_and_current_cycle(dashboard):
+    """A cumulative error counter is a DIAGNOSTIC and must never decide the
+    status; only the current cycle does."""
+    cum = _panel_by_title(dashboard, "API errors (cumulative)")
+    cur = _panel_by_title(dashboard, "API errors (current cycle)")
+    assert cum is not None and cur is not None
+    cs = cum["targets"][0]["rawSql"]
+    assert "'counters'" in cs and "api_errors" in cs
+    assert "current_cycle_errors" not in cs, \
+        "the cumulative counter must stay cumulative-only"
+    cc = cur["targets"][0]["rawSql"]
+    assert "current_cycle_errors" in cc
+    assert "'counters'" not in cc, \
+        "the current-cycle fact must never come from cumulative counters"
+    # the cumulative panel explicitly says it never resets / never decides
+    assert "НИКОГДА не сбрасывается" in json.dumps(cum.get("description", ""),
+                                                   ensure_ascii=False)
+
+
+def test_required_symbol_freshness_is_per_symbol_never_min_age(dashboard):
+    """п.6: one fresh quote must never mask stale required symbols."""
+    p = _panel_by_title(dashboard, "Stale required symbols")
+    assert p is not None
+    sql = p["targets"][0]["rawSql"]
+    assert "required_symbol_freshness" in sql
+    assert "min(" not in sql.lower(), "min(quote_age) is exactly the bug"
+    detail = _panel_by_title(dashboard, "Required-symbol freshness (detail)")
+    assert "required_symbol_freshness" in detail["targets"][0]["rawSql"]
+
+
+def test_unresolved_gaps_and_cycle_streaks_are_visible(dashboard):
+    """п.6: unresolved data gaps, consecutive successful cycles and the last
+    successful cycle are first-class health facts."""
+    gaps = _panel_by_title(dashboard, "Unresolved exit data gaps")
+    assert "unresolved_exit_gaps" in gaps["targets"][0]["rawSql"]
+    wg = _panel_by_title(dashboard, "Unresolved window gaps (feed)")
+    assert "unresolved_gaps" in wg["targets"][0]["rawSql"]
+    streak = _panel_by_title(dashboard, "Consecutive successful feed cycles")
+    assert "consecutive_successful_cycles" in streak["targets"][0]["rawSql"]
+    last = _panel_by_title(dashboard, "Last successful feed cycle")
+    sql = last["targets"][0]["rawSql"]
+    assert "last_successful_cycle_at" in sql and "AT TIME ZONE 'UTC'" in sql

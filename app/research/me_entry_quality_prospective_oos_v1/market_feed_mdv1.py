@@ -80,6 +80,16 @@ SOURCE_QUALITY_TICKER = "BYBIT_TICKER_LAST_PRICE"
 SOURCE_QUALITY_KLINE = "BYBIT_KLINE_1M_TURNOVER"
 SOURCE_QUALITY_FUNDING = "BYBIT_FUNDING_CONFIRMED_PERIOD"
 
+#: Bybit's per-request kline limit — historical ranges are fetched in
+#: sequential chunks FROM THE START of the range (п.4.12: the beginning of a
+#: missing range is never skipped).
+MAX_KLINE_LIMIT = 200
+
+#: Retained 1m tape length (minutes).  Must outlive the longest holding
+#: period (``MAX_HOLD_MINUTES = 7200``) plus a recovery margin, so a walk
+#: never loses rows to tape trimming while a position is open.
+MAX_RETAIN_MINUTES = 8100
+
 
 def _utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
@@ -154,7 +164,18 @@ class PqoMdv1MarketFeed:
         self._last_observation: dict[str, dict[str, Any]] = {}
         self._last_funding_observation: dict[str, dict[str, Any]] = {}
         self._cycle_now_ms: int | None = None
+        # -- health state (п.6): current-cycle facts, DERIVED status ------
+        # The cumulative ``counters`` never decide the health status (one
+        # historical API error must not stick the feed in DEGRADED).
+        self._required_symbols: set[str] = set()
+        self._cycle_api_errors = 0
+        self._cycle_symbol_errors: dict[str, int] = {}
+        self._cycle_fetched_ok: set[str] = set()
+        self._consecutive_ok_cycles = 0
+        self._last_ok_cycle_at: dt.datetime | None = None
+        self._window_gaps: dict[str, list[int]] = {}
         self.counters = FeedCounters()
+        self._max_tape_rows = max(self.window_minutes * 3, MAX_RETAIN_MINUTES)
 
     # ------------------------------------------------------------------
     # cycle fetch (shared across A/C/J/K)
@@ -172,6 +193,11 @@ class PqoMdv1MarketFeed:
         symbols = sorted({s for s in symbols if s})
         self._cycle_now_ms = _ms(now)
         self.counters.begin_cycle_calls += 1
+        # current-cycle health facts (п.6) — cumulative counters stay as-is
+        self._required_symbols = set(symbols)
+        self._cycle_api_errors = 0
+        self._cycle_symbol_errors = {}
+        self._cycle_fetched_ok = set()
         out: dict[str, Any] = {"symbols": symbols, "api_errors": 0}
 
         # ---- prices + confirmed funding: ONE snapshot (one tickers call) --
@@ -181,6 +207,7 @@ class PqoMdv1MarketFeed:
                 price_symbols=symbols, funding_symbols=symbols)
         except Exception:
             self.counters.api_errors += 1
+            self._cycle_api_errors += 1
             out["api_errors"] += 1
             logger.warning("pqo market feed: shared snapshot fetch failed",
                            exc_info=True)
@@ -190,6 +217,7 @@ class PqoMdv1MarketFeed:
             self.counters.ticker_fetches += 1
             if snap.api_errors:
                 self.counters.api_errors += snap.api_errors
+                self._cycle_api_errors += snap.api_errors
                 out["api_errors"] += snap.api_errors
             for symbol in symbols:
                 price = snap.prices.get(symbol)
@@ -225,6 +253,15 @@ class PqoMdv1MarketFeed:
         now_ms = _ms(now)
         for symbol in symbols:
             self._fetch_candles(symbol, now_ms, out)
+        # current-cycle success bookkeeping (п.6): derived status only —
+        # cumulative counters are never reset and never decide the status.
+        if self._cycle_api_errors == 0:
+            self._consecutive_ok_cycles += 1
+            self._last_ok_cycle_at = now
+        else:
+            self._consecutive_ok_cycles = 0
+        out["current_cycle_errors"] = self._cycle_api_errors
+        out["consecutive_successful_cycles"] = self._consecutive_ok_cycles
         return out
 
     def _fetch_candles(self, symbol: str, now_ms: int,
@@ -234,27 +271,100 @@ class PqoMdv1MarketFeed:
             raw = self._client.get_klines_raw(symbol, "1", limit=want)
         except Exception:
             self.counters.api_errors += 1
+            self._cycle_api_errors += 1
+            self._cycle_symbol_errors[symbol] = \
+                self._cycle_symbol_errors.get(symbol, 0) + 1
             out["api_errors"] += 1
             logger.warning("pqo market feed: 1m kline fetch failed for %s "
                            "(previous tape retained; gap stays visible)",
                            symbol, exc_info=True)
             return
         self.counters.kline_fetches += 1
+        self._cycle_fetched_ok.add(symbol)
         received = self._clock()
         rows, report = parse_kline_rows(raw or [], now_ms=now_ms)
         self._parse_report[symbol] = report
         self.counters.rejected_kline_rows += report.rejected
+        self._window_gaps[symbol] = list(report.gap_opens)
         store = self._candles.setdefault(symbol, {})
         rec = self._candle_received.setdefault(symbol, {})
         for row in rows:
             if row.open_ms not in store:  # first receipt wins (no rewrite)
                 store[row.open_ms] = row
                 rec[row.open_ms] = received
-        # Bound the retained history to the window plus margin.
-        if len(store) > self.window_minutes * 3:
-            for open_ms in sorted(store)[: -self.window_minutes * 2]:
+        self._trim_tape(symbol)
+
+    def _trim_tape(self, symbol: str) -> None:
+        """Bound the retained history — never below ``MAX_RETAIN_MINUTES``.
+
+        The tape must outlive the longest holding period so an exit walk
+        never loses rows to trimming while a position is open.
+        """
+        store = self._candles.get(symbol) or {}
+        rec = self._candle_received.get(symbol) or {}
+        if len(store) > self._max_tape_rows:
+            for open_ms in sorted(store)[: -self._max_tape_rows]:
                 store.pop(open_ms, None)
                 rec.pop(open_ms, None)
+
+    def fetch_closed_1m_range(self, symbol: str, from_open_ms: int,
+                              to_open_ms: int, *,
+                              now: dt.datetime | None = None) -> dict[str, Any]:
+        """Retry a MISSING historical closed-1m range (п.4.6).
+
+        Used by the exit candle walk when a mandatory bar is absent from the
+        tape: sequential chunks of at most ``MAX_KLINE_LIMIT`` bars are
+        fetched FROM THE START of the missing range (п.4.12 — the beginning
+        of a range is never skipped), validated with the same
+        turnover-preserving parser and merged first-receipt-wins (an
+        already-received row is never rewritten).  Every request goes
+        through ``BybitClient`` and therefore the SHARED global rate limiter.
+        On failure the range stays missing and is retried in a later cycle.
+        """
+        now = now or self._clock()
+        now_ms = _ms(now)
+        from_open_ms = (int(from_open_ms) // MINUTE_MS) * MINUTE_MS
+        to_open_ms = (int(to_open_ms) // MINUTE_MS) * MINUTE_MS
+        out: dict[str, Any] = {
+            "symbol": symbol, "from_open_ms": from_open_ms,
+            "to_open_ms": to_open_ms, "rows_added": 0, "api_errors": 0,
+            "chunks": 0,
+        }
+        cursor = from_open_ms
+        while cursor <= to_open_ms:
+            chunk_end = min(cursor + (MAX_KLINE_LIMIT - 1) * MINUTE_MS,
+                            to_open_ms)
+            try:
+                raw = self._client.get_klines_raw(
+                    symbol, "1", limit=MAX_KLINE_LIMIT,
+                    start_ms=cursor, end_ms=chunk_end + MINUTE_MS - 1)
+            except Exception:
+                self.counters.api_errors += 1
+                self._cycle_api_errors += 1
+                self._cycle_symbol_errors[symbol] = \
+                    self._cycle_symbol_errors.get(symbol, 0) + 1
+                out["api_errors"] += 1
+                logger.warning("pqo market feed: historical 1m fetch failed "
+                               "for %s [%s, %s]; the gap stays visible and is "
+                               "retried next cycle", symbol, cursor, chunk_end,
+                               exc_info=True)
+                break
+            self.counters.kline_fetches += 1
+            out["chunks"] += 1
+            received = self._clock()
+            rows, report = parse_kline_rows(raw or [], now_ms=now_ms)
+            self.counters.rejected_kline_rows += report.rejected
+            store = self._candles.setdefault(symbol, {})
+            rec = self._candle_received.setdefault(symbol, {})
+            for row in rows:
+                if (cursor <= row.open_ms <= chunk_end
+                        and row.open_ms not in store):
+                    store[row.open_ms] = row
+                    rec[row.open_ms] = received
+                    out["rows_added"] += 1
+            cursor = chunk_end + MINUTE_MS
+        self._trim_tape(symbol)
+        return out
 
     # ------------------------------------------------------------------
     # MarketFeed surface (PIT)
@@ -312,18 +422,46 @@ class PqoMdv1MarketFeed:
             return FeatureValue(None, "SOURCE_MISSING")
         return FeatureValue(rows[-1], SOURCE_OK)
 
-    def candle_1m_at(self, symbol: str, open_ms: int) -> FeatureValue:
+    def candle_1m_at(self, symbol: str, open_ms: int,
+                     at_ms: int | None = None) -> FeatureValue:
+        """The closed 1m candle at ``open_ms`` (PIT).
+
+        With ``at_ms`` the candle is served only when it AND its receipt had
+        already happened at that instant (п.4.2/4.7: a candle is never served
+        into a decision made before it was received).
+        """
         row = (self._candles.get(symbol) or {}).get(open_ms)
         if row is None:
             return FeatureValue(None, "SOURCE_MISSING")
-        cycle = self._cycle_now_ms or _ms(self._clock())
+        cycle = at_ms if at_ms is not None else \
+            (self._cycle_now_ms or _ms(self._clock()))
         if row.close_ms > cycle:
+            return FeatureValue(None, "SOURCE_MISSING")
+        received = (self._candle_received.get(symbol) or {}).get(open_ms)
+        if received is not None and _ms(received) > cycle:
             return FeatureValue(None, "SOURCE_MISSING")
         return FeatureValue(row, SOURCE_OK)
 
-    def bar_1m_at(self, symbol: str, open_ms: int) -> Candle | None:
-        res = self.candle_1m_at(symbol, open_ms)
+    def bar_1m_at(self, symbol: str, open_ms: int,
+                  at_ms: int | None = None) -> Candle | None:
+        res = self.candle_1m_at(symbol, open_ms, at_ms)
         return res.value if res.usable else None
+
+    def quote_at_or_before(self, symbol: str, at_ms: int) -> FeatureValue:
+        """Newest quote OBSERVED and RECEIVED at-or-before ``at_ms`` (PIT).
+
+        Used to price the TIMEOUT decision after a long service lag: a quote
+        from after the deadline is never applied to the deadline instant
+        (п.4.7).
+        """
+        tape = self._quotes.get(symbol) or []
+        usable = [p for p in tape
+                  if _ms(p.received_at) <= at_ms and _ms(p.observed_at) <= at_ms]
+        if not usable:
+            self.counters.missing_quotes += 1
+            return FeatureValue(None, "SOURCE_MISSING")
+        newest = max(usable, key=_ms_of_quote)
+        return FeatureValue(newest.price, SOURCE_OK)
 
     def closed_1m(self, symbol: str, end_ms: int, count: int) -> Sequence[Candle]:
         rows = self._closed_rows(symbol, end_ms, count)
@@ -394,7 +532,11 @@ class PqoMdv1MarketFeed:
             if symbol in self._last_observation else None
 
     def diagnostics(self) -> dict[str, Any]:
-        """Health/Grafana snapshot of the feed (read-only)."""
+        """Health/Grafana snapshot of the feed (read-only).
+
+        Splits CURRENT-cycle facts from CUMULATIVE diagnostics (п.6): the
+        cumulative counters are never reset and never decide the status.
+        """
         now_ms = _ms(self._clock())
         last_ok = None
         quote_age: dict[str, float | None] = {}
@@ -409,27 +551,77 @@ class PqoMdv1MarketFeed:
             symbol: (max(ts for ts in store) if store else None)
             for symbol, store in self._funding.items()
         }
+        required = sorted(self._required_symbols or self._quotes)
+        freshness = {
+            symbol: {
+                "age_s": self.quote_age_s(symbol, now_ms),
+                "fresh": (self.quote_age_s(symbol, now_ms) is not None
+                          and self.quote_age_s(symbol, now_ms)
+                          <= self.max_quote_age_s),
+            }
+            for symbol in required
+        }
         return {
             "provider": self.provider_name,
             "cache_identity": self.cache_identity,
             "last_successful_observation": last_ok.isoformat() if last_ok else None,
             "quote_age_s": quote_age,
             "funding_available": funding_avail,
-            "counters": self.counters.to_dict(),
+            "counters": self.counters.to_dict(),          # cumulative
+            "current_cycle_errors": self._cycle_api_errors,
+            "current_cycle_symbol_errors": dict(self._cycle_symbol_errors),
+            "consecutive_successful_cycles": self._consecutive_ok_cycles,
+            "last_successful_cycle_at": (
+                self._last_ok_cycle_at.isoformat()
+                if self._last_ok_cycle_at else None),
+            "required_symbols": required,
+            "required_symbol_freshness": freshness,
+            "unresolved_gaps": {s: list(g) for s, g in self._window_gaps.items()
+                               if g},
         }
 
-    def health_status(self) -> str:
-        """MARKET_FEED_HEALTHY / MARKET_FEED_DEGRADED / MARKET_FEED_OFFLINE."""
-        now_ms = _ms(self._clock())
-        if not self._quotes:
+    def quote_age_s(self, symbol: str, now_ms: int | None = None
+                    ) -> float | None:
+        """Age (seconds) of the newest quote for ``symbol`` — per symbol.
+
+        Never a minimum across symbols (п.6): required-symbol freshness is
+        decided symbol by symbol.
+        """
+        tape = self._quotes.get(symbol) or []
+        if not tape:
+            return None
+        newest = max(tape, key=_ms_of_quote)
+        now_ms = now_ms if now_ms is not None else _ms(self._clock())
+        return (now_ms - _ms(newest.received_at)) / 1000.0
+
+    def health_status(self, now: dt.datetime | None = None) -> str:
+        """MARKET_FEED_HEALTHY / _DEGRADED / _OFFLINE — DERIVED every call.
+
+        * the CUMULATIVE API-error counter never decides the status — one old
+          error cannot stick the feed in DEGRADED, and the recovery
+          DEGRADED -> HEALTHY is automatic as soon as the data is fresh again
+          (п.6);
+        * freshness is checked PER REQUIRED symbol — ``min(quote_age)`` over
+          all symbols never hides a stale required symbol (п.6);
+        * unresolved data gaps degrade the status but never fabricate data.
+        """
+        now = now or self._clock()
+        now_ms = _ms(now)
+        required = sorted(self._required_symbols or self._quotes)
+        if not required:
             return "MARKET_FEED_OFFLINE"
-        ages = [(now_ms - _ms(max(t, key=_ms_of_quote).received_at)) / 1000.0
-                for t in self._quotes.values() if t]
-        if not ages:
+        fresh = 0
+        for symbol in required:
+            age = self.quote_age_s(symbol, now_ms)
+            if age is not None and age <= self.max_quote_age_s:
+                fresh += 1
+        if fresh == 0:
             return "MARKET_FEED_OFFLINE"
-        if min(ages) <= self.max_quote_age_s and self.counters.api_errors == 0:
-            return "MARKET_FEED_HEALTHY"
-        return "MARKET_FEED_DEGRADED"
+        if (self._cycle_api_errors > 0
+                or fresh < len(required)
+                or any(self._window_gaps.values())):
+            return "MARKET_FEED_DEGRADED"
+        return "MARKET_FEED_HEALTHY"
 
 
 def _ms_of_quote(point: QuotePoint) -> int:
