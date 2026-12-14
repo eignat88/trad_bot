@@ -46,6 +46,7 @@ from app.research.me_entry_quality_prospective_oos_v1.runtime import (
     EXIT_STOP_LOSS,
     EXIT_STOP_LOSS_GAP,
     EXIT_TAKE_PROFIT_1,
+    EXIT_TAKE_PROFIT_2,
     EXIT_TIMEOUT,
     STATUS_CLOSED,
     STATUS_OPEN,
@@ -658,5 +659,156 @@ def test_protocol_fingerprint_is_preserved():
         "9c918fd85c0587c8985865ddb3c92107975a2b559304b4c9a5c7dca235725357")
     # the service keeps reporting the frozen fingerprint in health
     service, repo, transport = make_service(funding_rate=0.0)
-    service._test_transport = transport
     assert service.health()["protocol_fingerprint"] == FROZEN_FINGERPRINT
+
+
+# ==========================================================================
+# PRE_DEPLOY_REVIEW: crash consistency of the durable exit cursor (п.3)
+# ==========================================================================
+def test_crash_after_leg_before_cursor_replays_without_double_booking():
+    """A crash between the committed leg write and the cursor save must
+    replay without any double booking: no duplicate leg, no duplicate PnL,
+    no duplicate fee/funding, balance unchanged."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.02)
+    pos = run_to_entry(service, transport)
+    feed = service.market_feed
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0,
+                                 pos.tp1 - 1.0, 100.0)          # TP1
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+    service.cycle(at(2.5))
+    assert len(pos.legs) == 1 and pos.legs[0].exit_reason == EXIT_TAKE_PROFIT_1
+    legs_before = len(repo.leg_rows)
+    balance_before = repo.balance_rows["A"][0]
+    net_before = pos.legs[0].net_pnl
+    funding_before = (pos.funding_paid, pos.funding_periods_charged)
+
+    # simulate the crash window: the leg is committed, the cursor is not
+    repo.exit_cursor_rows[pos.position_key]["next_open_ms"] = at_ms(1)
+
+    service2, repo2, _ = make_service(repo=repo, feed=feed,
+                                      transport=transport, funding_rate=0.02)
+    pos2 = service2.runtimes["A"].state.positions[0]
+    assert len(pos2.legs) == 1                     # recovery loaded ONE leg
+    service2.cycle(at(3.5))                        # replays candle 1
+    assert len(pos2.legs) == 1                     # TP1 stage guard
+    assert len(repo.leg_rows) == legs_before       # no duplicate close_leg row
+    assert repo.balance_rows["A"][0] == balance_before    # no double PnL
+    assert pos2.legs[0].net_pnl == net_before
+    assert (pos2.funding_paid, pos2.funding_periods_charged) == funding_before
+
+
+def test_leg_position_and_balance_write_one_atomic_transaction():
+    """A failure inside the leg persistence rolls EVERYTHING back — the
+    virtual balance can never change without its leg/position row."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.0)
+    pos = run_to_entry(service, transport)
+    feed = service.market_feed
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0,
+                                 pos.tp1 - 1.0, 100.0)
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("db write failure (simulated)")
+    bal_before = dict(repo.balance_rows)
+    repo.upsert_virtual_balance = boom
+    with pytest.raises(RuntimeError):
+        service.cycle(at(2.5))
+    # ALL-OR-NOTHING inside repository.transaction(): nothing stuck
+    assert repo.leg_rows == []
+    assert repo.balance_rows == bal_before         # entry-time balances only
+    assert repo.position_rows[pos.position_key]["status"] == STATUS_OPEN
+    assert repo.exit_cursor_rows[pos.position_key]["next_open_ms"] == at_ms(1)
+
+    del repo.upsert_virtual_balance                 # healthy repository again
+    service2, repo2, _ = make_service(repo=repo, feed=feed,
+                                      transport=transport, funding_rate=0.0)
+    service2.cycle(at(3.5))
+    pos2 = service2.runtimes["A"].state.positions[0]
+    assert len(pos2.legs) == 1                     # applied EXACTLY once
+    assert len(repo.leg_rows) == 1
+    assert "A" in repo.balance_rows
+
+
+def test_replayed_candle_keeps_stop_first_and_one_execution_per_stage():
+    """Re-evaluating the same candle never re-executes a taken stage and
+    keeps the frozen STOP_FIRST order — at most one execution per stage."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.0)
+    pos = run_to_entry(service, transport)
+    feed = service.market_feed
+    # one candle pierces TP1 AND TP2 (but not TP3): STOP_FIRST executes the
+    # stages one at a time — never both from one evaluation call
+    mid_tp23 = (pos.tp2 + pos.tp3) / 2.0
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0, mid_tp23, 100.0)
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+    service.cycle(at(2.5))
+    reasons = [l.exit_reason for l in pos.legs]
+    assert reasons == [EXIT_TAKE_PROFIT_1, EXIT_TAKE_PROFIT_2]
+
+    # crash-before-cursor: the SAME candle is replayed after recovery
+    repo.exit_cursor_rows[pos.position_key]["next_open_ms"] = at_ms(1)
+    service2, repo2, _ = make_service(repo=repo, feed=feed,
+                                      transport=transport, funding_rate=0.0)
+    pos2 = service2.runtimes["A"].state.positions[0]
+    service2.cycle(at(3.5))
+    reasons2 = [l.exit_reason for l in pos2.legs]
+    assert reasons2 == [EXIT_TAKE_PROFIT_1, EXIT_TAKE_PROFIT_2]   # unchanged
+    assert len(set(reasons2)) == len(reasons2)                    # one per stage
+    assert pos2.status == STATUS_OPEN                             # TP3 intact
+
+
+# ==========================================================================
+# PRE_DEPLOY_REVIEW: TIMEOUT price is PIT (п.5 / п.4.7)
+# ==========================================================================
+def _deadline_tape(service):
+    feed = service.market_feed
+    feed.bars.update(grid_bars(first_minute=1, last_minute=MAX_HOLD_MINUTES))
+
+
+def test_timeout_after_lag_never_fills_at_a_post_deadline_quote():
+    """When no admissible price exists the outcome is DEFERRED — a FUTURE
+    quote is never substituted for the deadline price."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.0)
+    pos = run_to_entry(service, transport)
+    _deadline_tape(service)
+    feed = service.market_feed
+    # the decision runs 200 s AFTER the deadline (> 180 s lag) and the only
+    # quotes in the tape are observed AFTER the deadline: unusable
+    feed.quote_at_or_before = lambda _s, _ms: FeatureValue(None, SOURCE_MISSING)
+    service.cycle(at(MAX_HOLD_MINUTES + 2.0 + 200.0 / 60.0))
+    ev = first_exit_events(service.last_cycle)
+    assert not any(e["action"] == "TIMEOUT_CLOSE" for e in ev)
+    assert any(e["action"] == "EXIT_EVAL_DEFERRED"
+               and e.get("reason") == "NO_DEADLINE_QUOTE" for e in ev)
+    assert pos.status == STATUS_OPEN
+    assert pos.legs == []
+
+
+def test_timeout_price_sources_are_explicit_and_bounded():
+    """(1) within the lag window the live observed quote — the frozen
+    ``close_at_deadline`` semantics of filling at the observed quote;
+    (2) after the lag ONLY a quote observed at-or-before the deadline."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.0)
+    pos = run_to_entry(service, transport)
+    _deadline_tape(service)
+    service.cycle(at(MAX_HOLD_MINUTES + 2.0))          # lag 120 s <= 180 s
+    ev = first_exit_events(service.last_cycle)
+    to = [e for e in ev if e["action"] == "TIMEOUT_CLOSE"]
+    assert to and to[0]["deadline_quote_source"] == "LIVE_QUOTE_AT_DECISION"
+    assert pos.status == STATUS_CLOSED
+
+    service2, repo2, transport2 = make_service(
+        feed=ScriptedFeed(bars={}), funding_rate=0.0)
+    pos2 = run_to_entry(service2, transport2)
+    _deadline_tape(service2)
+    feed2 = service2.market_feed
+    feed2.quote_at_or_before = lambda _s, _ms: FeatureValue(42.0, SOURCE_OK)
+    service2.cycle(at(MAX_HOLD_MINUTES + 5.0))         # lag 300 s > 180 s
+    ev2 = first_exit_events(service2.last_cycle)
+    to2 = [e for e in ev2 if e["action"] == "TIMEOUT_CLOSE"]
+    assert to2 and to2[0]["deadline_quote_source"] == "QUOTE_AT_OR_BEFORE_DEADLINE"
+    assert pos2.legs[-1].fill_price == pytest.approx(42.0)   # the PIT quote

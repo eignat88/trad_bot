@@ -20,7 +20,7 @@ paper-позиций A/C/J/K **без изменения замороженно�
 | Root Cause Analysis | `01_root_cause_analysis.md` (R1–R10 + STOP_LOSS_GAP §4) |
 | Exit Path Integrity Patch | `02_exit_path_integrity_patch.md` + код (`runtime_service.py`, `market_feed_mdv1.py`, `persistence.py`, миграция 101) |
 | Regression Test Report | `03_regression_test_report.md` — **225 passed, 0 skipped**, 17/17 сценариев п.9 |
-| Historical Impact Audit | `04_historical_impact_audit.md` — READ-ONLY, 30 позиций, `coverage_delta = 0` у всех |
+| Historical Impact Audit | `04_historical_impact_audit.md` — READ-ONLY, когорты 11/19/30 по `source_event.signal_time`; вердикт: `HISTORICAL_PATH_NOT_FULLY_PROVABLE` (идентичность свечей не доказуема из телеметрии) |
 | Grafana Health Metrics Update | `05_grafana_health_metrics_update.md` — панели 988/1010–1016, контракт 36/36 |
 | Deployment and Rollback Runbook | `06_deployment_rollback_runbook.md` (деплой НЕ выполнялся) |
 | Boundary proposal | `07_validated_period_boundary_proposal.md` (EXIT_PATH_FIX_TS; F1/F2 — гейт) |
@@ -41,8 +41,13 @@ paper-позиций A/C/J/K **без изменения замороженно�
   DEGRADED→HEALTHY без сброса кумулятивных счётчиков.
 * **п.7** STOP_LOSS_GAP документирован и подтверждён данными (8 закрытий,
   полное покрытие) — классификация и политика заливки не менялись.
-* **п.8** Исторический аудит выполнен только чтением; вердикт по всем 30
-  позициям — фактические SL/TP/TIMEOUT/PnL не могли быть затронуты.
+* **п.8** Исторический аудит выполнен только чтением; когорты классифицированы
+  по `source_event.signal_time` (RECOVERY 11 / POST 19 / TOTAL 30). Агрегатное
+  покрытие согласовано (`coverage_delta = 0`), но production-телеметрия не
+  содержит идентичности обработанных свечей, поэтому вердикт —
+  `HISTORICAL_PATH_NOT_FULLY_PROVABLE`: отсутствие влияния на SL/TP/TIMEOUT/PnL
+  **не утверждается**; исторические результаты остаются замороженными.
+  Детали и таблица доказательств — `04` §3.
 * **п.9** 17 регрессионных сценариев + PG-проверка курсора.
 
 ## 4. Что остаётся ОТКРЫТЫМ
