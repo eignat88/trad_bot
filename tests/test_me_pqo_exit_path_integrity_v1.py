@@ -812,3 +812,231 @@ def test_timeout_price_sources_are_explicit_and_bounded():
     to2 = [e for e in ev2 if e["action"] == "TIMEOUT_CLOSE"]
     assert to2 and to2[0]["deadline_quote_source"] == "QUOTE_AT_OR_BEFORE_DEADLINE"
     assert pos2.legs[-1].fill_price == pytest.approx(42.0)   # the PIT quote
+
+
+# ==========================================================================
+# FINAL REVIEW (Issue #359): crash / no-crash outcome equivalence
+# ==========================================================================
+def _equiv_service(repo=None, feed=None, transport=None):
+    return make_service(repo=repo, feed=feed or ScriptedFeed(bars={}),
+                        transport=transport, funding_rate=0.02)
+
+
+def _equiv_tape(service):
+    """One candle reaches TP1 AND TP2; candles 2-3 are flat."""
+    pos = service.runtimes["A"].state.positions[0]
+    feed = service.market_feed
+    mid = (pos.tp2 + pos.tp3) / 2.0
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0, mid, 100.0)
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+    feed.bars[at_ms(3)] = candle(at_ms(3), 100.0, 100.0, 100.0, 100.0)
+    return pos
+
+
+def _equiv_state(service, repo, vid="A"):
+    """The outcome fingerprint — everything the review requires to be
+    identical, decision timestamps excluded (they differ by definition)."""
+    pos = service.runtimes[vid].state.positions[0]
+    legs = [
+        {"seq": l.leg_seq, "reason": l.exit_reason, "qty": l.quantity,
+         "fill": l.fill_price, "ref": l.reference_price,
+         "gross": l.gross_pnl, "fee": l.exit_fee, "slip": l.exit_slippage,
+         "entry_share": l.entry_cost_share, "net": l.net_pnl}
+        for l in pos.legs
+    ]
+    cur = repo.exit_cursor_rows.get(pos.position_key, {})
+    return {
+        "legs": legs,
+        "status": pos.status,
+        "position_size": pos.position_size,
+        "remaining_size": pos.remaining_size,
+        "net_pnl": pos.net_pnl,
+        "gross_pnl": pos.gross_pnl,
+        "balance": repo.balance_rows[vid][0],
+        "funding_paid": pos.funding_paid,
+        "funding_periods_charged": pos.funding_periods_charged,
+        "cursor_next_open_ms": cur.get("next_open_ms"),
+        "cursor_bars_total": cur.get("bars_evaluated_total"),
+        "cursor_gap_state": cur.get("gap_state"),
+    }
+
+
+def _equiv_reference():
+    """The uninterrupted (no-crash) run over the same tape."""
+    svc, repo, tr = _equiv_service()
+    run_to_entry(svc, tr)
+    _equiv_tape(svc)
+    svc.cycle(at(2.5))
+    svc.cycle(at(4.0))
+    state = _equiv_state(svc, repo)
+    assert [l["reason"] for l in state["legs"]] == [
+        EXIT_TAKE_PROFIT_1, EXIT_TAKE_PROFIT_2]
+    return state
+
+
+def test_crash_after_leg_commit_before_cursor_is_identical_to_no_crash():
+    """Reviewer scenario: TP1 executes and is committed (leg + position +
+    virtual balance), THEN the process dies before the cursor save and
+    before the live check.  After recovery the FULL outcome must equal the
+    uninterrupted run: legs, remaining_size, balance, PnL, fees, funding,
+    cursor."""
+    reference = _equiv_reference()
+
+    # crash right after the TP1 leg commit (inside the ladder loop)
+    svc, repo, tr = _equiv_service()
+    run_to_entry(svc, tr)
+    _equiv_tape(svc)
+    rt = svc.runtimes["A"]
+    orig_eval = rt.evaluate_exits
+
+    def crash_after_tp1(p, now_, quote, **kw):
+        if any(l.exit_reason == EXIT_TAKE_PROFIT_1 for l in p.legs):
+            raise RuntimeError("simulated crash after TP1 commit")
+        return orig_eval(p, now_, quote, **kw)
+
+    rt.evaluate_exits = crash_after_tp1
+    with pytest.raises(RuntimeError):
+        svc.cycle(at(2.5))
+    pos = rt.state.positions[0]
+    assert [l.exit_reason for l in pos.legs] == [EXIT_TAKE_PROFIT_1]
+    assert len(repo.leg_rows) == 1                  # committed with position
+    assert repo.exit_cursor_rows[pos.position_key][
+        "next_open_ms"] == at_ms(1)                 # cursor NOT saved
+
+    svc2, repo2, _ = _equiv_service(repo=repo, feed=svc.market_feed,
+                                    transport=tr)
+    svc2.cycle(at(4.0))                             # recovery + replay
+    assert _equiv_state(svc2, repo) == reference
+
+
+def test_crash_after_cursor_save_before_live_check_is_identical_to_no_crash():
+    """Second crash window: the cursor is already durable but the live
+    check of that cycle never ran.  Recovery must still converge to the
+    uninterrupted outcome (the candle itself is fully settled by the walk)."""
+    reference = _equiv_reference()
+
+    svc, repo, tr = _equiv_service()
+    run_to_entry(svc, tr)
+    _equiv_tape(svc)
+    orig_save = svc._save_exit_cursor
+
+    def save_then_crash(*a, **k):
+        orig_save(*a, **k)
+        raise RuntimeError("simulated crash before the live check")
+
+    svc._save_exit_cursor = save_then_crash
+    with pytest.raises(RuntimeError):
+        svc.cycle(at(2.5))
+    pos = svc.runtimes["A"].state.positions[0]
+    assert repo.exit_cursor_rows[pos.position_key][
+        "next_open_ms"] == at_ms(2)                 # cursor IS durable
+
+    svc2, repo2, _ = _equiv_service(repo=repo, feed=svc.market_feed,
+                                    transport=tr)
+    svc2.cycle(at(4.0))
+    assert _equiv_state(svc2, repo) == reference
+
+
+def test_outcome_is_independent_of_cycle_count_and_restarts():
+    """One big cycle vs several small cycles vs several restarts — the
+    financial outcome and the durable cursor are identical."""
+    reference = _equiv_reference()
+
+    # a single big cycle sees every candle at once
+    svc, repo, tr = _equiv_service()
+    run_to_entry(svc, tr)
+    _equiv_tape(svc)
+    svc.cycle(at(4.0))
+    assert _equiv_state(svc, repo) == reference
+
+    # three cycles with two restarts in between
+    svc, repo, tr = _equiv_service()
+    run_to_entry(svc, tr)
+    _equiv_tape(svc)
+    svc.cycle(at(2.0))
+    svc, _, _ = _equiv_service(repo=repo, feed=svc.market_feed, transport=tr)
+    svc.cycle(at(3.0))
+    svc, _, _ = _equiv_service(repo=repo, feed=svc.market_feed, transport=tr)
+    svc.cycle(at(4.0))
+    assert _equiv_state(svc, repo) == reference
+
+
+# ==========================================================================
+# FINAL REVIEW (Issue #359): mandatory cursor save fails LOUDLY
+# ==========================================================================
+def test_cursor_write_failure_fails_the_cycle_loudly_and_replays_safely():
+    """A failed cursor write must never look like successful processing."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.0)
+    pos = run_to_entry(service, transport)
+    feed = service.market_feed
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0,
+                                 pos.tp1 - 1.0, 100.0)
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("cursor write failure (simulated)")
+    repo.upsert_exit_cursor = boom
+    with pytest.raises(RuntimeError):               # LOUD, not a silent skip
+        service.cycle(at(2.5))
+    del repo.upsert_exit_cursor
+    assert len(repo.leg_rows) == 1                  # the leg tx committed
+    assert repo.exit_cursor_rows[pos.position_key][
+        "next_open_ms"] == at_ms(1)                 # cursor NOT advanced
+
+    service2, _, _ = make_service(repo=repo, feed=feed,
+                                  transport=transport, funding_rate=0.0)
+    service2.cycle(at(3.5))                         # replay converges
+    assert len(repo.leg_rows) == 1                  # exactly once
+    assert repo.exit_cursor_rows[pos.position_key][
+        "next_open_ms"] == at_ms(3)
+
+
+# ==========================================================================
+# FINAL REVIEW (Issue #359): causal RECONSTRUCTED replay
+# ==========================================================================
+def test_reconstructed_replay_never_applies_pre_close_candles():
+    """A candle SETTLED before the recorded partial close must never be
+    applied to the LATER position state: a legacy position upgraded without
+    a cursor row replays from the candle that was still forming at the last
+    close decision — funding and remaining_size stay untouched."""
+    service, repo, transport = make_service(feed=ScriptedFeed(bars={}),
+                                            funding_rate=0.02)
+    pos = run_to_entry(service, transport)
+    feed = service.market_feed
+    mid = (pos.tp2 + pos.tp3) / 2.0
+    # candle 1 (settled BEFORE the close decision at 2.5 min) reaches TP2
+    feed.bars[at_ms(1)] = candle(at_ms(1), 100.0, 100.0, mid, 100.0)
+    feed.bars[at_ms(2)] = candle(at_ms(2), 100.0, 100.0, 100.0, 100.0)
+    feed.bars[at_ms(3)] = candle(at_ms(3), 100.0, 100.0, 100.0, 100.0)
+
+    # simulate the LEGACY engine: one execution per candle — only TP1 lands
+    rt = service.runtimes["A"]
+    orig_eval = rt.evaluate_exits
+
+    def legacy_one_per_candle(p, now_, quote, **kw):
+        if any(l.executed_at == now_ for l in p.legs):
+            return None
+        return orig_eval(p, now_, quote, **kw)
+
+    rt.evaluate_exits = legacy_one_per_candle
+    service.cycle(at(2.5))
+    assert [l.exit_reason for l in pos.legs] == [EXIT_TAKE_PROFIT_1]
+
+    # legacy upgrade: no durable cursor row -> RECONSTRUCTED
+    repo.exit_cursor_rows.pop(pos.position_key)
+    service2, repo2, _ = make_service(repo=repo, feed=feed,
+                                      transport=transport, funding_rate=0.02)
+    pos2 = service2.runtimes["A"].state.positions[0]
+    service2.cycle(at(3.5))
+    # candle 1 is SETTLED history: its TP2 touch is NOT applied to the
+    # post-close state — no new leg from the settled era
+    assert [l.exit_reason for l in pos2.legs] == [EXIT_TAKE_PROFIT_1]
+    assert pos2.remaining_size == pytest.approx(pos.remaining_size)
+    assert (pos2.funding_paid, pos2.funding_periods_charged) == (
+        pos.funding_paid, pos.funding_periods_charged)
+    # replay started at the candle forming at the close decision (open 2 min)
+    assert repo.exit_cursor_rows[pos2.position_key][
+        "next_open_ms"] == at_ms(3)
+    assert repo.exit_cursor_rows[pos2.position_key][
+        "cursor_provenance"] == "RECONSTRUCTED"

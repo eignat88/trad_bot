@@ -11,6 +11,7 @@ Scanner / Monitor / OOS2 V2 / V3 — под полным запретом.
 |---|---|
 | Код | `runtime_service.py`, `market_feed_mdv1.py`, `persistence.py`, `constants.py` (только `IMPLEMENTATION_REVISION`) |
 | SQL | `sql/migrations/101_me_entry_quality_exit_path_integrity_v1.sql` — **аддитивная** (новая таблица `exit_eval_cursor`) |
+| SQL (grants) | `sql/grants/101_me_entry_quality_exit_eval_cursor_grants.sql` — минимальные права ТОЛЬКО на `exit_eval_cursor` (`trad_bot_pqo_oos`: SELECT/INSERT/UPDATE; `grafana_reader`: SELECT) |
 | Grafana | `monitoring/grafana/dashboards/me-inverse-short-entry-quality-oos-v1.json` (панели 1010–1016) |
 | Тесты/отчёты | `tests/…`, `reports/me_inverse_short_entry_quality_exit_path_integrity_fix_v1/` |
 
@@ -21,7 +22,7 @@ Scanner / Monitor / OOS2 V2 / V3 — под полным запретом.
 
 ## 2. Пре-чек (локально, до выкладки)
 
-1. Полный регресс: **225 passed, 0 skipped** (отчёт 03).
+1. Полный регресс: **235 passed, 0 skipped** (отчёт 03).
 2. Контракт дашборда 36/36.
 3. Live smoke без позиций (по образцу фазы 3:
    `tools/research/me_pqo_market_feed_smoke_v1.py`) — BTCUSDT + два
@@ -40,9 +41,17 @@ Scanner / Monitor / OOS2 V2 / V3 — под полным запретом.
    sql/migrations/101_me_entry_quality_exit_path_integrity_v1.sql`.
    Проверка: `\d research_me_entry_quality_prospective_oos.exit_eval_cursor`,
    наличие CHECK `next_open_ms % 60000 = 0`.
-4. **Выкладка кода** и рестарт ОДНОГО сервиса:
+4. **Права на `exit_eval_cursor`** — отдельным скриптом, ролью-владельцем
+   таблицы (`postgres`): `psql -d trad_bot -v ON_ERROR_STOP=1 -f
+   sql/grants/101_me_entry_quality_exit_eval_cursor_grants.sql`.
+   Проверка (только чтение):
+   `SELECT grantee, privilege_type FROM information_schema.table_privileges
+   WHERE table_name = 'exit_eval_cursor'` — ожидается ровно:
+   `trad_bot_pqo_oos` = SELECT, INSERT, UPDATE; `grafana_reader` = SELECT.
+   Никакие другие схемы/таблицы/роли не затрагиваются.
+5. **Выкладка кода** и рестарт ОДНОГО сервиса:
    `systemctl restart trad-bot-me-entry-quality-prospective-oos.service`.
-5. **Пост-чек:**
+6. **Пост-чек:**
    * `systemctl status trad-bot-me-entry-quality-prospective-oos.service`;
    * в `runtime_run` появилась запись с
      `implementation_revision = 'me-pqo-v1-exit-path-integrity-v1'`;
@@ -51,7 +60,7 @@ Scanner / Monitor / OOS2 V2 / V3 — под полным запретом.
    * Grafana: панели 1010–1016 получают данные из
      `execution_observation.source_coverage`;
    * контрольные SQL ниже возвращают согласованные значения.
-6. **Наблюдение** (см. отчёт 07): окно валидации объявляется владельцем
+7. **Наблюдение** (см. отчёт 07): окно валидации объявляется владельцем
    отдельно; статус `ACTIVE_ACCUMULATION_VALIDATED` не ставить до закрытия
    Funding F1/F2.
 

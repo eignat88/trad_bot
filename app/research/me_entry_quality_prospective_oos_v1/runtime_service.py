@@ -708,7 +708,20 @@ class RuntimeService:
                     "provenance": "WALK",
                     "bars_total": int(rec.get("bars_evaluated_total") or 0)}
         entered_ms = int(pos.entered_at.timestamp() * 1000)
-        return {"next_open_ms": self._ceil_open_ms(entered_ms),
+        start = self._ceil_open_ms(entered_ms)
+        legs = getattr(pos, "legs", ()) or ()
+        if legs:
+            # Causal reconstruction (п.4): a candle SETTLED before the newest
+            # recorded close decision belongs to history — it must never be
+            # applied to the LATER position state (e.g. a pre-partial-close
+            # candle firing a deeper TP against the post-close state).  The
+            # replay starts at the candle that was still FORMING at the last
+            # close decision; everything before it is already settled by the
+            # recorded legs.
+            settled_ms = max(int(l.executed_at.timestamp() * 1000)
+                             for l in legs)
+            start = max(start, settled_ms // MINUTE_MS * MINUTE_MS)
+        return {"next_open_ms": start,
                 "provenance": "RECONSTRUCTED", "bars_total": 0}
 
     def _save_exit_cursor(self, pos: Position, next_open_ms: int,
@@ -716,20 +729,31 @@ class RuntimeService:
                           gap_state: str = "NONE",
                           gap_range: tuple[int, int] | None = None,
                           gap_first_seen: dt.datetime | None = None) -> None:
+        """Persist the durable cursor.  MANDATORY state, not telemetry.
+
+        The write is NOT wrapped in ``observation_capture.safe()``: a failed
+        state save must fail the cycle LOUDLY instead of silently turning a
+        failed persistence into "successful processing".  The walk itself is
+        idempotent on replay (legs are written before the cursor, stage
+        guards skip taken stages, ``insert_close_leg`` deduplicates by
+        ``(position_key, leg_seq)`` and the balance is an absolute upsert),
+        so the retry/restart path converges without double booking.
+        """
         if self.repository is None:
             return
         save = getattr(self.repository, "upsert_exit_cursor", None)
         if save is None:
             return
-        self.observation_capture.safe(lambda: save(
-            pos.position_key, symbol=pos.symbol, variant_id=pos.variant_id,
-            next_open_ms=int(next_open_ms),
-            cursor_provenance=provenance,
-            bars_evaluated_total=int(bars_total),
-            gap_state=gap_state,
-            gap_start_ms=(gap_range[0] if gap_range else None),
-            gap_end_ms=(gap_range[1] if gap_range else None),
-            gap_first_seen_at=gap_first_seen))
+        with self.repository.transaction():
+            save(
+                pos.position_key, symbol=pos.symbol, variant_id=pos.variant_id,
+                next_open_ms=int(next_open_ms),
+                cursor_provenance=provenance,
+                bars_evaluated_total=int(bars_total),
+                gap_state=gap_state,
+                gap_start_ms=(gap_range[0] if gap_range else None),
+                gap_end_ms=(gap_range[1] if gap_range else None),
+                gap_first_seen_at=gap_first_seen)
 
     def _fetch_walk_bar(self, symbol: str, missing_open_ms: int,
                         walk_end: int, now: dt.datetime,
@@ -835,11 +859,24 @@ class RuntimeService:
                 # across it and the range is retried in later cycles.
                 gap = (open_ms, walk_end)
                 break
-            leg = rt.evaluate_exits(pos, now, bar.close,
-                                    high=bar.high, low=bar.low)
+            # п.1 (crash-eq review): each candle is evaluated to its CONVERGED
+            # STOP_FIRST outcome.  The frozen ladder may take several stages
+            # from one candle's range (TP1 then TP2); the working contour
+            # converges to exactly this over its per-cycle re-evaluations of
+            # the same merged bar.  Each ``evaluate_exits`` call still returns
+            # at most ONE leg (frozen) and each stage fills at its LEVEL.
+            # This makes bar-range outcomes independent of cycle count,
+            # restarts and crash windows.
+            while True:
+                leg = rt.evaluate_exits(pos, now, bar.close,
+                                        high=bar.high, low=bar.low)
+                if leg is None:
+                    break
+                self._emit_exit(events, rt, pos, leg, now)
+                if pos.status != STATUS_OPEN:
+                    break
             processed += 1
             open_ms += MINUTE_MS
-            self._emit_exit(events, rt, pos, leg, now)
             if pos.status != STATUS_OPEN:
                 break
         bars_total += processed
