@@ -54,13 +54,13 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-from ...market_data.mdv1.rows import (
+from .market_feed_mdv1_rows import (
     TURNOVER_CACHE_IDENTITY,
     Kline1m,
     KlineParseReport,
     parse_kline_rows,
 )
-from ...paper.me_long_v2_inverse_short_oos2_v2.market_data import (
+from .market_feed_mdv1_provider import (
     MarketDataConfig,
     MarketDataProvider,
 )

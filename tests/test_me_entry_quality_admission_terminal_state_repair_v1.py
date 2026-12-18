@@ -711,7 +711,10 @@ def _activate_pg(repo) -> None:
                 "(experiment_id, status, freeze_ts, protocol_version, "
                 " protocol_fingerprint) VALUES (%s, %s, %s, %s, %s) "
                 "ON CONFLICT (experiment_id) DO NOTHING",
-                (EXPERIMENT_ID, "ACTIVE", BASE, PROTOCOL_VERSION,
+                # freeze STRICTLY BEFORE the prospective events (098 guard:
+                # signal_time <= freeze_ts is refused) — mirrors production
+                # where the freeze precedes the first captured signal.
+                (EXPERIMENT_ID, "ACTIVE", at(-60.0), PROTOCOL_VERSION,
                  FROZEN_FINGERPRINT))
 
 
@@ -749,10 +752,10 @@ def test_pg_restart_recovery_preserves_entered_with_contradictory_history(
                     "INSERT INTO research_me_entry_quality_prospective_oos."
                     "admission_decision (source_event_key, variant_id, "
                     "attempt_no, decided_at, decision_time, status, "
-                    "status_reason, guards, protocol_fingerprint) "
+                    "status_reason, guards) "
                     "VALUES (%s, 'A', 3, %s, %s, 'SYMBOL_REJECTED', "
-                    "'SYMBOL_ALREADY_OPEN', '{}'::jsonb, %s)",
-                    (key, at(12.0), at(12.0), FROZEN_FINGERPRINT))
+                    "'SYMBOL_ALREADY_OPEN', '{}'::jsonb)",
+                    (key, at(12.0), at(12.0)))
 
         # RESTART over the same durable database
         service2, _r2, _t2 = make_service(repo=db_repo, funding_rate=0.0)
