@@ -407,6 +407,15 @@ class RuntimeService:
                 rt.state = self.repository.load_variant_state(vid)
             self.runtimes[vid] = rt
             state = rt.state
+            # RC3 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
+            # every decision restored from the ledger is ALREADY durable —
+            # seeding the idempotency set here stops the first post-restart
+            # cycle from replaying historical economic entries (which used
+            # to re-record a duplicate ENTRY_DECISION observation for every
+            # historically ENTERED event).
+            for rec in state.decisions:
+                self._persisted_decisions.add(
+                    (vid, rec.source_event_key, rec.attempt_no))
             summary[vid] = {
                 "balance": state.balance,
                 "positions": len(state.positions),
@@ -430,6 +439,18 @@ class RuntimeService:
         self._last_attempt_at[(rt.spec.variant_id, rec.source_event_key)] = \
             rec.decided_at
         if self.repository is not None:
+            # RC3 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
+            # only a FIRST-TIME, non-redelivery ENTERED record is an
+            # ECONOMIC entry.  A terminal redelivery (status_reason
+            # ALREADY_TERMINAL) and a replay after an ambiguous commit both
+            # find the position already in the ledger — insert_position
+            # returns False — so the balance advance and the immutable
+            # ENTRY_DECISION observation are written exactly once, atomically
+            # with the position itself.
+            redelivered = rec.status_reason == "ALREADY_TERMINAL"
+            pos = None
+            if rec.status == "ENTERED" and not redelivered:
+                pos = self._position_for(rt, rec.source_event_key)
             with self.repository.transaction():
                 self.repository.insert_admission_decision(rec)
                 if rec.feature_snapshot is not None:
@@ -441,15 +462,18 @@ class RuntimeService:
                     rt.spec.variant_id, rec.source_event_key,
                     event_state_for_decision(rec.status, rec.status_reason),
                     rec.attempt_no)
-                if rec.status == "ENTERED":
-                    pos = self._position_for(rt, rec.source_event_key)
-                    if pos is not None:
-                        self.repository.insert_position(pos)
+                if pos is not None:
+                    is_new = self.repository.insert_position(pos)
+                    if is_new:
+                        # crash-window repair: balance advance + entry
+                        # evidence commit IN THE SAME TRANSACTION as the
+                        # position — no partial economic entry can ever be
+                        # observed by recovery.
+                        self.repository.upsert_virtual_balance(
+                            rt.spec.variant_id, rt.state.balance, now)
+                        self.repository.insert_execution_observation(
+                            self._build_entry_observation(rt, pos, rec, now))
         self._persisted_decisions.add(ident)
-        if rec.status == "ENTERED":
-            pos = self._position_for(rt, rec.source_event_key)
-            if pos is not None:
-                self._record_entry_observation(rt, pos, rec, now)
 
     @staticmethod
     def _position_for(rt: ProspectiveVariantRuntime,
@@ -459,9 +483,15 @@ class RuntimeService:
                 return pos
         return None
 
-    def _record_entry_observation(self, rt: ProspectiveVariantRuntime,
-                                  pos: Position, rec: AdmissionRecord,
-                                  now: dt.datetime) -> None:
+    def _build_entry_observation(self, rt: ProspectiveVariantRuntime,
+                                 pos: Position, rec: AdmissionRecord,
+                                 now: dt.datetime):
+        """Build the immutable ENTRY_DECISION evidence for a NEW entry.
+
+        Called INSIDE the entry transaction only when the position row was
+        just created (exactly-once) — the caller inserts it atomically with
+        the position and the balance (RC3 repair).
+        """
         quote = self.market_feed.observed_price(pos.symbol, rec.decision_time_ms)
         funding = self.market_feed.funding_rate_at(pos.symbol, rec.decision_time_ms)
         # Issue #359 PIT: record the ACTUAL receipt/observation times of the
@@ -502,9 +532,7 @@ class RuntimeService:
             funding_observed_at=funding_observed_at,
             source_event_key=pos.source_event_key,
             position_key=pos.position_key, variant_id=rt.spec.variant_id)
-        if self.repository is not None:
-            self.observation_capture.safe(
-                lambda: self.repository.insert_execution_observation(obs))
+        return obs
 
     def _persist_feed_health(self, symbols: Sequence[str],
                              now: dt.datetime) -> None:

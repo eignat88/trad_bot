@@ -46,6 +46,7 @@ from .constants import (
     EXPERIMENT_ID,
     INITIAL_BALANCE,
     SCHEMA,
+    STATUS_ENTERED,
     VARIANT_IDS,
 )
 from .diagnostics import Diagnostics
@@ -348,6 +349,23 @@ EXPECTED_FUNCTIONS: tuple[str, ...] = (
 
 class PersistenceError(RuntimeError):
     """A persistence contract was violated (never a silent partial write)."""
+
+
+class RecoveryConflictError(PersistenceError):
+    """Restart recovery found CONTRADICTORY authoritative records.
+
+    Raised (never auto-repaired) when the position ledger, the durable
+    ``TERMINAL_ENTERED`` event state and the ``ENTERED`` admission ledger
+    disagree — e.g. a committed position whose durable terminal marker is
+    missing, or a ``TERMINAL_ENTERED`` marker without a position.  Recovery
+    must fail loudly instead of fabricating state or silently dropping a
+    financial record (task ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1).
+
+    Non-authoritative history — contradictory *historical* admission rows
+    after an entry (``SYMBOL_REJECTED`` etc.) — is NOT an error here: it is
+    recorded in ``VariantState.recovery_state["terminal_conflicts"]`` and
+    never applied (see :func:`build_variant_state`).
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -996,16 +1014,41 @@ def build_variant_state(rows: VariantRows) -> VariantState:
                 ev.source_event_key not in state.terminal:
             state.pending[ev.source_event_key] = ev
 
-    # A terminal status recorded by the last admission decision is more
-    # specific than the generic event_state mapping (e.g. SYMBOL_REJECTED vs
-    # CAPACITY_REJECTED); prefer it where available.
+    # RC2 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
+    # a durable TERMINAL_ENTERED is AUTHORITATIVE.  Contradictory admission
+    # rows recorded AFTER the entry (production: 78 post-ENTERED
+    # SYMBOL_REJECTED / SYMBOL_ALREADY_OPEN rows over 41 event keys) are
+    # surfaced in ``recovery_state["terminal_conflicts"]`` for monitoring
+    # but NEVER applied to ``state.terminal`` — the event stays ENTERED and
+    # is never re-admitted.  For every other terminal outcome the last
+    # admission status remains more specific than the generic event_state
+    # mapping (e.g. SYMBOL_REJECTED vs CAPACITY_REJECTED) — unchanged.
+    entered_attempt = max(
+        (int(r["attempt_no"]) for r in rows.admissions
+         if str(r["status"]) == STATUS_ENTERED), default=0)
+    terminal_conflicts: list[dict[str, Any]] = []
     for row in rows.admissions:
         key = str(row["source_event_key"])
-        if key in state.terminal:
-            status = str(row["status"])
-            if status in ("SYMBOL_REJECTED", "CAPACITY_REJECTED",
-                          "FILTER_REJECTED", "EXPIRED"):
-                state.terminal[key] = status
+        status = str(row["status"])
+        attempt = int(row["attempt_no"])
+        if state.terminal.get(key) == STATUS_ENTERED:
+            if status != STATUS_ENTERED and attempt > entered_attempt:
+                terminal_conflicts.append({
+                    "variant_id": str(row["variant_id"]),
+                    "source_event_key": key,
+                    "attempt_no": attempt,
+                    "decided_at": _dt(row["decided_at"]).isoformat(),
+                    "status": status,
+                    "status_reason": str(row.get("status_reason") or ""),
+                    "authoritative": "TERMINAL_ENTERED",
+                })
+            continue
+        if key in state.terminal and status in (
+                "SYMBOL_REJECTED", "CAPACITY_REJECTED",
+                "FILTER_REJECTED", "EXPIRED"):
+            state.terminal[key] = status
+    if terminal_conflicts:
+        state.recovery_state["terminal_conflicts"] = terminal_conflicts
 
     # Decisions ledger, in frozen order.
     state.decisions = [
@@ -1022,6 +1065,47 @@ def build_variant_state(rows: VariantRows) -> VariantState:
         )
         for r in rows.admissions
     ]
+
+    # Rule 7 — AUTHORITATIVE consistency: the position ledger, the durable
+    # TERMINAL_ENTERED marker and the ENTERED admission ledger must agree.
+    # Every position is written in the SAME transaction as its ENTERED
+    # admission and its TERMINAL_ENTERED event_state, so a disagreement can
+    # only mean a partially applied entry — which can never be safely
+    # reconstructed (double-entry or lost-money risk).  Recovery then FAILS
+    # LOUDLY (RecoveryConflictError) instead of fabricating state; the
+    # administrative contour decides what to do (never this function).
+    #
+    # The check runs only when the caller actually LOADED the authoritative
+    # ledgers: ``reconcile()`` passes a partial VariantRows (positions and
+    # balance only) for a pure financial projection and is not a recovery.
+    if rows.admissions or rows.event_states:
+        entered_state_keys = {
+            str(r["source_event_key"]) for r in rows.event_states
+            if not is_cursor_key(str(r["source_event_key"]))
+            and str(r["state"]) == "TERMINAL_ENTERED"
+        }
+        entered_admission_keys = {
+            str(r["source_event_key"]) for r in rows.admissions
+            if str(r["status"]) == STATUS_ENTERED
+        }
+        position_keys = {p.source_event_key for p in positions}
+        problems: list[str] = []
+        for key in sorted(position_keys - entered_state_keys):
+            problems.append(
+                f"position without durable TERMINAL_ENTERED (event {key})")
+        for key in sorted(entered_state_keys - position_keys):
+            problems.append(
+                f"durable TERMINAL_ENTERED without a position (event {key})")
+        for key in sorted(entered_admission_keys - position_keys):
+            problems.append(
+                f"ENTERED admission without a position (event {key})")
+        for key in sorted(position_keys - entered_admission_keys):
+            problems.append(
+                f"position without an ENTERED admission (event {key})")
+        if problems:
+            raise RecoveryConflictError(
+                f"recovery conflict for variant {rows.variant_id}: "
+                + "; ".join(problems))
     return state
 
 

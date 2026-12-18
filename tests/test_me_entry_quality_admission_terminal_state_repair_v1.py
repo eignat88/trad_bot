@@ -126,7 +126,9 @@ def repo_snapshot(repo) -> dict:
         "legs": list(repo.leg_rows),
         "entry_obs": len(entry_observations(repo)),
         "admissions": [dict(r) for r in repo.admission_rows],
-        "balance": dict(repo.balance_rows),
+        # MONEY only — the cycle-end balance upsert rewrites updated_at on
+        # every cycle with an unchanged value (not a financial operation)
+        "balance": {k: v[0] for k, v in repo.balance_rows.items()},
         # cursor sentinel rows are re-acked on every delivery — pipeline
         # bookkeeping, not admission state
         "event_state": {k: v for k, v in repo.event_state_rows.items()
@@ -598,9 +600,13 @@ class InjectedFailureRepository(InMemoryRepository):
         self._maybe_fail("insert_position")
         return super().insert_position(*a, **kw)
 
-    def insert_execution_observation(self, *a, **kw):
-        self._maybe_fail("insert_execution_observation")
-        return super().insert_execution_observation(*a, **kw)
+    def insert_execution_observation(self, obs):
+        # the ENTRY evidence specifically (feed-health observations are
+        # written first each cycle and must not consume the injection)
+        kind = (getattr(obs, "source_coverage", None) or {}).get("kind")
+        if kind == "ENTRY_DECISION":
+            self._maybe_fail("insert_execution_observation")
+        return super().insert_execution_observation(obs)
 
     def upsert_virtual_balance(self, *a, **kw):
         self._maybe_fail("upsert_virtual_balance")
@@ -719,101 +725,93 @@ def _activate_pg(repo) -> None:
 
 
 @requires_pg
-def test_pg_restart_recovery_preserves_entered_with_contradictory_history(
-        db_repo):
-    """Phase 01.5.4 on real PostgreSQL — OPEN and CLOSED positions."""
-    _activate_pg(db_repo)
-    dsn = db_repo._dsn
+def test_pg_restart_recovery_preserves_entered_with_contradictory_history():
+    """Phase 01.5.4 on real PostgreSQL — OPEN and CLOSED positions.
+
+    Each scenario owns a FRESH scratch database: the 098 append-only
+    observation guard forbids cleanup DELETEs, and isolated databases keep
+    the two scenarios independent.
+    """
+    if not PG_AVAILABLE:
+        pytest.skip(PG_SKIP_REASON)
+    from app.research.me_entry_quality_prospective_oos_v1.persistence import (
+        Repository,
+    )
     for closed in (False, True):
-        suffix = "c" if closed else "o"
-        service, _repo, transport = make_service(
-            repo=db_repo, funding_rate=0.0, transport=None)
-        feed_event(transport, f"e_{suffix}")
-        service.cycle(at(1.0))
-        rt = service.runtimes["A"]
-        assert len(rt.state.positions) == 1
-        pos = rt.state.positions[0]
-        key = pos.source_event_key
-        if closed:
-            feed = service.market_feed
-            feed.prices[pos.symbol] = [(at_ms(-240), 100.0), (at_ms(2), 94.0),
-                                       (at_ms(3), 92.0), (at_ms(4), 89.0)]
-            service.cycle(at(2.0))
-            service.cycle(at(3.0))
-            service.cycle(at(4.0))
-            assert pos.status == STATUS_CLOSED
+        with scratch_database() as dsn:
+            db_repo = Repository(dsn).connect()
+            try:
+                _pg_contradiction_scenario(db_repo, closed=closed)
+            finally:
+                db_repo.close()
 
-        # inject the historical contradiction EXACTLY as production has it:
-        # attempt 3 = SYMBOL_REJECTED / SYMBOL_ALREADY_OPEN after the entry
-        with db_repo.transaction():
-            db_repo.connect()
-            with db_repo._conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO research_me_entry_quality_prospective_oos."
-                    "admission_decision (source_event_key, variant_id, "
-                    "attempt_no, decided_at, decision_time, status, "
-                    "status_reason, guards) "
-                    "VALUES (%s, 'A', 3, %s, %s, 'SYMBOL_REJECTED', "
-                    "'SYMBOL_ALREADY_OPEN', '{}'::jsonb)",
-                    (key, at(12.0), at(12.0)))
 
-        # RESTART over the same durable database
-        service2, _r2, _t2 = make_service(repo=db_repo, funding_rate=0.0)
-        rt2 = service2.runtimes["A"]
-        state_key = key
-        assert rt2.state.terminal.get(state_key) == "ENTERED", \
-            "RC2: durable TERMINAL_ENTERED survives contradictory history"
-        assert state_key not in rt2.state.pending
-        assert rt2.state.attempts[state_key] == 3, "monotonic attempts"
-        assert len(rt2.state.positions) == 1
-        conflicts = (rt2.state.recovery_state or {}).get("terminal_conflicts")
-        assert conflicts and conflicts[0]["attempt_no"] == 3
+def _pg_contradiction_scenario(db_repo, *, closed: bool) -> None:
+    _activate_pg(db_repo)
+    suffix = "c" if closed else "o"
+    service, _repo, transport = make_service(
+        repo=db_repo, funding_rate=0.0, transport=None)
+    feed_event(transport, f"e_{suffix}")
+    service.cycle(at(1.0))
+    rt = service.runtimes["A"]
+    assert len(rt.state.positions) == 1
+    pos = rt.state.positions[0]
+    key = pos.source_event_key
+    if closed:
+        feed = service.market_feed
+        feed.prices[pos.symbol] = [(at_ms(-240), 100.0), (at_ms(2), 94.0),
+                                   (at_ms(3), 92.0), (at_ms(4), 89.0)]
+        service.cycle(at(2.0))
+        service.cycle(at(3.0))
+        service.cycle(at(4.0))
+        assert pos.status == STATUS_CLOSED
 
-        # no repeated entry / financial operation on subsequent cycles
-        service2.cycle(at(30.0))
-        service2.cycle(at(31.0))
-        with db_repo.readonly() as ro:
-            positions = ro.query(
-                "SELECT count(*) AS n FROM "
-                "research_me_entry_quality_prospective_oos.position_ledger "
-                "WHERE source_event_key = %s", (key,))
-            obs = ro.query(
-                "SELECT count(*) AS n FROM "
-                "research_me_entry_quality_prospective_oos."
-                "execution_observation "
-                "WHERE source_event_key = %s AND "
-                "source_coverage->>'kind' = 'ENTRY_DECISION'", (key,))
-            states = ro.query(
-                "SELECT state FROM research_me_entry_quality_prospective_oos."
-                "event_state WHERE source_event_key = %s AND variant_id='A'",
-                (key,))
-        assert positions[0]["n"] == 1, "exactly one position"
-        assert obs[0]["n"] == 1, "exactly one entry observation"
-        assert states[0]["state"] == "TERMINAL_ENTERED"
+    # inject the historical contradiction EXACTLY as production has it:
+    # attempt 3 = SYMBOL_REJECTED / SYMBOL_ALREADY_OPEN after the entry
+    with db_repo.transaction():
+        db_repo.connect()
+        with db_repo._conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO research_me_entry_quality_prospective_oos."
+                "admission_decision (source_event_key, variant_id, "
+                "attempt_no, decided_at, decision_time, status, "
+                "status_reason, guards) "
+                "VALUES (%s, 'A', 3, %s, %s, 'SYMBOL_REJECTED', "
+                "'SYMBOL_ALREADY_OPEN', '{}'::jsonb)",
+                (key, at(12.0), at(12.0)))
 
-        # cleanup between parametrized scenarios (same scratch database)
-        with db_repo.transaction():
-            db_repo.connect()
-            with db_repo._conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "execution_observation")
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "close_leg_ledger")
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "position_ledger")
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "admission_decision")
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "event_state WHERE left(source_event_key,10) <> "
-                    "'__CURSOR__:'")
-                cur.execute(
-                    "DELETE FROM research_me_entry_quality_prospective_oos."
-                    "source_event")
+    # RESTART over the same durable database
+    service2, _r2, _t2 = make_service(repo=db_repo, funding_rate=0.0)
+    rt2 = service2.runtimes["A"]
+    assert rt2.state.terminal.get(key) == "ENTERED", \
+        "RC2: durable TERMINAL_ENTERED survives contradictory history"
+    assert key not in rt2.state.pending
+    assert rt2.state.attempts[key] == 3, "monotonic attempts"
+    assert len(rt2.state.positions) == 1
+    conflicts = (rt2.state.recovery_state or {}).get("terminal_conflicts")
+    assert conflicts and conflicts[0]["attempt_no"] == 3
+
+    # no repeated entry / financial operation on subsequent cycles
+    service2.cycle(at(30.0))
+    service2.cycle(at(31.0))
+    with db_repo.readonly() as ro:
+        positions = ro.query(
+            "SELECT count(*) AS n FROM "
+            "research_me_entry_quality_prospective_oos.position_ledger "
+            "WHERE source_event_key = %s", (key,))
+        obs = ro.query(
+            "SELECT count(*) AS n FROM "
+            "research_me_entry_quality_prospective_oos."
+            "execution_observation "
+            "WHERE source_event_key = %s AND "
+            "source_coverage->>'kind' = 'ENTRY_DECISION'", (key,))
+        states = ro.query(
+            "SELECT state FROM research_me_entry_quality_prospective_oos."
+            "event_state WHERE source_event_key = %s AND variant_id='A'",
+            (key,))
+    assert positions[0]["n"] == 1, "exactly one position"
+    assert obs[0]["n"] == 1, "exactly one entry observation"
+    assert states[0]["state"] == "TERMINAL_ENTERED"
 
 
 @requires_pg

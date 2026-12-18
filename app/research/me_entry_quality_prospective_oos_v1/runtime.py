@@ -334,6 +334,12 @@ class ProspectiveVariantRuntime:
         self.state.positions.append(pos)
         self.state.open_by_symbol[ev.symbol] = pos.position_key
         self.state.last_committed_entry[ev.symbol] = now
+        # RC1 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
+        # a successful entry TERMINATES the source event — terminal
+        # ``ENTERED`` is registered and the event leaves the pending queue,
+        # so no later retry can record a contradictory decision (the entry
+        # path was the ONLY path that never called ``_terminal``).
+        self._terminal(ev, STATUS_ENTERED)
         self._record(ev, now, STATUS_ENTERED, "", {"entry_price_source": source_name}, snap)
 
     # -- exits -----------------------------------------------------------
