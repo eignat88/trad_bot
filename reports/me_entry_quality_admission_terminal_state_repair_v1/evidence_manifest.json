@@ -1,0 +1,296 @@
+﻿{
+    "task":  "ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1",
+    "issue":  "https://github.com/eignat88/trad_bot/issues/359",
+    "generated_at":  "2026-12-18T21:36:29.7867698+03:00",
+    "branch":  "fix/me-entry-quality-terminal-state-v1",
+    "commits":  {
+                    "baseline_align":  "abf7e47",
+                    "baseline_self_containment":  "c94af17",
+                    "repair":  "bb94155"
+                },
+    "deployed_baseline_commit":  "9e736a2",
+    "protocol_fingerprint":  "9c918fd85c0587c8985865ddb3c92107975a2b559304b4c9a5c7dca235725357",
+    "report_artifacts":  [
+                             "01_deployed_lineage_audit.md",
+                             "02_root_cause_analysis.md",
+                             "03_baseline_defect_reproduction.md",
+                             "04_implementation_report.md",
+                             "05_unit_test_results.md",
+                             "06_postgresql_integration_results.md",
+                             "07_regression_report.md",
+                             "08_historical_anomaly_impact.md",
+                             "09_financial_reconciliation.md",
+                             "10_corrected_monitoring_sql.md",
+                             "11_protocol_fingerprint_verification.md",
+                             "12_deployment_plan.md",
+                             "13_rollback_plan.md"
+                         ],
+    "evidence_file_count":  53,
+    "evidence_files":  [
+                           {
+                               "path":  "evidence/audit_batch1.sql",
+                               "bytes":  11827,
+                               "sha256":  "e74a9fa2f12c13a8d1dbba9ba3f7e7c4b09d9a912dbe09c294e401e5d9caa7a5"
+                           },
+                           {
+                               "path":  "evidence/audit_batch2.sql",
+                               "bytes":  9441,
+                               "sha256":  "70c1befbc23c3b0e088dd91ef6944c16eeb1508c431b0bcb64ad52f95db24312"
+                           },
+                           {
+                               "path":  "evidence/audit_batch3.sql",
+                               "bytes":  6946,
+                               "sha256":  "347b2589894a015c1274dc756799c11c5dc03d20b7c8a2abd8df53c1564ee5d6"
+                           },
+                           {
+                               "path":  "evidence/audit_batch4_supplement.sql",
+                               "bytes":  1990,
+                               "sha256":  "dea64d5c9eebc320d30268c25a58856eacd02f7653d1bb90be98bb6f62e1218a"
+                           },
+                           {
+                               "path":  "evidence/lineage/lineage_byte_verification.txt",
+                               "bytes":  3119,
+                               "sha256":  "a24defee3fc57b3ab16b05d49f4ebf85083b521f42596e6a40c0183940983ca9"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/__init__.py",
+                               "bytes":  1319,
+                               "sha256":  "01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/activation.py",
+                               "bytes":  4845,
+                               "sha256":  "8bb1196418e624725d891464707bb6c0324cc156095998e3c66ebd4c316673ee"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/cli.py",
+                               "bytes":  16251,
+                               "sha256":  "ffae4bcea2b12420cc6e663f38fd88ff93969c8292c3661d0f9aabf2c8ebed75"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/constants.py",
+                               "bytes":  8581,
+                               "sha256":  "6a8ab5b4efea01ca0edbfa5d6d6b8d6d348ad489613fc595cfb052c999fd3958"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/diagnostics.py",
+                               "bytes":  3150,
+                               "sha256":  "1972b224bd46ea84f8e8d32cf171e23a5f643022a52a392e696fb63be746701d"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/features.py",
+                               "bytes":  8236,
+                               "sha256":  "bd5e21754fd5fb51b210a0371260ebca36ceab4e36b5f911c2641db6ce909372"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/metrics.py",
+                               "bytes":  6946,
+                               "sha256":  "dbe68695637ac5b52a480473e67b95e49a2329797aa60ce4c2132adae95c08a7"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/observation_capture.py",
+                               "bytes":  6151,
+                               "sha256":  "ad437e48dc54bf14f0edb6022896939b45eb67e96afd3bffea1def08b159eb31"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/persistence.py",
+                               "bytes":  61156,
+                               "sha256":  "8445c3743fd5a22945ea67335cf9889da6a164e5610c2b7a23f07447ceebdc3b"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/protocol.py",
+                               "bytes":  6189,
+                               "sha256":  "815a8edc057c8a7f3907875938208ac88e5987c0cd797bcf997dc946c84aa2c8"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/reconciliation.py",
+                               "bytes":  14706,
+                               "sha256":  "b269a636b6e31e08c6998b7f0242dc7fb1d9f10353ab982be2d93d6a43d902c2"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/runtime.py",
+                               "bytes":  20480,
+                               "sha256":  "591677710011ea0194d45f0f5e221cda5de53f00a2361981b2e228ccf88c622f"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/runtime_service.py",
+                               "bytes":  35567,
+                               "sha256":  "7fd0653b37d45219c9017129e1173cce60386e165172aaad5c2881e99abfc3d3"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/source.py",
+                               "bytes":  7806,
+                               "sha256":  "d68e8b058c1f31300781fdc016cbfd41f8aff8dc53fc49b90ed39d907654e40d"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/source_integration.py",
+                               "bytes":  51193,
+                               "sha256":  "7aa79e845c4d44c81f3ad451c4c4cf432ee36ec42fff2dc76717d4111c048b61"
+                           },
+                           {
+                               "path":  "evidence/lineage/opt_trad_bot_stale_pkg/testing.py",
+                               "bytes":  7540,
+                               "sha256":  "1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba"
+                           },
+                           {
+                               "path":  "evidence/lineage/probe_activation.py",
+                               "bytes":  1522,
+                               "sha256":  "fab5dbe36f7794d597dfd37c8017f44527dad9e99f95c53a4e110b765d3fb62a"
+                           },
+                           {
+                               "path":  "evidence/lineage/probe_pg_cycle.py",
+                               "bytes":  2158,
+                               "sha256":  "0548001ee4ad5ff8de62fd3742a888d05752caaf70a4325a8b0343b53798137d"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/__init__.py",
+                               "bytes":  1319,
+                               "sha256":  "01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/activation.py",
+                               "bytes":  4845,
+                               "sha256":  "8bb1196418e624725d891464707bb6c0324cc156095998e3c66ebd4c316673ee"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/cli.py",
+                               "bytes":  22903,
+                               "sha256":  "b5aaf8848ed5704821a9ce0cd58ee5c49d392b45dee97d6014d71d4d617d5ee8"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/constants.py",
+                               "bytes":  8781,
+                               "sha256":  "8677ddad908003188f2f18a8b469eb7576531eae4739f0af0a05879c77bac78e"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/diagnostics.py",
+                               "bytes":  3150,
+                               "sha256":  "1972b224bd46ea84f8e8d32cf171e23a5f643022a52a392e696fb63be746701d"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/features.py",
+                               "bytes":  8236,
+                               "sha256":  "bd5e21754fd5fb51b210a0371260ebca36ceab4e36b5f911c2641db6ce909372"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/market_feed_mdv1.py",
+                               "bytes":  28790,
+                               "sha256":  "78a7f3da6312d2f4830c6413f3296bc225e06c73376f1cfe1e19570019a4c0d1"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/metrics.py",
+                               "bytes":  6946,
+                               "sha256":  "dbe68695637ac5b52a480473e67b95e49a2329797aa60ce4c2132adae95c08a7"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/observation_capture.py",
+                               "bytes":  6151,
+                               "sha256":  "ad437e48dc54bf14f0edb6022896939b45eb67e96afd3bffea1def08b159eb31"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/persistence.py",
+                               "bytes":  63753,
+                               "sha256":  "28b86ac48844f8d467511cae4384d28b81d7e8308adad71d0729b24080924bb7"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/protocol.py",
+                               "bytes":  6189,
+                               "sha256":  "815a8edc057c8a7f3907875938208ac88e5987c0cd797bcf997dc946c84aa2c8"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/reconciliation.py",
+                               "bytes":  14706,
+                               "sha256":  "b269a636b6e31e08c6998b7f0242dc7fb1d9f10353ab982be2d93d6a43d902c2"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/runtime.py",
+                               "bytes":  20480,
+                               "sha256":  "591677710011ea0194d45f0f5e221cda5de53f00a2361981b2e228ccf88c622f"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/runtime_service.py",
+                               "bytes":  63722,
+                               "sha256":  "0ffa868fb19e8c2ae4956cba2c7756ca2fee1766179abd7ee73d846fd73af503"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/source.py",
+                               "bytes":  7806,
+                               "sha256":  "d68e8b058c1f31300781fdc016cbfd41f8aff8dc53fc49b90ed39d907654e40d"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/source_integration.py",
+                               "bytes":  51193,
+                               "sha256":  "7aa79e845c4d44c81f3ad451c4c4cf432ee36ec42fff2dc76717d4111c048b61"
+                           },
+                           {
+                               "path":  "evidence/lineage/release_v3_pkg/testing.py",
+                               "bytes":  7540,
+                               "sha256":  "1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba"
+                           },
+                           {
+                               "path":  "evidence/lineage/vps_migrations/098_me_entry_quality_prospective_oos_v1.sql",
+                               "bytes":  33336,
+                               "sha256":  "c71e9b950d1261f3d432fa2d12337a8eefe5022be8b44151fd18ee45e410f902"
+                           },
+                           {
+                               "path":  "evidence/lineage/vps_migrations/099_me_entry_quality_prospective_oos_funding_signed_v1.sql",
+                               "bytes":  5427,
+                               "sha256":  "2a444929690e652e9dd4677e562908e5673e1bc9de9d5216ff70c34daec28301"
+                           },
+                           {
+                               "path":  "evidence/lineage/vps_migrations/100_me_entry_quality_source_capture_accounting_v1.sql",
+                               "bytes":  8972,
+                               "sha256":  "64eb315bf4d43d71e531429b1c42f848266324848b2226f5933775fe0b3ecb62"
+                           },
+                           {
+                               "path":  "evidence/lineage/vps_report/10_monitoring_sql.md",
+                               "bytes":  15687,
+                               "sha256":  "9574513b9f2551bec8a5cd078acdcc538834a0847b11efaee7a008118d39c282"
+                           },
+                           {
+                               "path":  "evidence/phase01_baseline_reproduction.txt",
+                               "bytes":  118496,
+                               "sha256":  "4d4c8ca9f5249a871e10b075a646bab96ef2ab2d636c28f5136a16d7ce6be0ca"
+                           },
+                           {
+                               "path":  "evidence/phase01_true_baseline_reproduction.txt",
+                               "bytes":  77304,
+                               "sha256":  "2dbb5e36ee1b849c68a9fbe9c2697863e610cf908ad727ede1cf8fa6bcf0c15b"
+                           },
+                           {
+                               "path":  "evidence/phase08_fingerprint_manifest.json",
+                               "bytes":  3951,
+                               "sha256":  "9218d80189177247e4c509255b7018a3844fb32d3c99001dac4b0bcb02b3aea8"
+                           },
+                           {
+                               "path":  "evidence/phase09_experiment_suite_post_repair.txt",
+                               "bytes":  694,
+                               "sha256":  "df37ce7df3f5f75dfe3a2146d41b6bf4d1c3b0e2bab8e1ce6fdd262ead2676c9"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_baseline_failed_list.txt",
+                               "bytes":  11615,
+                               "sha256":  "849b904d906bd2e8b93a2afbedfbd4d641ad09a23f14140210420bdb1a8b673b"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_post_repair.txt",
+                               "bytes":  1476782,
+                               "sha256":  "a2ea5ab82eec1b2045c7e25a1e416099ae28e03023c26b514a6f2e338ac9f95e"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_post_repair_failed_list.txt",
+                               "bytes":  21229,
+                               "sha256":  "c74dbec0868b0acd9197490fa21fc973d10c35838005857be7163f01a0d43957"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_true_baseline.txt",
+                               "bytes":  1560820,
+                               "sha256":  "a48dbdd58d033fcc323c42a2032178a4177688867f1d820c5e8ee58d17b2de7e"
+                           },
+                           {
+                               "path":  "evidence/production_audit_raw.txt",
+                               "bytes":  95879,
+                               "sha256":  "037d05059833de772d7b9d5f06def98ea482ee3534d7d1d8d3c2057ec8a618e7"
+                           }
+                       ]
+}

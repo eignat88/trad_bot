@@ -1,0 +1,123 @@
+﻿{
+  "fingerprint_computed": "9c918fd85c0587c8985865ddb3c92107975a2b559304b4c9a5c7dca235725357",
+  "fingerprint_expected": "9c918fd85c0587c8985865ddb3c92107975a2b559304b4c9a5c7dca235725357",
+  "match": true,
+  "protocol_version": "1.0.0",
+  "implementation_revision": "me-pqo-v1-admission-terminal-state-repair-v1",
+  "variants": [
+    "A",
+    "C",
+    "J",
+    "K"
+  ],
+  "effective_config": {
+    "experiment_id": "ME_INVERSE_SHORT_ENTRY_QUALITY_PROSPECTIVE_OOS_V1",
+    "protocol_version": "1.0.0",
+    "activation": "DISABLED",
+    "paper_only": true,
+    "prospective_only": true,
+    "source": {
+      "scanner": "MOMENTUM_EXHAUSTION_REVERSE_LONG_V2",
+      "source_direction": "LONG",
+      "trade_direction": "SHORT",
+      "event_kind": "PRE_FILTER_SOURCE",
+      "setup_state": "SETUP_READY",
+      "backfill_forbidden": true,
+      "idempotent_redelivery": true
+    },
+    "features": {
+      "formula_version": "discovery_v1",
+      "vwap_window_minutes": 120,
+      "vwap_formula": "sum(turnover)/sum(volume)",
+      "vwap_distance_formula": "(last_closed_close/vwap - 1) * 100",
+      "upper_wick_window_minutes": 1,
+      "upper_wick_formula": "(high - max(open, close)) / (high - low)",
+      "zero_range_wick_policy": "RESEARCH_ZERO",
+      "signal_age_formula": "decision_time - signal_time",
+      "point_in_time": true,
+      "window_completeness_required": true,
+      "no_zero_fill": true,
+      "immutable_snapshots": true
+    },
+    "admission": {
+      "check_order": [
+        "TTL",
+        "SYMBOL_ALREADY_OPEN",
+        "SYMBOL_COOLDOWN_12H",
+        "FAMILY_CAPACITY_12",
+        "VARIANT_ENTRY_QUALITY_FILTERS"
+      ],
+      "filter_failure": "TERMINAL_FILTER_REJECTED",
+      "source_unavailable": "RETRY_UNTIL_TTL",
+      "source_unavailable_at_ttl": "TERMINAL_SOURCE_BLOCKED",
+      "capacity_binding": "PENDING_UNTIL_SLOT_FREE_OR_TTL",
+      "features_recomputed_after_deferral": true,
+      "terminal_events_never_reactivated": true
+    },
+    "portfolio": {
+      "capacity_open_positions": 12,
+      "single_active_symbol": true,
+      "symbol_cooldown_hours": 12.0,
+      "partial_close_frees_capacity": false,
+      "isolated_per_variant": true,
+      "identical_starting_state": true,
+      "legacy_oos2_does_not_constrain": true
+    },
+    "execution": {
+      "entry_model": "NEXT_OBSERVED_MARKET_PRICE",
+      "sl_multiplier": 1.1,
+      "tp1_multiplier": 0.95,
+      "tp1_original_fraction": 0.5,
+      "tp2_multiplier": 0.93,
+      "tp2_remaining_fraction": 0.75,
+      "tp3_multiplier": 0.9,
+      "tp3_remaining_fraction": 1.0,
+      "max_hold_minutes": 7200,
+      "exit_order": "STOP_FIRST",
+      "dca": false,
+      "trailing": false,
+      "breakeven": false
+    },
+    "financials": {
+      "initial_balance": 10000.0,
+      "risk_per_trade": 0.005,
+      "max_symbol_exposure": 0.2,
+      "maker_fee": 0.0002,
+      "taker_fee": 0.00055,
+      "slippage_percent": 0.0005,
+      "funding_interval_hours": 8,
+      "funding_unknown_rate": "UNKNOWN"
+    },
+    "variants": [
+      {
+        "variant_id": "A",
+        "label": "CONTROL",
+        "entry_ttl_minutes": 120,
+        "vwap120_distance_min_pct": null,
+        "upper_wick_ratio_min": null
+      },
+      {
+        "variant_id": "C",
+        "label": "VWAP",
+        "entry_ttl_minutes": 120,
+        "vwap120_distance_min_pct": 0.1,
+        "upper_wick_ratio_min": null
+      },
+      {
+        "variant_id": "J",
+        "label": "VWAP_WICK",
+        "entry_ttl_minutes": 120,
+        "vwap120_distance_min_pct": 0.1,
+        "upper_wick_ratio_min": 0.3333333333333333
+      },
+      {
+        "variant_id": "K",
+        "label": "VWAP_TTL",
+        "entry_ttl_minutes": 15,
+        "vwap120_distance_min_pct": 0.1,
+        "upper_wick_ratio_min": null
+      }
+    ]
+  },
+  "activation_default": "DISABLED"
+}
