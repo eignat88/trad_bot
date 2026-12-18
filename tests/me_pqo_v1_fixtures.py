@@ -63,6 +63,8 @@ MIGRATION_PATHS = (
     / "099_me_entry_quality_prospective_oos_funding_signed_v1.sql",
     REPO_ROOT / "sql" / "migrations"
     / "100_me_entry_quality_source_capture_accounting_v1.sql",
+    REPO_ROOT / "sql" / "migrations"
+    / "101_me_entry_quality_exit_path_integrity_v1.sql",
 )
 
 PG_HOST = os.environ.get("ME_PQO_TEST_HOST", "127.0.0.1")
@@ -224,6 +226,7 @@ class InMemoryRepository:
         self.disposition_rows: dict[str, dict[str, Any]] = {}
         self.runtime_run_rows: list[dict[str, Any]] = []
         self.cursors: dict[str, str] = {}
+        self.exit_cursor_rows: dict[str, dict[str, Any]] = {}
         self.activation: dict[str, Any] | None = None
         self.fail_next_write = False
         self.commits = 0
@@ -255,6 +258,7 @@ class InMemoryRepository:
             "state": self.event_state_rows, "man": self.manifest_rows,
             "disp": self.disposition_rows, "runs": self.runtime_run_rows,
             "cursors": self.cursors,
+            "exit_cursors": self.exit_cursor_rows,
         })
         try:
             yield self
@@ -275,6 +279,7 @@ class InMemoryRepository:
             self.disposition_rows = snapshot["disp"]
             self.runtime_run_rows = snapshot["runs"]
             self.cursors = snapshot["cursors"]
+            self.exit_cursor_rows = snapshot["exit_cursors"]
             raise
         else:
             self.commits += 1
@@ -351,6 +356,29 @@ class InMemoryRepository:
             return False
         self.manifest_rows[row["fingerprint"]] = row
         return True
+
+    # -- exit candle walk cursor (migration 101) --------------------------
+    def upsert_exit_cursor(self, position_key: str, *, symbol: str,
+                           variant_id: str, next_open_ms: int,
+                           cursor_provenance: str = "WALK",
+                           bars_evaluated_total: int = 0,
+                           gap_state: str = "NONE",
+                           gap_start_ms: int | None = None,
+                           gap_end_ms: int | None = None,
+                           gap_first_seen_at: dt.datetime | None = None) -> None:
+        self.exit_cursor_rows[position_key] = {
+            "position_key": position_key, "symbol": symbol,
+            "variant_id": variant_id, "next_open_ms": int(next_open_ms),
+            "cursor_provenance": cursor_provenance,
+            "bars_evaluated_total": int(bars_evaluated_total),
+            "gap_state": gap_state,
+            "gap_start_ms": gap_start_ms, "gap_end_ms": gap_end_ms,
+            "gap_first_seen_at": gap_first_seen_at,
+        }
+
+    def get_exit_cursor(self, position_key: str) -> dict[str, Any] | None:
+        row = self.exit_cursor_rows.get(position_key)
+        return dict(row) if row is not None else None
 
     # -- cursor ----------------------------------------------------------
     def save_pipeline_cursor(self, variant_id: str, cursor: str) -> None:

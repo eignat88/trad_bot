@@ -57,7 +57,12 @@ SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "AVAXUSDT", "LINKUSDT")
 
 
 def flat_candles(price: float = 100.0):
-    return {s: flat_1m_rows(BASE - dt.timedelta(minutes=240), 2400, price)
+    # The synthetic world MUST cover the full holding horizon: the exit walk
+    # requires every eligible candle up to the deadline before a TIMEOUT can
+    # be finalized (Issue #359 exit-path integrity), so a 2400-row tape that
+    # simply ends before ``MAX_HOLD_MINUTES`` would (correctly) defer the
+    # timeout forever.
+    return {s: flat_1m_rows(BASE - dt.timedelta(minutes=240), 7500, price)
             for s in SYMBOLS}
 
 

@@ -161,11 +161,72 @@ def _build_adapter(args: argparse.Namespace):
     return ScannerSourceAdapter(transport)
 
 
+#: Market feed providers (Issue #359).  ``memory``/``jsonl`` stay available
+#: for testing and compatibility; ``mdv1`` is the production Bybit feed.
+MARKET_FEED_PROVIDERS = ("memory", "jsonl", "mdv1")
+
+#: Fail-closed marker used in production DB mode.
+MARKET_FEED_NOT_CONFIGURED = "MARKET_FEED_NOT_CONFIGURED"
+
+
 def _build_market_feed(args: argparse.Namespace):
+    """Build the market feed.  FAIL-CLOSED in production mode (Issue #359).
+
+    ``--market-provider mdv1`` wires the PQO production market adapter
+    (Bybit via the shared ``BybitClient`` and the global API rate limiter).
+    In ``--source db`` (production) mode an empty ``InMemoryMarketFeed`` is
+    NEVER a silent fallback: a missing or unconfigured market provider
+    aborts with an explicit ``MARKET_FEED_NOT_CONFIGURED``.
+    """
+    provider = getattr(args, "market_provider", None)
     path = getattr(args, "market_jsonl", None)
-    if path:
+    if provider is None:
+        provider = "jsonl" if path else "memory"
+    source = getattr(args, "source", "memory")
+    if source == "db" and provider == "memory":
+        raise CliError(
+            f"{MARKET_FEED_NOT_CONFIGURED}: production --source db forbids "
+            f"the empty InMemoryMarketFeed silent fallback.  Pass "
+            f"--market-provider mdv1 (real Bybit feed), or "
+            f"--market-provider jsonl with --market-jsonl PATH.", EXIT_CONFIG)
+    if provider == "mdv1":
+        return _build_mdv1_feed(args)
+    if provider == "jsonl":
+        if not path:
+            raise CliError("--market-provider jsonl needs --market-jsonl PATH",
+                           EXIT_CONFIG)
         return JsonlMarketFeed(path)
     return InMemoryMarketFeed()
+
+
+def _build_mdv1_feed(args: argparse.Namespace):
+    """Wire the production adapter; configuration errors are EXPLICIT.
+
+    Dependency/config problems abort with ``MARKET_FEED_NOT_CONFIGURED`` —
+    a wrong configuration can never silently degrade to empty data.
+    """
+    try:
+        from app.config import load_settings
+        from app.exchange.bybit_client import BybitClient
+    except Exception as exc:  # noqa: BLE001
+        raise CliError(
+            f"{MARKET_FEED_NOT_CONFIGURED}: mdv1 provider dependencies "
+            f"unavailable ({type(exc).__name__}: {exc})", EXIT_CONFIG) from exc
+    try:
+        from .market_feed_mdv1 import PqoMdv1MarketFeed
+    except Exception as exc:  # noqa: BLE001
+        raise CliError(
+            f"{MARKET_FEED_NOT_CONFIGURED}: PQO market adapter unavailable "
+            f"({type(exc).__name__}: {exc})", EXIT_CONFIG) from exc
+    try:
+        settings = load_settings()
+    except Exception as exc:  # noqa: BLE001
+        raise CliError(
+            f"{MARKET_FEED_NOT_CONFIGURED}: cannot load Bybit settings "
+            f"({type(exc).__name__}: {exc})", EXIT_CONFIG) from exc
+    return PqoMdv1MarketFeed(
+        BybitClient(settings),
+        max_quote_age_s=float(getattr(args, "market_max_quote_age", 120.0)))
 
 
 def _build_service(args: argparse.Namespace, repo_factory) -> RuntimeService:
@@ -236,6 +297,69 @@ def _cmd_health(args: argparse.Namespace, out: TextIO, repo_factory) -> int:
     finally:
         if service.repository is not None:
             service.repository.close()
+
+
+def _cmd_market_feed_preflight(args: argparse.Namespace, out: TextIO) -> int:
+    """READ-ONLY market-feed preflight (Issue #359 п.8).
+
+    Exercises the configured market provider against the live exchange and
+    prints provenance/coverage — WITHOUT starting admission and WITHOUT
+    writing any trading position or research decision.  Exit code is
+    fail-closed: any symbol without a usable quote or a complete VWAP-120
+    window fails the preflight.
+    """
+    feed = _build_market_feed(args)
+    symbols = [s.strip().upper() for s in
+               (getattr(args, "symbols", "") or "").split(",") if s.strip()]
+    if not symbols:
+        raise CliError("--symbols BTCUSDT,METAUSDT,... is required",
+                       EXIT_CONFIG)
+    now = dt.datetime.now(dt.timezone.utc)
+    report: dict[str, Any] = {
+        "command": "market-feed-preflight",
+        "read_only": True,
+        "admission": "NOT_STARTED",
+        "positions_written": 0,
+        "provider": getattr(feed, "provider_name", feed.__class__.__name__),
+        "cache_identity": getattr(feed, "cache_identity", None),
+        "generated_at": now.isoformat(),
+    }
+    begin = getattr(feed, "begin_cycle", None)
+    if begin is not None:
+        report["fetch"] = begin(symbols)
+    # PIT: the query instant is taken AFTER the fetch, so every observation
+    # is physically available (the decision-cutoff-after-fetch rule).
+    at_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+    per_symbol: dict[str, Any] = {}
+    failed = []
+    for symbol in symbols:
+        price = feed.observed_price(symbol, at_ms) \
+            if hasattr(feed, "observed_price") else None
+        funding = feed.funding_rate_at(symbol, at_ms) \
+            if hasattr(feed, "funding_rate_at") else None
+        cov = feed.coverage(symbol) if hasattr(feed, "coverage") else {}
+        ok = bool(price is not None and price.usable) and \
+            cov.get("complete_windows", 0) == 1
+        per_symbol[symbol] = {
+            "price_status": price.status if price is not None else None,
+            "price": price.value if price is not None and price.usable else None,
+            "funding_status": funding.status if funding is not None else None,
+            "funding_rate_percent": (
+                funding.value if funding is not None and funding.usable else None),
+            "coverage": cov,
+            "ok": ok,
+        }
+        if not ok:
+            failed.append(symbol)
+    report["symbols"] = per_symbol
+    diag_fn = getattr(feed, "diagnostics", None)
+    report["diagnostics"] = diag_fn() if diag_fn is not None else {}
+    status_fn = getattr(feed, "health_status", None)
+    report["health_status"] = status_fn() if status_fn is not None else None
+    report["result"] = "PASS" if not failed else "FAIL"
+    report["failed_symbols"] = failed
+    out.write(json.dumps(_jsonable(report), indent=2, sort_keys=True) + "\n")
+    return EXIT_OK if not failed else EXIT_CONFIG
 
 
 def _cmd_replay_state(args: argparse.Namespace, out: TextIO,
@@ -368,6 +492,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_health = sub.add_parser("health", help="print the health report")
     _add_source_args(p_health)
 
+    p_pre = sub.add_parser(
+        "market-feed-preflight",
+        help="READ-ONLY market-feed preflight (no admission, no positions)")
+    _add_source_args(p_pre)
+    p_pre.add_argument("--symbols", default="BTCUSDT,METAUSDT",
+                       help="comma-separated symbols to exercise")
+
     p_replay = sub.add_parser("replay-state",
                              help="dump reconstructed variant state")
     p_replay.add_argument("--variant", choices=list(VARIANT_IDS), default=None)
@@ -393,6 +524,13 @@ def _add_source_args(parser: argparse.ArgumentParser) -> None:
                         help="upstream table for --source db (read-only)")
     parser.add_argument("--market-jsonl", default=None,
                         help="JSONL market observation feed")
+    parser.add_argument("--market-provider",
+                        choices=list(MARKET_FEED_PROVIDERS), default=None,
+                        help="market feed provider: mdv1 = production Bybit "
+                             "feed (REQUIRED in --source db mode), "
+                             "jsonl/memory = testing & compatibility")
+    parser.add_argument("--market-max-quote-age", type=float, default=120.0,
+                        help="max quote age seconds before SOURCE_STALE")
     parser.add_argument("--prospective-start", default=None,
                         help="ISO timestamp of the prospective start")
 
@@ -417,6 +555,8 @@ def main(argv: Sequence[str] | None = None, *,
             return _cmd_run(args, out, factory)
         if args.command == "health":
             return _cmd_health(args, out, factory)
+        if args.command == "market-feed-preflight":
+            return _cmd_market_feed_preflight(args, out)
         if args.command == "replay-state":
             return _cmd_replay_state(args, out, factory)
         if args.command == "verify-fingerprint":

@@ -24,7 +24,11 @@ SCHEMA = "research_me_entry_quality_prospective_oos"
 #: It is deliberately NOT part of ``protocol.effective_config()``: the frozen
 #: protocol fingerprint covers protocol semantics only and must not change
 #: when only the implementation is repaired.
-IMPLEMENTATION_REVISION = "me-pqo-v1-source-capture-recovery-fix-v1"
+#:
+#: History: ``source-capture-recovery-fix-v1`` -> ``me-pqo-v1-market-feed-
+#: integration-v1`` (MARKET_FEED_FIX_TS anchor) -> ``me-pqo-v1-exit-path-
+#: integrity-v1`` (Issue #359 exit-path integrity fix).
+IMPLEMENTATION_REVISION = "me-pqo-v1-exit-path-integrity-v1"
 
 # Upstream source contract (Issue #305, `me_upstream_source_v1`).
 SOURCE_SCANNER = "MOMENTUM_EXHAUSTION_REVERSE_LONG_V2"

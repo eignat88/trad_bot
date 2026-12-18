@@ -451,3 +451,46 @@ def test_db_pipeline_cursor_survives_restart(db_repo):
         rows = ro.query(SQL_STATEMENTS["select_event_states"], ("A",))
     assert len(rows) == 1
     assert is_cursor_key(rows[0]["source_event_key"])
+
+
+# ==========================================================================
+# exit_eval_cursor (migration 101) — the durable exit-walk cursor
+# ==========================================================================
+@requires_pg
+def test_db_exit_eval_cursor_round_trips_and_enforces_the_minute_grid(db_repo):
+    first_seen = dt.datetime(2026, 12, 14, 0, 0, tzinfo=dt.timezone.utc)
+    key = "p1|2026-12-14T00:00:00+00:00"
+    db_repo.upsert_exit_cursor(key, symbol="BTCUSDT", variant_id="A",
+                               next_open_ms=1_800_000_000_000,
+                               cursor_provenance="RECONSTRUCTED",
+                               bars_evaluated_total=7,
+                               gap_state="TEMPORARY",
+                               gap_start_ms=1_800_000_000_000,
+                               gap_end_ms=1_800_000_060_000,
+                               gap_first_seen_at=first_seen)
+    row = db_repo.get_exit_cursor(key)
+    assert row is not None
+    assert row["symbol"] == "BTCUSDT"
+    assert row["next_open_ms"] == 1_800_000_000_000
+    assert row["cursor_provenance"] == "RECONSTRUCTED"
+    assert row["bars_evaluated_total"] == 7
+    assert row["gap_state"] == "TEMPORARY"
+
+    # idempotent upsert: a later walk save REPLACES the state in place
+    db_repo.upsert_exit_cursor(key, symbol="BTCUSDT", variant_id="A",
+                               next_open_ms=1_800_000_120_000,
+                               cursor_provenance="WALK",
+                               bars_evaluated_total=9)
+    row = db_repo.get_exit_cursor(key)
+    assert row["next_open_ms"] == 1_800_000_120_000
+    assert row["cursor_provenance"] == "WALK"
+    assert row["bars_evaluated_total"] == 9
+    assert row["gap_state"] == "NONE"
+    assert row["gap_start_ms"] is None
+
+    # the cursor can NEVER leave the UTC minute grid
+    with pytest.raises(Exception):
+        with db_repo.transaction():
+            db_repo.upsert_exit_cursor(key, symbol="BTCUSDT", variant_id="A",
+                                       next_open_ms=1_800_000_120_001)
+    assert db_repo.get_exit_cursor(key)["next_open_ms"] == 1_800_000_120_000
