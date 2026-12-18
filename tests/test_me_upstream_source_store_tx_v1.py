@@ -17,7 +17,9 @@ never finished their transaction) and locks the fix in:
 * UT-17..UT-18   fail-open capture statuses and the CAPTURED / DUPLICATE /
   NOT_ACTIVE regression matrix;
 * UT-19          the ERROR-path diagnostic health record after
-  ``broken=True`` (final hardening B1).
+  ``broken=True`` (final hardening B1);
+* UT-20          a FAILED rollback quarantines the connection — no further
+  DB I/O, diagnostics included (pre-merge safety gate §1).
 
 Plain pytest: no network, no DB.  The real-PostgreSQL evidence lives in
 ``tests/test_me_upstream_source_pg_idle_tx_v1.py`` (Issue #360) and
@@ -408,6 +410,10 @@ def test_ut08_rollback_failure_still_marks_store_broken():
         store.load_activation()
 
     assert store.broken is True, "rollback failure must not make the store reusable"
+    # Pre-merge gate §1: a connection whose rollback did not complete is
+    # quarantined (closed, all further DB I/O refused).
+    assert store._io_blocked is True
+    assert conn.closed is True
 
 
 def test_ut08b_rollback_failure_after_commit_failure_still_marks_broken():
@@ -425,6 +431,9 @@ def test_ut08b_rollback_failure_after_commit_failure_still_marks_broken():
     assert store.broken is True, (
         "a connection whose rollback also failed must never be reused"
     )
+    # Pre-merge gate §1: quarantine applies here as well.
+    assert store._io_blocked is True
+    assert conn.closed is True
 
 
 # ======================================================================
@@ -732,3 +741,76 @@ def test_ut19_diagnostic_health_after_broken_is_still_recorded():
 
     # ... and it never repairs the invalidated store.
     assert store.broken is True
+
+
+# ======================================================================
+# UT-20 — rollback failure QUARANTINES the connection (pre-merge gate §1)
+# ======================================================================
+
+def test_ut20_rollback_failure_quarantines_and_blocks_all_further_io():
+    """rollback() raises BEFORE finishing the transaction while the
+    connection stays usable: no later commit (diagnostics included) may
+    ever seal the unfinished save, and the ORIGINAL fetch error keeps
+    propagating.
+    """
+    fetch_boom = RuntimeError("fetch exploded with the transaction open")
+    conn = ScriptedConnection(
+        fail={
+            "fetchone": {1: fetch_boom},
+            "rollback": RuntimeError("rollback exploded"),
+        },
+    )
+    store = PgUpstreamSourceStore(conn)
+
+    # The ORIGINAL exception propagates — not the rollback error.
+    with pytest.raises(RuntimeError, match="fetch exploded"):
+        store.save_event(build_event(make_candidate()))
+
+    assert store.broken is True
+    assert store._io_blocked is True, "failed rollback must quarantine"
+    assert conn.closed is True, "the unfit connection must be closed"
+    assert conn.commits == 0, "nothing may commit the unfinished save"
+
+    executed_before = len(conn.executed)
+
+    # Diagnostics AND business operations are now refused without a
+    # single DB call — record_health() cannot reach a commit that would
+    # seal the still-open transaction.
+    with pytest.raises(RuntimeError, match="quarantined"):
+        store.record_health(CAPTURE_ERROR)
+    with pytest.raises(RuntimeError, match="quarantined"):
+        store.load_activation()
+    with pytest.raises(RuntimeError, match="quarantined"):
+        store.save_event(build_event(make_candidate()))
+
+    assert len(conn.executed) == executed_before, (
+        "no DB I/O may happen on a quarantined connection"
+    )
+    assert conn.commits == 0
+    assert conn._phase_calls.get("rollback", 0) >= 1, (
+        "the failed rollback was attempted"
+    )
+    assert store.broken is True, "quarantine never repairs the store"
+
+
+def test_ut20b_successful_rollback_keeps_diagnostics_usable():
+    """Symmetric guarantee (pre-merge gate §1): when the rollback DOES
+    complete, the ERROR-path health diagnostic still writes normally —
+    quarantine must not over-trigger."""
+    conn = ScriptedConnection(
+        fetch_script=[None, ACTIVATION_ROW],
+        fail={"execute": {3: RuntimeError("insert exploded")}},
+    )
+    store = PgUpstreamSourceStore(conn)
+
+    status = capture_with_status(
+        store, make_candidate(), env=ENABLED, clock=fixed_clock,
+    )
+
+    assert status == CAPTURE_ERROR
+    assert store.broken is True
+    assert store._io_blocked is False, "successful rollback must not quarantine"
+    assert conn.closed is False, "the connection stays usable for diagnostics"
+    health_sql = [sql for sql, _ in conn.executed if "capture_health" in sql]
+    assert health_sql, "diagnostic must still write after a CLEAN rollback"
+    assert conn.commits == 3

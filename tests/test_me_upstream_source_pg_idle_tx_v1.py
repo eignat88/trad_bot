@@ -58,6 +58,7 @@ from app.research.me_upstream_source_v1.activation import (  # noqa: E402
 from app.research.me_upstream_source_v1.capture import (  # noqa: E402
     CAPTURED,
     CAPTURE_DUPLICATE,
+    CAPTURE_ERROR,
     CAPTURE_NOT_ACTIVE,
     capture_with_status,
 )
@@ -151,34 +152,89 @@ CANDLE_MS = int(SIGNAL_TIME.timestamp() // 300) * 300_000
 ENABLED = {ACTIVATION_FLAG: "1"}
 
 
-def _server_ok() -> bool:
-    """Opt-in flag + loopback host + designated-instance marker.
+def _instance_token() -> str | None:
+    """Fresh identity probe of the designated test instance (or None).
 
-    Any doubt => False => the module-level ``skipif`` ends the suite in
-    SAFE MODE (no connection, no DDL).
+    Combines three signals — loopback host, the designated-test-DB
+    marker AND the instance's ``system_identifier`` (superuser-only,
+    best-effort): a database with a standard name is NOT accepted as
+    absolute proof of instance identity (pre-merge safety gate §2).
+    The token is captured at the module gate and re-verified
+    immediately before EVERY administrative operation.
     """
-    if os.environ.get("ME_UPS360_PG_IT") != "1":
-        return False
     if HOST is None:
-        return False  # external/unknown HOST refused before connecting
+        return None
     try:
         conn = pg8000_dbapi.connect(
             host=HOST, port=PORT, database="postgres", user=USER,
             password=PASSWORD, timeout=5,
         )
-        try:
-            return _is_designated_test_instance(conn)
-        finally:
-            conn.close()
     except Exception:
+        return None
+    try:
+        if not _is_designated_test_instance(conn):
+            return None
+        cur = conn.cursor()
+        try:
+            try:
+                cur.execute(
+                    "SELECT system_identifier::text FROM pg_control_system()"
+                )
+                sys_id = str(cur.fetchone()[0])
+            except Exception:  # pragma: no cover - non-superuser fallback
+                sys_id = "unavailable"
+            cur.execute("SELECT current_setting('server_version')")
+            version = str(cur.fetchone()[0])
+        finally:
+            cur.close()
+        return f"{MARKER_DATABASE}|{version}|{sys_id}"
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
+# Token captured when the module-level gate confirmed the instance;
+# every admin operation re-probes and must see the SAME token.
+_INSTANCE_TOKEN: str | None = None
+
+
+def _server_ok() -> bool:
+    """Opt-in flag + loopback host + designated-instance identity.
+
+    Any doubt => False => the module-level ``skipif`` ends the suite in
+    SAFE MODE (no connection, no DDL).
+    """
+    global _INSTANCE_TOKEN
+    if os.environ.get("ME_UPS360_PG_IT") != "1":
         return False
+    if HOST is None:
+        return False  # external/unknown HOST refused before connecting
+    token = _instance_token()
+    if token is None:
+        return False
+    _INSTANCE_TOKEN = token
+    return True
+
+
+def _require_designated_instance() -> bool:
+    """Re-verify instance identity IMMEDIATELY before an admin operation.
+
+    Not only at collection time: CREATE / DDL / DROP re-probe the live
+    instance and compare against the token captured by the module gate.
+    Marker missing or a DIFFERENT instance (e.g. a tunnel that appeared
+    mid-run) => False => the operation is refused (safe mode).
+    """
+    if _INSTANCE_TOKEN is None:
+        return False
+    return _instance_token() == _INSTANCE_TOKEN
 
 
 pytestmark = pytest.mark.skipif(
     not _server_ok(),
     reason=(
         "ME_UPS360_PG_IT != 1, host is not loopback, or the instance "
-        f"lacks the designated test marker '{MARKER_DATABASE}' — "
+        f"lacks the designated identity '{MARKER_DATABASE}' — "
         "Issue #360 idle-in-transaction IT skipped (safe mode)"
     ),
 )
@@ -188,12 +244,13 @@ pytestmark = pytest.mark.skipif(
 
 
 def _admin_connect(dbname: str = "postgres"):
-    """Administrative connection — ONLY to ``postgres`` or a proven
-    scratch name of this run (defense in depth, P3-2)."""
-    if dbname != "postgres" and not _safe_scratch_name(dbname):
+    """Administrative connection — ONLY to ``postgres`` or a scratch
+    database PROVEN to belong to the CURRENT run (``_owns_scratch``:
+    format alone is not enough, pre-merge safety gate §2)."""
+    if dbname != "postgres" and not _owns_scratch(dbname):
         raise RuntimeError(
             f"refusing to open an admin connection to {dbname!r}: "
-            "not a designated scratch database of this run"
+            "not owned by the current test run"
         )
     return pg8000_dbapi.connect(
         host=HOST, port=PORT, database=dbname, user=USER,
@@ -207,6 +264,11 @@ def scratch_db():
     if not _safe_scratch_name(name):  # pragma: no cover - construction guard
         pytest.skip(
             "scratch database name failed the safety check (safe mode)"
+        )
+    if not _require_designated_instance():
+        pytest.skip(
+            "designated test instance not re-confirmable before "
+            "CREATE DATABASE (safe mode)"
         )
     admin = _admin_connect("postgres")
     try:
@@ -227,6 +289,12 @@ def scratch_db():
             # Cannot be proven to belong to this run — refuse the DROP
             # (safe mode) rather than risk touching a foreign database.
             return
+        if not _require_designated_instance():
+            # Identity no longer confirmable immediately before the
+            # admin operation — refuse the DROP (safe mode); the inert
+            # scratch database is left behind rather than risking a
+            # foreign instance.
+            return
         _CREATED_SCRATCH.discard(name)
         admin = _admin_connect("postgres")
         try:
@@ -243,6 +311,15 @@ def scratch_db():
 @pytest.fixture()
 def env(scratch_db):
     """Fresh migrated schema + dedicated store + observing connection."""
+    if not _owns_scratch(scratch_db):
+        pytest.skip(
+            "scratch database not owned by the current run (safe mode)"
+        )
+    if not _require_designated_instance():
+        pytest.skip(
+            "designated test instance not re-confirmable before the "
+            "migration DDL (safe mode)"
+        )
     setup = _admin_connect(scratch_db)
     try:
         cur = setup.cursor()
@@ -352,6 +429,34 @@ def count_events(env) -> int:
         "SELECT COUNT(*) FROM research_me_upstream_coverage.source_event"
     )
     return int(cur.fetchone()[0])
+
+
+def count_health(env) -> int:
+    cur = env.observer.cursor()
+    cur.execute(
+        "SELECT COUNT(*) FROM research_me_upstream_coverage.capture_health"
+    )
+    return int(cur.fetchone()[0])
+
+
+def assert_backend_gone(env, pid: int, when: str, timeout: float = 5.0) -> None:
+    """The backend of a CLOSED connection must disappear (poll briefly)."""
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    while True:
+        cur = env.observer.cursor()
+        cur.execute(
+            "SELECT count(*) FROM pg_stat_activity "
+            f"WHERE pid = {int(pid)}"
+        )
+        if int(cur.fetchone()[0]) == 0:
+            return
+        if _time.monotonic() >= deadline:
+            raise AssertionError(
+                f"{when}: backend {pid} still present after close"
+            )
+        _time.sleep(0.1)
 
 
 # ─── backend state after successful / empty SELECT ───────────────────────
@@ -707,3 +812,131 @@ class TestAmbiguousCommitRedelivery:
         assert env.store.broken is False
         assert count_events(env) == 1
         assert_backend_idle(env, "after failed-commit redelivery")
+
+
+# ─── rollback failure: quarantine (pre-merge safety gate §1) ────────────
+
+
+class _StuckCursor:
+    """Real cursor whose fetchone() fails at the N-th call (save fetch)."""
+
+    def __init__(self, real, state: dict) -> None:
+        self._real = real
+        self._state = state
+
+    def execute(self, sql, params=None):
+        return self._real.execute(sql, params)
+
+    def fetchone(self):
+        self._state["fetches"] += 1
+        if self._state["fetches"] == self._state["fail_at"]:
+            # Snapshot how many cursors existed AT the failure moment —
+            # afterwards NO new cursor may ever appear (no DB I/O).
+            self._state["cursor_calls_at_failure"] = self._state["cursor_calls"]
+            raise RuntimeError("fetch exploded with the transaction open")
+        return self._real.fetchone()
+
+    def close(self):
+        return self._real.close()
+
+
+class _StuckTransactionConnection:
+    """INSERT executed, fetch fails, rollback raises BEFORE finishing the
+    transaction — and the connection stays fully usable (the exact
+    pre-merge gate §1 scenario; nothing here closes the socket itself).
+    """
+
+    def __init__(self, real, fail_fetch_at: int = 3) -> None:
+        self._real = real
+        self._state = {
+            "fetches": 0,
+            "fail_at": fail_fetch_at,
+            "cursor_calls": 0,
+            "cursor_calls_at_failure": None,
+        }
+        self.rollbacks = 0
+        self.closed = False
+
+    @property
+    def state(self) -> dict:
+        return self._state
+
+    def cursor(self):
+        self._state["cursor_calls"] += 1
+        return _StuckCursor(self._real.cursor(), self._state)
+
+    def commit(self):
+        return self._real.commit()
+
+    def rollback(self):
+        self.rollbacks += 1
+        raise RuntimeError("rollback exploded BEFORE finishing the transaction")
+
+    def close(self):
+        self.closed = True
+        return self._real.close()
+
+
+class TestRollbackFailureQuarantine:
+    def test_rollback_failure_never_commits_the_original_record(self, env):
+        """Pre-merge safety gate §1: rollback() raises before the
+        transaction finishes while the connection stays usable.
+
+        The subsequent ERROR-path diagnostic ``record_health()`` must NOT
+        be able to commit the unfinished save INSERT: the store is
+        quarantined (all further DB I/O refused, connection closed), the
+        ORIGINAL record stays absent, and the scanner contour recovers via
+        redelivery on a fresh connection.
+        """
+        activate(env)
+        poisoned_store = connect_pg_store(
+            host=HOST, port=PORT, database=env.dbname, user=USER,
+            password=PASSWORD,
+        )
+        pid = _backend_pid(poisoned_store)
+        double = _StuckTransactionConnection(
+            poisoned_store._conn, fail_fetch_at=3,
+        )
+        store = PgUpstreamSourceStore(double)
+
+        status = capture_with_status(store, make_candidate(), env=ENABLED)
+
+        # Fail-open status; store invalidated; rollback attempted; the
+        # connection — whose rollback did NOT complete — is quarantined.
+        assert status == CAPTURE_ERROR
+        assert store.broken is True
+        assert store._io_blocked is True
+        assert double.rollbacks >= 1, "rollback was attempted"
+        assert double.closed is True, (
+            "a connection whose rollback failed must be closed"
+        )
+
+        # No DB I/O after the failure: the diagnostic could not even
+        # create a cursor, so it could never reach a commit.
+        assert double.state["cursor_calls_at_failure"] is not None
+        assert double.state["cursor_calls"] == double.state["cursor_calls_at_failure"], (
+            "diagnostic performed DB I/O on the quarantined connection"
+        )
+
+        # THE actual state of the original record: the unfinished INSERT
+        # must NEVER become durable — not even via a later diagnostic
+        # commit that would seal the still-open transaction.
+        assert count_events(env) == 0, (
+            "the unfinished save INSERT became durable — a diagnostic "
+            "commit sealed the un-rolled-back transaction"
+        )
+        assert count_health(env) == 0, (
+            "a diagnostic row must not exist on a quarantined connection"
+        )
+
+        # The physical backend of the closed connection is gone: nothing
+        # can linger as 'idle in transaction'.
+        assert_backend_gone(env, pid, "after quarantine")
+
+        # The scanner contour recovers: redelivery of the same signal on
+        # the healthy store captures exactly once.
+        assert capture_with_status(
+            env.store, make_candidate(), env=ENABLED,
+        ) == CAPTURED
+        assert count_events(env) == 1
+        assert_backend_idle(env, "after quarantine recovery")

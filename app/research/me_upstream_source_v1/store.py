@@ -352,6 +352,13 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
     ) -> None:
         self._conn = connection
         self.broken = False
+        # Pre-merge safety gate (Issue #360 §1): set when a ROLLBACK did
+        # NOT complete — the server-side transaction state is then unknown
+        # and ANY later commit could seal unfinished work (e.g. a failed
+        # save's INSERT committed together with a diagnostic health row).
+        # While set, no code path may perform any further DB I/O on this
+        # connection, diagnostics included; the connection is closed.
+        self._io_blocked = False
         self.expected_fingerprint = (
             expected_fingerprint if expected_fingerprint is not None
             else _default_fingerprint()
@@ -364,11 +371,39 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
             logger.debug("me upstream source store close failed", exc_info=True)
 
     # -- helpers ----------------------------------------------------------
-    def _rollback(self) -> None:
+    def _rollback(self) -> bool:
+        """Best-effort ROLLBACK; returns True only when it COMPLETED."""
         try:
             self._conn.rollback()
+            return True
         except Exception:  # pragma: no cover - defensive
             logger.debug("me upstream source store rollback failed", exc_info=True)
+            return False
+
+    def _quarantine(self) -> None:
+        """Rollback failed: the connection is unfit for ANY further use.
+
+        Block every future DB I/O first (even if the physical close
+        below fails), then close the connection best-effort — closing
+        the socket also makes PostgreSQL abort the unfinished server
+        transaction, so nothing can be committed later.
+        """
+        self._io_blocked = True
+        try:
+            self._conn.close()
+        except Exception:  # pragma: no cover - defensive
+            logger.debug(
+                "me upstream source store quarantine close failed",
+                exc_info=True,
+            )
+
+    def _ensure_io_allowed(self) -> None:
+        """Refuse DB I/O on a quarantined connection (no driver call)."""
+        if self._io_blocked:
+            raise RuntimeError(
+                "me upstream source store: connection quarantined after a "
+                "failed rollback — no further DB I/O (Issue #360 §1)"
+            )
 
     def _invalidate(self) -> None:
         """Mark the store broken and best-effort ROLLBACK (Issue #360).
@@ -379,9 +414,18 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
         itself fails can never leave a reusable connection behind — the
         caller discards a broken store and reconnects under the existing
         bounded backoff ladder (unchanged).
+
+        Pre-merge safety gate (Issue #360 §1): when the rollback does NOT
+        complete, the connection is additionally QUARANTINED — all further
+        DB I/O (diagnostics included) is refused and the physical
+        connection is closed, because a later commit on the still-open
+        transaction could otherwise seal the very work that failed.  A
+        SUCCESSFUL rollback leaves the connection usable for the ERROR-path
+        health diagnostic (unchanged behaviour).
         """
         self.broken = True
-        self._rollback()
+        if not self._rollback():
+            self._quarantine()
 
     def _close_cursor(self, cur: Any) -> None:
         """Best-effort cursor release; never masks the primary failure."""
@@ -392,6 +436,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 "me upstream source store cursor close failed", exc_info=True)
 
     def _execute(self, sql: str, params: tuple | list = ()) -> Any:
+        self._ensure_io_allowed()
         cur = None
         try:
             cur = self._conn.cursor()
@@ -422,6 +467,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
         On failure the connection is invalidated (rolled back + marked
         broken) and the ORIGINAL error is re-raised — never swallowed.
         """
+        self._ensure_io_allowed()
         try:
             self._conn.commit()
         except Exception:

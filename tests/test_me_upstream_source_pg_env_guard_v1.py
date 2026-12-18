@@ -108,17 +108,28 @@ def test_ownership_requires_current_run_membership():
     assert itmod._owns_scratch(name) is False
 
 
-# ─── designated-instance marker ──────────────────────────────────────────
+# ─── designated-instance marker + identity token ─────────────────────────
 
 
 class _FakeCursor:
-    def __init__(self, row):
-        self._row = row
+    """Routes the three identity queries by SQL substring."""
+
+    def __init__(self, conn: "_FakeConn") -> None:
+        self._conn = conn
+        self._row = None
         self.executed: list[tuple] = []
         self.closed = False
 
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
+        if "pg_database" in sql:
+            self._row = self._conn.marker_row
+        elif "pg_control_system" in sql:
+            self._row = (self._conn.system_id,)
+        elif "server_version" in sql:
+            self._row = ("17.2",)
+        else:
+            self._row = None
 
     def fetchone(self):
         return self._row
@@ -128,8 +139,10 @@ class _FakeCursor:
 
 
 class _FakeConn:
-    def __init__(self, row):
-        self.cur = _FakeCursor(row)
+    def __init__(self, marker_row, system_id: str = "7655365611526876052"):
+        self.marker_row = marker_row
+        self.system_id = system_id
+        self.cur = _FakeCursor(self)
         self.closed = False
 
     def cursor(self):
@@ -158,6 +171,78 @@ def test_marker_database_is_the_repo_designated_test_db():
     assert itmod.MARKER_DATABASE == "trad_bot_migration_test"
 
 
+def test_instance_token_requires_marker(monkeypatch):
+    monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+    monkeypatch.setattr(itmod_pg8000, "connect", lambda **kw: _FakeConn(None))
+    assert itmod._instance_token() is None, "marker absent -> no identity"
+
+
+def test_instance_token_encodes_version_and_system_identifier(monkeypatch):
+    monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+    monkeypatch.setattr(
+        itmod_pg8000, "connect",
+        lambda **kw: _FakeConn((1,), system_id="111"),
+    )
+    assert (
+        itmod._instance_token()
+        == f"{itmod.MARKER_DATABASE}|17.2|111"
+    )
+
+
+def test_instance_token_none_when_unreachable(monkeypatch):
+    monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+
+    def _refuse(**kwargs):
+        raise ConnectionRefusedError("no server")
+
+    monkeypatch.setattr(itmod_pg8000, "connect", _refuse)
+    assert itmod._instance_token() is None
+
+
+def test_instance_token_none_for_external_host(monkeypatch):
+    monkeypatch.setattr(itmod, "HOST", None)
+
+    def _boom(**kwargs):  # pragma: no cover
+        raise AssertionError("no connection to a non-loopback host")
+
+    monkeypatch.setattr(itmod_pg8000, "connect", _boom)
+    assert itmod._instance_token() is None
+
+
+def test_admin_ops_reverify_instance_identity(monkeypatch):
+    """Pre-merge gate §2: identity is re-checked IMMEDIATELY before each
+    admin operation — a marker-only match is not enough; the system
+    identifier must be the SAME instance captured at the module gate."""
+    monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+    monkeypatch.setattr(
+        itmod, "_INSTANCE_TOKEN",
+        f"{itmod.MARKER_DATABASE}|17.2|111",
+    )
+
+    # Same instance -> admin operation allowed.
+    monkeypatch.setattr(
+        itmod_pg8000, "connect",
+        lambda **kw: _FakeConn((1,), system_id="111"),
+    )
+    assert itmod._require_designated_instance() is True
+
+    # A DIFFERENT instance behind the same loopback (e.g. a tunnel that
+    # appeared mid-run) -> refused.
+    monkeypatch.setattr(
+        itmod_pg8000, "connect",
+        lambda **kw: _FakeConn((1,), system_id="222"),
+    )
+    assert itmod._require_designated_instance() is False
+
+    # Marker disappeared -> refused.
+    monkeypatch.setattr(itmod_pg8000, "connect", lambda **kw: _FakeConn(None))
+    assert itmod._require_designated_instance() is False
+
+    # No gate token at all -> refused.
+    monkeypatch.setattr(itmod, "_INSTANCE_TOKEN", None)
+    assert itmod._require_designated_instance() is False
+
+
 # ─── admin-connect refusal + safe-mode gate ──────────────────────────────
 
 
@@ -174,6 +259,21 @@ def test_admin_connect_refuses_foreign_database(monkeypatch):
         itmod._admin_connect('me_ups360_it_x"; DROP DATABASE trad_bot; --')
 
 
+def test_admin_connect_refuses_valid_format_foreign_scratch(monkeypatch):
+    """Pre-merge gate §2: a name that is PERFECTLY valid by format but
+    not owned by the current run must still be refused — ownership, not
+    format, is the gate."""
+    def _boom(*args, **kwargs):  # pragma: no cover - must never run
+        raise AssertionError("a connection must NOT be opened")
+
+    monkeypatch.setattr(itmod_pg8000, "connect", _boom)
+    foreign = itmod.SCRATCH_PREFIX + "fedcba9876"
+    assert itmod._safe_scratch_name(foreign) is True  # valid BY FORMAT
+    assert foreign not in itmod._CREATED_SCRATCH      # but NOT ours
+    with pytest.raises(RuntimeError, match="not owned by the current"):
+        itmod._admin_connect(foreign)
+
+
 def test_admin_connect_allows_postgres_and_owned_scratch(monkeypatch):
     sentinel = object()
     seen: list[tuple] = []
@@ -185,12 +285,17 @@ def test_admin_connect_allows_postgres_and_owned_scratch(monkeypatch):
     monkeypatch.setattr(itmod_pg8000, "connect", _fake_connect)
     assert itmod._admin_connect("postgres") is sentinel
     owned = itmod.SCRATCH_PREFIX + "0123456789"
-    assert itmod._admin_connect(owned) is sentinel
+    itmod._CREATED_SCRATCH.add(owned)   # created by THIS run
+    try:
+        assert itmod._admin_connect(owned) is sentinel
+    finally:
+        itmod._CREATED_SCRATCH.discard(owned)
     assert [k["database"] for k in seen] == ["postgres", owned]
 
 
 def test_server_ok_false_without_opt_in_flag(monkeypatch):
     monkeypatch.delenv("ME_UPS360_PG_IT", raising=False)
+    monkeypatch.setattr(itmod, "_INSTANCE_TOKEN", None)
 
     def _boom(*args, **kwargs):  # pragma: no cover
         raise AssertionError("no connection without the opt-in flag")
@@ -202,6 +307,7 @@ def test_server_ok_false_without_opt_in_flag(monkeypatch):
 def test_server_ok_false_for_non_loopback_host(monkeypatch):
     monkeypatch.setenv("ME_UPS360_PG_IT", "1")
     monkeypatch.setattr(itmod, "HOST", None)  # external host resolution
+    monkeypatch.setattr(itmod, "_INSTANCE_TOKEN", None)
 
     def _boom(*args, **kwargs):  # pragma: no cover
         raise AssertionError("no connection to a non-loopback host")
@@ -213,6 +319,7 @@ def test_server_ok_false_for_non_loopback_host(monkeypatch):
 def test_server_ok_requires_the_designated_instance_marker(monkeypatch):
     monkeypatch.setenv("ME_UPS360_PG_IT", "1")
     monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+    monkeypatch.setattr(itmod, "_INSTANCE_TOKEN", None)
 
     # Loopback reachable, but the marker is ABSENT -> safe mode.
     absent = _FakeConn(None)
@@ -220,16 +327,18 @@ def test_server_ok_requires_the_designated_instance_marker(monkeypatch):
     assert itmod._server_ok() is False
     assert absent.closed is True, "probe connection must always close"
 
-    # Marker present -> designated test instance.
-    present = _FakeConn((1,))
+    # Marker present + identity captured -> designated test instance.
+    present = _FakeConn((1,), system_id="111")
     monkeypatch.setattr(itmod_pg8000, "connect", lambda **kw: present)
     assert itmod._server_ok() is True
     assert present.closed is True, "probe connection must always close"
+    assert itmod._INSTANCE_TOKEN == f"{itmod.MARKER_DATABASE}|17.2|111"
 
 
 def test_unreachable_server_fails_closed(monkeypatch):
     monkeypatch.setenv("ME_UPS360_PG_IT", "1")
     monkeypatch.setattr(itmod, "HOST", "127.0.0.1")
+    monkeypatch.setattr(itmod, "_INSTANCE_TOKEN", None)
 
     def _refuse(**kwargs):
         raise ConnectionRefusedError("no server")
