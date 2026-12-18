@@ -862,6 +862,12 @@ def test_every_frozen_and_allowlisted_path_routes_on(tmp_path, monkeypatch):
         # and must route the FULL PR gate (NO_PHASE2), exactly like the
         # cross-PR paths above.
         "tests/test_issue340_review_tools_and_routing_v1.py",
+        # Issue #360 (Scanner idle-in-transaction fix): app/research/
+        # me_upstream_source_v1/store.py is the ONE tracked pre-existing
+        # file the fix edits (transaction lifecycle only) — NOT a phase-2
+        # surface, so it must route the FULL PR gate (NO_PHASE2) exactly
+        # like the cross-PR paths above (same class as coverage.py).
+        "app/research/me_upstream_source_v1/store.py",
     }
     for path in (*frozen, *allowed_modified):
         expected = NO_PHASE2 if path in external_allowlisted else PHASE2_ONLY
@@ -905,6 +911,12 @@ def test_every_allowed_new_prefix_routes_on(tmp_path, monkeypatch):
         # PR gate (NO_PHASE2) exactly like the cross-PR prefixes above.
         "tests/test_issue341_",
         "reports/issue341_",
+        # Issue #360 (Scanner idle-in-transaction fix) new-file prefixes:
+        # the transaction-lifecycle regression suites and the PR technical /
+        # rollback-plan reports are NOT phase-2 surfaces — they route the
+        # FULL PR gate (NO_PHASE2) exactly like the cross-PR prefixes above.
+        "tests/test_me_upstream_source_",
+        "reports/issue360_",
     }
     for entry in allowed_new:
         sample = entry if not entry.endswith("_") else entry + "sample_v1.py"

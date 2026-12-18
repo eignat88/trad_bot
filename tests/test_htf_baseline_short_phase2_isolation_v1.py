@@ -227,6 +227,15 @@ ALLOWED_NEW_PREFIXES = (
     # exactly like the entries above.
     "tests/test_issue341_",
     "reports/issue341_",
+    # Issue #360 (Scanner idle-in-transaction fix): the transaction-
+    # lifecycle regression suites (transaction-aware doubles + real-
+    # PostgreSQL pg_stat_activity observation) and this PR's technical /
+    # deployment-rollback report.  Research/test surface only — no runtime
+    # module added beyond the allowlisted store fix above.  Entries stay
+    # PREFIX form (trailing underscore) exactly like the entries above, so
+    # the workflow's PHASE2_EXACT_PATHS drift guard is untouched.
+    "tests/test_me_upstream_source_",
+    "reports/issue360_",
 )
 
 
@@ -925,6 +934,14 @@ def test_no_tracked_file_modified_against_base():
         # …and the #305 research documentation, which records the SOURCE_ONLY
         # routing defect, its fix and the deployment-gap accounting plan.
         "docs/research/305_upstream_source_capture_v1.md",
+        # Issue #360 (Scanner idle-in-transaction fix): the ONLY tracked
+        # pre-existing file this fix edits is the #305 upstream source
+        # store — transaction-lifecycle hardening only (standalone reads
+        # commit before returning; execute/fetchone/commit failures
+        # invalidate + roll back the dedicated connection).  SQL, protocol
+        # fingerprint, activation/capture rules and every scanner gate stay
+        # byte-identical; NOT a phase-2 surface (routes NO_PHASE2 below).
+        "app/research/me_upstream_source_v1/store.py",
         # Issue #340 review-fix (ME runtime telemetry extension, isolated
         # scope): observability-only runtime/collector surfaces — transport-
         # only http_duration_ms, the exchange-response/source-event freshness

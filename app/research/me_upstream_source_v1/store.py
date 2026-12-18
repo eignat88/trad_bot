@@ -38,8 +38,13 @@ Isolation invariants enforced here:
 * the event INSERT itself re-checks RUNNING activation + fingerprint +
   ``freeze_ts`` in SQL (defense in depth: an event can never land without a
   frozen activation, even if a caller bypasses the Python guard);
-* every statement is idempotent and self-committing; a failed statement is
-  rolled back so the shared connection is never left aborted.
+* every statement is idempotent and self-committing — INCLUDING the
+  standalone reads: ``load_activation()`` / ``load_capture_state()`` commit
+  their read transaction before returning (row AND empty result), so the
+  dedicated connection is never left ``idle in transaction`` between
+  scanner cycles (Issue #360); a failed statement is rolled back and the
+  store marked broken, so the connection is never reused with an open or
+  aborted transaction.
 """
 from __future__ import annotations
 
@@ -347,6 +352,13 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
     ) -> None:
         self._conn = connection
         self.broken = False
+        # Pre-merge safety gate (Issue #360 §1): set when a ROLLBACK did
+        # NOT complete — the server-side transaction state is then unknown
+        # and ANY later commit could seal unfinished work (e.g. a failed
+        # save's INSERT committed together with a diagnostic health row).
+        # While set, no code path may perform any further DB I/O on this
+        # connection, diagnostics included; the connection is closed.
+        self._io_blocked = False
         self.expected_fingerprint = (
             expected_fingerprint if expected_fingerprint is not None
             else _default_fingerprint()
@@ -359,13 +371,73 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
             logger.debug("me upstream source store close failed", exc_info=True)
 
     # -- helpers ----------------------------------------------------------
-    def _rollback(self) -> None:
+    def _rollback(self) -> bool:
+        """Best-effort ROLLBACK; returns True only when it COMPLETED."""
         try:
             self._conn.rollback()
+            return True
         except Exception:  # pragma: no cover - defensive
             logger.debug("me upstream source store rollback failed", exc_info=True)
+            return False
+
+    def _quarantine(self) -> None:
+        """Rollback failed: the connection is unfit for ANY further use.
+
+        Block every future DB I/O first (even if the physical close
+        below fails), then close the connection best-effort — closing
+        the socket also makes PostgreSQL abort the unfinished server
+        transaction, so nothing can be committed later.
+        """
+        self._io_blocked = True
+        try:
+            self._conn.close()
+        except Exception:  # pragma: no cover - defensive
+            logger.debug(
+                "me upstream source store quarantine close failed",
+                exc_info=True,
+            )
+
+    def _ensure_io_allowed(self) -> None:
+        """Refuse DB I/O on a quarantined connection (no driver call)."""
+        if self._io_blocked:
+            raise RuntimeError(
+                "me upstream source store: connection quarantined after a "
+                "failed rollback — no further DB I/O (Issue #360 §1)"
+            )
+
+    def _invalidate(self) -> None:
+        """Mark the store broken and best-effort ROLLBACK (Issue #360).
+
+        Called on ANY operation failure (execute / fetchone / commit): the
+        dedicated connection must never be reused with an open or aborted
+        transaction.  ``broken`` is set FIRST, so even a rollback that
+        itself fails can never leave a reusable connection behind — the
+        caller discards a broken store and reconnects under the existing
+        bounded backoff ladder (unchanged).
+
+        Pre-merge safety gate (Issue #360 §1): when the rollback does NOT
+        complete, the connection is additionally QUARANTINED — all further
+        DB I/O (diagnostics included) is refused and the physical
+        connection is closed, because a later commit on the still-open
+        transaction could otherwise seal the very work that failed.  A
+        SUCCESSFUL rollback leaves the connection usable for the ERROR-path
+        health diagnostic (unchanged behaviour).
+        """
+        self.broken = True
+        if not self._rollback():
+            self._quarantine()
+
+    def _close_cursor(self, cur: Any) -> None:
+        """Best-effort cursor release; never masks the primary failure."""
+        try:
+            cur.close()
+        except Exception:  # pragma: no cover - defensive
+            logger.debug(
+                "me upstream source store cursor close failed", exc_info=True)
 
     def _execute(self, sql: str, params: tuple | list = ()) -> Any:
+        self._ensure_io_allowed()
+        cur = None
         try:
             cur = self._conn.cursor()
             cur.execute(sql, params)
@@ -376,12 +448,51 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
             # driver error).  Mark the store broken so the caller DISCARDS it
             # and reconnects instead of hammering a dead connection; the
             # caller-side retry/backoff keeps that bounded.
-            self.broken = True
-            self._rollback()
+            if cur is not None:
+                self._close_cursor(cur)
+            self._invalidate()
             raise
 
+    def _fetchone(self, cur: Any) -> Any:
+        """fetchone() that can never leave an open transaction behind."""
+        try:
+            return cur.fetchone()
+        except Exception:
+            self._invalidate()
+            raise
+
+    def _commit(self) -> None:
+        """Commit the current operation.
+
+        On failure the connection is invalidated (rolled back + marked
+        broken) and the ORIGINAL error is re-raised — never swallowed.
+        """
+        self._ensure_io_allowed()
+        try:
+            self._conn.commit()
+        except Exception:
+            self._invalidate()
+            raise
+
+    def _read_one(self, sql: str, params: tuple | list = ()) -> Any | None:
+        """ONE standalone read: execute + fetch + finish the transaction.
+
+        A read — a row OR an empty result — always commits its transaction
+        before returning, so the dedicated connection is never left
+        ``idle in transaction`` between scanner cycles (Issue #360, AC1 /
+        AC2).  Any failure invalidates the store and re-raises (AC3): no
+        error is ever silently swallowed.
+        """
+        cur = self._execute(sql, params)
+        try:
+            row = self._fetchone(cur)
+        finally:
+            self._close_cursor(cur)
+        self._commit()
+        return row
+
     def load_activation(self) -> Mapping[str, Any] | None:
-        cur = self._execute(
+        row = self._read_one(
             f"""
             SELECT experiment_id, status, protocol_version,
                    protocol_fingerprint, freeze_ts
@@ -390,7 +501,6 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
             """,
             (EXPERIMENT_ID,),
         )
-        row = cur.fetchone()
         if row is None:
             return None
         return {
@@ -402,7 +512,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
         }
 
     def load_capture_state(self) -> Mapping[str, Any] | None:
-        cur = self._execute(
+        row = self._read_one(
             f"""
             SELECT state, reason_code, details, recorded_at
             FROM {STATE_TABLE}
@@ -410,7 +520,6 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
             LIMIT 1
             """
         )
-        row = cur.fetchone()
         if row is None:
             return None
         return {
@@ -457,7 +566,10 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 self.expected_fingerprint,
             ),
         )
-        inserted = cur.fetchone() is not None
+        try:
+            inserted = self._fetchone(cur) is not None
+        finally:
+            self._close_cursor(cur)
 
         if not inserted:
             # Either an idempotent re-delivery (DUPLICATE) or the activation
@@ -470,8 +582,15 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 """,
                 (event.source_event_key,),
             )
-            existing = cur.fetchone()
-            self._conn.commit()
+            try:
+                existing = self._fetchone(cur)
+            finally:
+                self._close_cursor(cur)
+            # ONE transaction: the INSERT and the lineage probe are
+            # committed together BEFORE any outcome decision or integrity
+            # raise — the write stays atomic (Issue #360 requirement 10)
+            # and the connection is never left open afterwards.
+            self._commit()
             if existing is None:
                 return SAVE_NOT_ACTIVE
             # Idempotent re-delivery unless the IMMUTABLE SOURCE fields
@@ -489,7 +608,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 raise SourceIntegrityError(REASON_EVENT_KEY_LINEAGE_CONFLICT)
             return SAVE_DUPLICATE
 
-        self._conn.commit()
+        self._commit()
         return SAVE_CAPTURED
 
     def reject_event(
@@ -500,7 +619,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
         reason_code: str,
         payload: Mapping[str, Any] | None = None,
     ) -> None:
-        self._execute(
+        cur = self._execute(
             f"""
             INSERT INTO {REJECTED_TABLE} (
                 source_event_key, source_identity, reason_code, payload
@@ -514,7 +633,8 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 json.dumps(dict(payload or {}), allow_nan=False),
             ),
         )
-        self._conn.commit()
+        self._close_cursor(cur)
+        self._commit()
 
     def record_state(
         self,
@@ -524,7 +644,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
     ) -> None:
         if state not in VALID_STATES:
             raise ValueError("INVALID_CAPTURE_STATE")
-        self._execute(
+        cur = self._execute(
             f"""
             INSERT INTO {STATE_TABLE} (state, reason_code, details)
             VALUES (%s, %s, %s::jsonb)
@@ -535,7 +655,8 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 json.dumps(dict(details or {}), allow_nan=False),
             ),
         )
-        self._conn.commit()
+        self._close_cursor(cur)
+        self._commit()
 
     def record_health(
         self,
@@ -549,7 +670,7 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
         error_code: str | None = None,
         diagnostics: Mapping[str, Any] | None = None,
     ) -> None:
-        self._execute(
+        cur = self._execute(
             f"""
             INSERT INTO {HEALTH_TABLE} (
                 status, events_seen, events_inserted, duplicates, errors,
@@ -568,7 +689,8 @@ class PgUpstreamSourceStore(UpstreamSourceStore):
                 json.dumps(dict(diagnostics or {}), allow_nan=False),
             ),
         )
-        self._conn.commit()
+        self._close_cursor(cur)
+        self._commit()
 
 
 def _default_fingerprint() -> str:
