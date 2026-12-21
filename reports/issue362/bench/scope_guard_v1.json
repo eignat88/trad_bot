@@ -1,0 +1,24 @@
+﻿{
+    "base_commit":  "32746839c959fcc3d9d213d83701c20b5ac0de09",
+    "branch":  "issue-362/memory-oom-investigation-v1",
+    "allowed_tracked_changes":  [
+                                    "app/exchange/api_telemetry.py",
+                                    "tests/test_issue362_api_telemetry_bounded_memory_v1.py"
+                                ],
+    "all_changes":  [
+                        " M app/exchange/api_telemetry.py",
+                        "?? analysis/issue362/",
+                        "?? reports/issue362/02_production_evidence_v1.md",
+                        "?? reports/issue362/03_root_cause_analysis_v1.md",
+                        "?? reports/issue362/04_memory_benchmark_v1.md",
+                        "?? reports/issue362/05_implementation_report_v1.md",
+                        "?? reports/issue362/07_deployment_rollback_plan_v1.md",
+                        "?? reports/issue362/b3_funding_provider_audit_v1.md",
+                        "?? reports/issue362/b4_other_memory_candidates_audit_v1.md",
+                        "?? tests/test_issue362_api_telemetry_bounded_memory_v1.py"
+                    ],
+    "violations":  [
+
+                   ],
+    "verdict":  "SCOPE_OK"
+}
