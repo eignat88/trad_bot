@@ -11,13 +11,25 @@ and run against the **true deployed baseline** (aligned `9e736a2`, commit
 |---|---|---|
 | **True baseline** (deployed lineage, pre-repair) | **18 failed, 215 passed** | `evidence/phase01_true_baseline_reproduction.txt` |
 | Post-repair (same suite) | **22 passed, 0 failed** | `evidence/phase09_experiment_suite_post_repair.txt` |
+| Post-review-fix (suite now 23 with the D-4.1 per-key test) | **23 passed, 0 failed** | `evidence/phase09_experiment_suite_post_review_fix.txt` |
 
 Every one of the 18 failures is a *designed* defect reproduction; the 4
 passing tests in the file are protocol/semantic guards that must hold before
 *and* after the repair.
 
 **Reproduction suite:** `tests/test_me_entry_quality_admission_terminal_state_repair_v1.py`
-(22 tests: 18 reproduce defects, 4 are frozen-protocol/semantic guards).
+(23 tests: the post-repair contract tests + frozen-protocol/semantic guards).
+
+> **Note on the arithmetic (review D-5):** the canonical 18/4 split above was
+> measured with the baseline-era fixtures. Re-running the **current** suite
+> against unfixed source yields **17 failed / 5 passed**: the 18th
+> (`test_same_process_duplicate_delivery_is_suppressed`) fails in the
+> canonical evidence only because the pre-repair `repo_snapshot` compared
+> `balance_rows` including `updated_at` — a comparison the repair commit
+> itself relaxed to values-only. `test_pg_ambiguous_commit_acknowledgement_is_idempotent`
+> passes on **both** sides by design (post-condition guard, not a
+> reproduction — review D-4.2). The reproduction claim itself is unchanged:
+> every RC1/RC2/RC3 defect still fails deterministically on unfixed source.
 
 ## RC1 reproductions (runtime — entry is not terminal)
 
@@ -52,10 +64,11 @@ passing tests in the file are protocol/semantic guards that must hold before
 
 ## Guards that already passed on the baseline (4)
 
-- `test_ambiguous_commit_acknowledgement_is_idempotent` — ambiguous-commit ack
-  must not duplicate rows (passes pre- and post-repair; the repair keeps it
-  green while moving the observation inside the transaction).
-- `test_cooldown_rebuilds_from_committed_entries` — 12h cooldown semantics.
+- `test_pg_ambiguous_commit_acknowledgement_is_idempotent` — ambiguous-commit ack
+  must not duplicate rows (passes pre- and post-repair by design — a
+  post-condition guard, not a reproduction; review D-4.2).
+- `test_recovery_rebuilds_cooldown_and_capacity_from_positions` — 12h
+  cooldown semantics.
 - `test_other_terminal_outcomes_retain_their_semantics` — non-ENTERED terminal
   specificity (AC13) unchanged by RC2.
 - Phase 08 guards — fingerprint/parameter immutability.

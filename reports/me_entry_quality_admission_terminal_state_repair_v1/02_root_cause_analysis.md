@@ -109,9 +109,10 @@ Three interacting defects:
    the return value is discarded and the observation is recorded anyway.
 
 **Net effect:** every restart → one duplicate `ENTRY_DECISION` row per
-historically entered event (plus a redundant balance upsert), and a crash
-between the position commit and the observation insert leaves a position
-without entry evidence while the retry duplicates whatever it can.
+historically entered event (the deployed `_persist_decision` itself writes
+no balance row — the balance upsert happens once per cycle at cycle end),
+and a crash between the position commit and the observation insert leaves a
+position without entry evidence while the retry duplicates whatever it can.
 
 **Production evidence:** 33 duplicate `ENTRY_DECISION` observation pairs
 (33 extra rows, ids 56615–56640) from the 2026-12-14 restart and subsequent

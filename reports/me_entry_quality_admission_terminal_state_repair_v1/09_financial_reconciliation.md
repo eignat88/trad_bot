@@ -39,7 +39,7 @@ Initial balance 10 000 per variant; no resets (none performed, none allowed).
 |---|---|
 | Exit reasons present | `STOP_LOSS_GAP`, `TAKE_PROFIT_3`, `TIMEOUT` (+ partial `TAKE_PROFIT_1/2` legs) |
 | Close legs on OPEN positions | 9 — legitimate partial-TP reductions (ladder closes), not corruption |
-| TTL / max-hold violations | **0** (max ENTERED latency A/C 6897.8 s < 7200 s) |
+| Entry-TTL violations (max ENTERED latency A/C 6897.8 s < 7200 s = 120 min TTL; K 802.9 s < 900 s) / max-hold (7200 **min**) | **0** |
 | Attempt monotonicity | 0 offenders over 844 groups |
 | Backfill/freeze boundary | 372 refusals, all `BACKFILL_REFUSED`, none since boundary intact |
 

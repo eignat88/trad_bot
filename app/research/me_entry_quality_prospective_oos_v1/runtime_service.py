@@ -451,6 +451,14 @@ class RuntimeService:
             pos = None
             if rec.status == "ENTERED" and not redelivered:
                 pos = self._position_for(rt, rec.source_event_key)
+            # Build the entry evidence BEFORE the transaction (review D-2):
+            # the feed / point-in-time lookups must not hold the entry
+            # transaction open.  The INSERT stays inside the transaction,
+            # gated on a genuinely new position — a replay may append a
+            # phantom in-memory capture row, but never a second durable
+            # observation, balance write or position.
+            obs = self._build_entry_observation(rt, pos, rec, now) \
+                if pos is not None else None
             with self.repository.transaction():
                 self.repository.insert_admission_decision(rec)
                 if rec.feature_snapshot is not None:
@@ -471,8 +479,7 @@ class RuntimeService:
                         # observed by recovery.
                         self.repository.upsert_virtual_balance(
                             rt.spec.variant_id, rt.state.balance, now)
-                        self.repository.insert_execution_observation(
-                            self._build_entry_observation(rt, pos, rec, now))
+                        self.repository.insert_execution_observation(obs)
         self._persisted_decisions.add(ident)
 
     @staticmethod
@@ -488,9 +495,11 @@ class RuntimeService:
                                  now: dt.datetime):
         """Build the immutable ENTRY_DECISION evidence for a NEW entry.
 
-        Called INSIDE the entry transaction only when the position row was
-        just created (exactly-once) — the caller inserts it atomically with
-        the position and the balance (RC3 repair).
+        Built BEFORE the entry transaction (review D-2: no feed I/O while a
+        transaction is open); the caller INSERTs it inside the transaction,
+        only when the position row was just created (exactly-once), so the
+        evidence commits atomically with the position and the balance
+        (RC3 repair).
         """
         quote = self.market_feed.observed_price(pos.symbol, rec.decision_time_ms)
         funding = self.market_feed.funding_rate_at(pos.symbol, rec.decision_time_ms)

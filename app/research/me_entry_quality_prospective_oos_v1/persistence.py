@@ -940,7 +940,8 @@ def source_event_cursor(ev: SourceEvent) -> str:
     return f"{_cursor_ts_text(ev.captured_at)}|{ev.source_identity}"
 
 
-def build_variant_state(rows: VariantRows) -> VariantState:
+def build_variant_state(rows: VariantRows, *,
+                        authoritative: bool | None = None) -> VariantState:
     """Rebuild a :class:`VariantState` from persisted rows — NO re-booking.
 
     * balance comes from ``virtual_balance`` (or the exact cash identity when
@@ -953,6 +954,13 @@ def build_variant_state(rows: VariantRows) -> VariantState:
       recomputed with the frozen :func:`short_geometry`;
     * terminal decisions are restored into ``state.terminal`` so a
       redelivered event can NEVER create a second position (exactly-once).
+
+    ``authoritative`` (review D-3) controls the rule-7 consistency check:
+    ``True`` = recovery-grade load — the check RUNS even if a ledger came
+    back empty (an empty authoritative ledger with positions is itself a
+    conflict); ``False`` = pure projection (``reconcile()`` — never checks);
+    ``None`` (default) = infer from ledger presence, which is what direct
+    test callers get.  ``load_variant_state`` passes ``True``.
     """
     legs_by_position: dict[str, list[CloseLeg]] = {}
     for row in rows.close_legs:
@@ -1023,16 +1031,25 @@ def build_variant_state(rows: VariantRows) -> VariantState:
     # is never re-admitted.  For every other terminal outcome the last
     # admission status remains more specific than the generic event_state
     # mapping (e.g. SYMBOL_REJECTED vs CAPACITY_REJECTED) — unchanged.
-    entered_attempt = max(
-        (int(r["attempt_no"]) for r in rows.admissions
-         if str(r["status"]) == STATUS_ENTERED), default=0)
+    #
+    # attempt_no is a PER-KEY counter (runtime._record), so "after the
+    # entry" must be judged per key — never against a variant-global max
+    # (review D-1: a global max silently drops contradictions of keys that
+    # entered at a low attempt while another key entered at a high one).
+    entered_attempt_by_key: dict[str, int] = {}
+    for r in rows.admissions:
+        if str(r["status"]) == STATUS_ENTERED:
+            k = str(r["source_event_key"])
+            entered_attempt_by_key[k] = max(
+                entered_attempt_by_key.get(k, 0), int(r["attempt_no"]))
     terminal_conflicts: list[dict[str, Any]] = []
     for row in rows.admissions:
         key = str(row["source_event_key"])
         status = str(row["status"])
         attempt = int(row["attempt_no"])
         if state.terminal.get(key) == STATUS_ENTERED:
-            if status != STATUS_ENTERED and attempt > entered_attempt:
+            if (status != STATUS_ENTERED
+                    and attempt > entered_attempt_by_key.get(key, 0)):
                 terminal_conflicts.append({
                     "variant_id": str(row["variant_id"]),
                     "source_event_key": key,
@@ -1078,7 +1095,12 @@ def build_variant_state(rows: VariantRows) -> VariantState:
     # The check runs only when the caller actually LOADED the authoritative
     # ledgers: ``reconcile()`` passes a partial VariantRows (positions and
     # balance only) for a pure financial projection and is not a recovery.
-    if rows.admissions or rows.event_states:
+    # An explicit ``authoritative`` argument overrides the inference
+    # (review D-3): recovery-grade loads always check, projections never do.
+    run_authoritative_checks = (
+        bool(rows.admissions or rows.event_states)
+        if authoritative is None else authoritative)
+    if run_authoritative_checks:
         entered_state_keys = {
             str(r["source_event_key"]) for r in rows.event_states
             if not is_cursor_key(str(r["source_event_key"]))
@@ -1583,4 +1605,6 @@ class Repository:
             source_events=source_events,
             funding_settlements=settlements,
         )
-        return build_variant_state(rows)
+        # recovery-grade load: rule-7 consistency must run even if a ledger
+        # came back empty (review D-3 — no silent skip on recovery).
+        return build_variant_state(rows, authoritative=True)

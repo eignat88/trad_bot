@@ -30,7 +30,7 @@ Every contradictory row is an **`admission_decision` bookkeeping record only**:
 | C3: duplicate positions per `(source_event_key, variant_id)` | **0** |
 | C4: `ENTERED` admission count vs position count | **98 = 98** |
 | Attempt-number monotonicity per key (844 groups) | **0 offenders** |
-| TTL violations (entered latency vs 7200 s max hold) | **0** (max A/C 6897.8 s, J 6527.6 s, K 802.9 s) |
+| Entry-TTL violations (entered latency vs TTL: A/C/J 120 min = 7200 s, K 15 min = 900 s) | **0** (max A/C 6897.8 s, J 6527.6 s, K 802.9 s) |
 
 The financial ledgers reconstruct **exactly** (see `09_financial_reconciliation.md`).
 

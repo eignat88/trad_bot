@@ -46,7 +46,7 @@ rebuild the package (history is append-only; three commits are isolated).
 | `execution_observation` rows written inside the entry tx | same schema/append-only; old code simply writes its (possibly duplicate) rows again — the defect resumes, but nothing breaks |
 | `virtual_balance` rows | same format; values identical |
 | `recovery_state["terminal_conflicts"]` | in-memory only — never persisted; old code ignores it |
-| Schema | **identical** (no migration was added) |
+| Schema | **identical** (no migration was added by `c94af17`/`bb94155`; `abf7e47` only *imported* the already-deployed `sql/migrations/098–101` + grants from the deployed lineage for byte-parity — never authored, never executed here) |
 | Frozen protocol / fingerprint | **identical** — old and new code agree on every protocol value |
 
 There is therefore **nothing to un-write**: the repair is forward- and

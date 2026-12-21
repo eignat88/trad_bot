@@ -86,13 +86,21 @@ deployed lineage `9e736a2` with two documented **portability adapters**
 
 | Adapter | File | Source | Change |
 |---|---|---|---|
-| AP-1 | `market_feed_mdv1_rows.py` | `9e736a2 app/market_data/mdv1/rows.py` (byte-identical) | one import: `from app.market_data.mdv1.candle30 import find_gap_opens` (function byte-identical across lineages) |
-| AP-2 | `market_feed_mdv1_provider.py` | `9e736a2 app/market_data/os2/market_data.py` (byte-identical, stdlib-only) | none |
+| AP-1 | `market_feed_mdv1_rows.py` | `9e736a2 app/market_data/mdv1/rows.py` (byte-identical **except the single documented import line**) | one import: `from app.market_data.mdv1.candle30 import find_gap_opens` (function byte-identical across lineages) |
+| AP-2 | `market_feed_mdv1_provider.py` | `9e736a2 app/paper/me_long_v2_inverse_short_oos2_v2/market_data.py` (byte-identical, stdlib-only) | none |
 
 Shared mainline modules (`candle30.py`, `provider.py`, `rows.py`) were **not
 modified**. Plus the experiment-branch `tools/…gap_audit_v1.py` module and
 `monitoring/grafana/dashboards/me-inverse-short-entry-quality-oos-v1.json`
 were imported from `9e736a2`.
+
+> **Residual dependency pinned (review NIT-3):** AP-1 imports exactly one
+> name — `find_gap_opens` — from the shared `app.market_data.mdv1.candle30`.
+> That whole file is a later mainline generation (its sha256 differs from
+> `9e736a2`), but the **`find_gap_opens` function source is byte-identical**
+> to the deployed lineage (LF-normalized comparison + function sha256
+> pinned in `evidence/lineage/lineage_byte_verification.txt`). A future edit
+> to that function would be detectable by re-running the pinned hash.
 
 **The baseline for reproduction = the deployed lineage (`9e736a2` + these
 adapters), byte-identical for every experiment file that matters.**

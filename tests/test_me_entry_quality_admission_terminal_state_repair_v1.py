@@ -7,15 +7,20 @@ Baseline defects covered:
 * **RC1** — ``_enter()`` never registers terminal ``ENTERED``: the entered
   event stays in the pending queue and the next retry records a
   contradictory ``SYMBOL_REJECTED`` / ``SYMBOL_ALREADY_OPEN`` decision
-  (production: 58/70 events, 82.9%).
+  (production audit 2026-12-18: 78 such rows over 41 event keys, growing
+  ~20/day while the process runs).
 * **RC2** — restart recovery lets contradictory historical admission rows
   overwrite the authoritative durable ``TERMINAL_ENTERED`` state.
 * **RC3** — terminal redelivery / restart replay can re-record the
   economic entry observation (``execution_observation`` has no unique
   constraint) and must never create a second economic entry.
 
-Every test asserts the POST-REPAIR contract, so on the unfixed baseline the
-RC1/RC2/RC3 tests fail — that failure IS the deterministic reproduction.
+Every test asserts the POST-REPAIR contract; on the unfixed baseline the
+designated reproduction tests fail — that failure IS the deterministic
+reproduction (measured 18/22 fail with the baseline-era fixtures, 17/22
+with the current fixtures — see ``evidence/phase01_true_baseline_reproduction.txt``
+and review D-5; ``test_pg_ambiguous_commit_acknowledgement_is_idempotent``
+is a post-condition GUARD that passes on both sides by design).
 Existing terminal outcomes, frozen protocol parameters and the fingerprint
 are asserted as regression guards (Phase 08).
 
@@ -432,6 +437,73 @@ def test_recovery_preserves_entered_despite_contradictory_history(closed):
     assert conflicts[0]["attempt_no"] == 3
     assert conflicts[0]["status"] == STATUS_SYMBOL_REJECTED
     assert conflicts[0]["status_reason"] == "SYMBOL_ALREADY_OPEN"
+
+
+def test_conflicts_are_recorded_per_key_not_against_a_global_max():
+    """Review D-1: ``attempt_no`` is a PER-KEY counter.
+
+    Key k1 entered at attempt 1 and is contradicted at attempt 2 — while k2
+    entered at attempt 5 and is contradicted at attempt 6.  A
+    variant-global max-entered-attempt (5) would silently drop k1's real
+    contradiction (2 > 5 is false); the per-key gate must surface BOTH.
+    The production shape is exactly this: keys enter at attempts
+    2, 3, 30, 31, 59 … while their contradictions sit at entry+1.
+    """
+    _require_repair_symbol()
+    rt, _src, _feed = build_runtime("A", as_of_minutes=20000, funding_rate=0.0)
+    ev1 = make_event("BTCUSDT", signal_minutes=0.0, event_key="perkey1")
+    ev2 = make_event("ETHUSDT", signal_minutes=0.0, event_key="perkey2")
+    rec1 = rt.admit(ev1, at(0.1))                 # k1: attempt 1 = ENTERED
+    assert rec1.status == STATUS_ENTERED
+    for i in range(4):                            # k2: attempts 1..4 blocked
+        rt.admit(ev2, at(0.1 + i))
+    rec2 = rt.admit(ev2, at(0.5))                 # k2: attempt 5 = ENTERED
+    assert rec2.status == STATUS_ENTERED
+    k1, k2 = ev1.source_event_key, ev2.source_event_key
+    assert k1 != k2
+    assert rt.state.attempts[k1] == 1
+    assert rt.state.attempts[k2] == 5
+
+    def contradiction(key: str, attempt: int) -> dict:
+        return admission_decision_row(AdmissionRecord(
+            source_event_key=key, variant_id="A", attempt_no=attempt,
+            decided_at=at(12.0), decision_time_ms=at_ms(12.0),
+            status=STATUS_SYMBOL_REJECTED, status_reason="SYMBOL_ALREADY_OPEN",
+            guards={"order": 2}, feature_snapshot=None))
+
+    rows = VariantRows(
+        variant_id="A",
+        balance_row={"balance": rt.state.balance, "updated_at": at(12.0)},
+        positions=[position_row(p) for p in rt.state.positions],
+        close_legs=[],
+        admissions=[
+            admission_decision_row(rec1), contradiction(k1, 2),
+            admission_decision_row(rec2), contradiction(k2, 6),
+        ],
+        event_states=[
+            {"variant_id": "A", "source_event_key": k,
+             "state": "TERMINAL_ENTERED", "last_attempt_no": a,
+             "updated_at": at(12.0)}
+            for k, a in ((k1, 2), (k2, 6))
+        ],
+        source_events=[],
+        funding_settlements=[],
+    )
+    state = build_variant_state(rows)
+
+    # state stays authoritative for BOTH keys
+    assert state.terminal.get(k1) == "ENTERED"
+    assert state.terminal.get(k2) == "ENTERED"
+    # and BOTH contradictions are surfaced — not just the global-max one
+    conflicts = (state.recovery_state or {}).get("terminal_conflicts") or []
+    by_key = {c["source_event_key"]: c for c in conflicts}
+    assert set(by_key) == {k1, k2}, \
+        f"per-key conflicts missing: {sorted(set(by_key))} != ['{k1}', '{k2}']"
+    assert by_key[k1]["attempt_no"] == 2, "k1's low-attempt conflict dropped"
+    assert by_key[k2]["attempt_no"] == 6
+    for c in conflicts:
+        assert c["status"] == STATUS_SYMBOL_REJECTED
+        assert c["authoritative"] == "TERMINAL_ENTERED"
 
 
 def test_recovery_fails_loudly_on_contradictory_authoritative_records():

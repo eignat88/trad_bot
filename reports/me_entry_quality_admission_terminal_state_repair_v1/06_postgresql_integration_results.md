@@ -21,10 +21,10 @@ Fixtures verified to work against real PG: activation-row insertion
 
 ## 2. Local PostgreSQL — experiment suites
 
-All scratch-DB-backed tests in the 233-test experiment set (migration
+All scratch-DB-backed tests in the 234-test experiment set (migration
 098–101 per database): round-trip of every persisted object, source-capture
 gap audit, exit-path integrity, reconciliation over real ledgers, Grafana
-contract — **0 failures** (`evidence/phase09_experiment_suite_post_repair.txt`).
+contract — **0 failures** (`evidence/phase09_experiment_suite_post_review_fix.txt`).
 
 ## 3. Production PostgreSQL (read-only) — Phase 06 audit
 

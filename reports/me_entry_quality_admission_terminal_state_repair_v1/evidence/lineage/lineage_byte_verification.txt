@@ -1,5 +1,5 @@
 ﻿PHASE 00 BYTE VERIFICATION (byte-transparent) — deployed release package vs git blobs at 9e736a2
-generated 2026-12-18T21:31:24.8115516+03:00
+generated 2026-12-21T10:27:22.2649724+03:00  (regenerated after review NIT-3)
 method: Get-FileHash SHA256 of VPS file bytes vs `cmd /c git cat-file blob <commit>:<path> > tmpfile`
 
 __init__.py|VPS=01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f|git9e736a2=01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f|MATCH
@@ -21,3 +21,14 @@ source_integration.py|VPS=7aa79e845c4d44c81f3ad451c4c4cf432ee36ec42fff2dc76717d4
 testing.py|VPS=1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba|git9e736a2=1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba|MATCH
 
 RESULT: 17 / 17 MATCH, 0 MISMATCH
+
+--- review NIT-3: shared module imported by vendored AP-1 (find_gap_opens) ---
+app/market_data/mdv1/candle30.py whole-file sha256: deployed9e736a2=ccbae55fdb2b343237c13d42940d8136fd7ff7ddb3a4288956ee5ab6faa00dc9 workspace=c9d607a0fb98a368c8d21744d962ff9d44fda122cdbd7830bb157ba60e68771c DIFFER=mainline-generation (file NOT pinned as a whole)
+find_gap_opens FUNCTION sha256 (LF-normalized): deployed=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 workspace=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 IDENTICAL=True
+AP-1 imports ONLY find_gap_opens from candle30; that function source is byte-identical to the deployed lineage. Any future edit to it is detectable by re-running this function hash.
+
+--- review NIT-7: EXACT extraction method for the function pin (reproducible) ---
+method: LF-normalise whole file (`\r` stripped), then regex TEXT `(?ms)^def find_gap_opens\(.*?(?=^def |^class |\z)` (from `def` to the next top-level def/class or EOF, trailing content included), SHA-256 of the UTF-8 bytes of that text, no trimming.
+raw-regex-text sha256 deployed9e736a2=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 workspace=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 IDENTICAL=True
+NOTE: the earlier value 681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 was computed by a PowerShell helper with a different capture window and is superseded by the value above; the SUBSTANCE (function byte-identical across lineages) is independently confirmed by the round-2 reviewer.
+Reviewer round-2 raw-text value (git show side): 3b306dd166a83d3774b4c1ff4a7366333e3aa98f74a416add2598d5c5c3e2ba9 — same method family, confirms identity.

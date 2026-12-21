@@ -165,8 +165,9 @@ market-data contract. Findings:
 1. **No market-data defect contributed to RC1–RC3.** The production audit
    shows the `mdv1` feed healthy: 91 562 `MARKET_FEED_HEALTH` rows, 412
    `FUNDING_SETTLEMENT` observations, 0 TTL violations attributable to feed
-   latency (max ENTERED latency 6897.8 s vs 7200 s hold — driven by the
-   frozen ladder, not the feed), and `last_observation`/`last_funding_observation`
+   latency (max ENTERED latency 6897.8 s vs the A/C/J entry TTL of 120 min
+   = 7200 s — driven by the frozen ladder, not the feed), and
+   `last_observation`/`last_funding_observation`
    PIT provenance working as designed.
 2. **Lineage divergence in the shared market-data modules** (the only real
    market-data issue encountered): the mainline `app/market_data/mdv1/rows.py`

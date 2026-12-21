@@ -8,9 +8,9 @@
 
 ## 1. Experiment scope — before vs after
 
-| Suite set | True baseline (pre-repair) | Post-repair |
-|---|---|---|
-| Repair/reproduction suite (22) + experiment base suites + exit-path + source-capture + Grafana contract (**233 tests**) | **18 failed, 215 passed** | **0 failed, 233 passed** |
+| Suite set | True baseline (pre-repair) | Post-repair | Final (post-review-fix) |
+|---|---|---|---|
+| Repair/reproduction suite + experiment base suites + exit-path + source-capture + Grafana contract (**233 tests → 234 with the D-4.1 two-key test**) | **18 failed, 215 passed** | **0 failed, 233 passed** | **0 failed, 234 passed** (`evidence/phase09_experiment_suite_post_review_fix.txt`) |
 
 Composition of the 233:
 
@@ -46,8 +46,8 @@ Composition of the 233:
 | `test_take_profit_ladder_and_terminal_close_are_persisted` (`repo.balance_rows["A"][0] == rt.state.balance`) | exit-path balance identity | ✅ |
 | `test_restart_recovery_does_not_double_book_fees_or_funding` | RC3 financial exactly-once | ✅ |
 | `test_recover_twice_is_idempotent` | double-recovery safety | ✅ |
-| `test_ambiguous_commit_acknowledgement_is_idempotent` | ambiguous-commit ack (pre- and post-repair) | ✅ |
-| `test_cooldown_rebuilds_from_committed_entries` | 12 h cooldown frozen semantics | ✅ |
+| `test_pg_ambiguous_commit_acknowledgement_is_idempotent` | ambiguous-commit ack (pre- and post-repair; guard, not reproduction) | ✅ |
+| `test_recovery_rebuilds_cooldown_and_capacity_from_positions` | 12 h cooldown frozen semantics | ✅ |
 | `test_other_terminal_outcomes_retain_their_semantics` | AC13 non-ENTERED terminal specificity | ✅ |
 | Phase 08 fingerprint/parameter guards | frozen protocol | ✅ |
 | Grafana contract (36) | dashboard JSON ↔ schema contract | ✅ |
