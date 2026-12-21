@@ -22,22 +22,24 @@ call**. Retention is therefore `O(process lifetime × request rate)`.
 
 | Evidence | Pre-fix | Post-fix |
 |---|---:|---:|
-| RSS slope, 10 k → 1 M requests, no cycle | **410.9–412.0 B/request** | **0.17–0.34 B/request** |
-| RSS at 1 M requests | **419.4 MiB** | **26.6 MiB** |
-| RSS at 2 M requests (≈30 production-days) | **811.7 MiB** | **26.6 MiB** |
-| RSS at 6.1 M requests (≈90 production-days) | **2 419.3 MiB** | **26.5 MiB** |
+| RSS slope, 10 k → 1 M requests, no cycle | **410.9–412.0 B/request** | **0.03–0.38 B/request** (1 M / 2 M / 6.1 M) |
+| RSS at 1 M requests | **419.4 MiB** | **27.0 MiB** |
+| RSS at 2 M requests (≈30 production-days) | **811.7 MiB** | **26.8 MiB** |
+| RSS at 6.1 M requests (≈89.9 production-days) | **2 419.3 MiB** | **26.6 MiB** |
 | Live objects freed by dropping only `_calls` | **373.7 MiB (96 % of growth)** | 0 (nothing retained) |
 | `len(_calls)` in the production (no-cycle) shape | **1 000 000 @ 1 M** | **0** |
-| Retained bytes per request (deep-size) | **458.2 B** | **1.05 B** (−99.77 %) |
+| Retained bytes per request (deep-size) | **458.2 B** | **1.07 B** (−99.77 %) |
 | tracemalloc current at 100 k requests | **38.34 MiB** | **1.54 MiB** |
 
 **Fix:** retain an `ApiCallRecord` **only while a cycle is explicitly open**,
-bounded by a hard ceiling (default 10 000, env `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`),
+bounded by a hard ceiling (default 10 000, env `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`;
+`0` = **retain zero records**, clamped to ≤ 100 000 — there is **no** value that
+turns the ceiling off),
 with `CycleSummary` fed by four new cycle-scoped counters that reproduce the old
 arithmetic exactly — so **no summary value, log line, stream anchor, counter or
 trading semantic changes**. Additive `memory_stats()` and `cycle_scope()`.
 
-**Verification:** 18 new tests (17 pass + 1 gated skip by default; gated 1 M test
+**Verification:** 20 new tests (19 pass + 1 gated skip by default; gated 1 M test
 **passes in 166.81 s**), byte-identical telemetry lines vs the pinned pre-fix
 source, full-tree before/after regression pair with **0 code-caused regressions**.
 
@@ -122,21 +124,35 @@ no `LIMIT` — transient churn, not retention).
 
 ## 6. Changes Made
 
-**Exactly one production file modified:** `app/exchange/api_telemetry.py`
-(worktree sha256 `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c`).
+**Exactly one production file modified:** `app/exchange/api_telemetry.py`.
+
+| Hash of that file | Value |
+|---|---|
+| Linux deployment artifact (**LF**, what `sha256sum` prints / what the git blob holds) | **`6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14`** |
+| Windows worktree copy (CRLF — *not* a deployment gate) | `c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c` |
+| Pre-state on the V3 / OOS-2 V2 production host (LF) | `04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7` |
+| Superseded intermediate revisions (never gates) | `3e741387…`, `73b22b65…`, `b7ba08e5…` — the last two were the clamp-only and pre-final-semantics states; all three are dead |
 
 1. Records appended **only while `_cycle_active`**, and never above `_max_retained`
-   (default 10 000; env `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`; `0` = uncapped in-cycle).
-2. Four cycle-scoped counters reset in `begin_cycle()`, incremented in `record_call()` —
+   (default 10 000; env `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`).
+2. **Retention is capped for EVERY env value** (independent-review remediation
+   F1, tightened): `0` means **zero retained records**; a positive value is the
+   ceiling and is clamped to `_MAX_RETAINED_LIMIT = 100_000`; a negative value
+   is a misconfiguration and falls back to the default. **There is no
+   "uncapped" setting** — counters, `CycleSummary`, lifetime totals,
+   `stream_seq` and log lines are unaffected by the ceiling; only the retained
+   record objects are.
+3. Four cycle-scoped counters reset in `begin_cycle()`, incremented in `record_call()` —
    they are exactly the arithmetic the old code derived from `self._calls`.
-3. `end_cycle()` clears `_calls`; `CycleSummary` reads the counters, never `len(_calls)`.
-4. Additive `memory_stats()` (17 keys, read-only, fail-open) and `cycle_scope()`.
+4. `end_cycle()` clears `_calls`; `CycleSummary` reads the counters, never `len(_calls)`.
+5. Additive `memory_stats()` (17 keys, read-only, fail-open) and `cycle_scope()`.
 
 **Not changed:** `_by_*` maps, `_duplicate_counts`, `_call_timestamps`/`_update_rps`,
 `set_enabled()`, log format, `stream_anchor()`, retry budget, circuit breaker, limiter,
 requests/endpoints/backoff, any `app/paper/**` file, any config/monitoring/migration.
 
-New test module: `tests/test_issue362_api_telemetry_bounded_memory_v1.py` (18 tests).
+New test module: `tests/test_issue362_api_telemetry_bounded_memory_v1.py`
+(**20 tests**: 19 pass + 1 gated skip; the original Phase-F run recorded 18).
 
 ---
 
@@ -151,7 +167,10 @@ New test module: `tests/test_issue362_api_telemetry_bounded_memory_v1.py` (18 te
 | Retry-budget & limiter contract constants untouched | `test_retry_budget_and_limiter_contract_constants_untouched` |
 | #341 stream contract (emitter, monotonic `stream_seq`, cumulative counters) | `test_stream_seq_is_strictly_monotonic_…`, `test_emitter_rekey_after_pid_change_still_applies` |
 | 100 concurrent threads, 16 000 records | counted once, bounded |
-| #362 suite | **17 passed, 1 skipped** (13.30 s) |
+| ENV ceiling finite for **every** value; `0` retains zero records (remediation F1) | `test_env_ceiling_is_clamped_and_never_silently_uncaps` — 16-value matrix incl. `-1`, the 20-digit `99999999999999999999`, a 4000-digit value and `0`; asserts `0 <= ceiling <= 100_000` for all, and that `0` retains **nothing** while counters stay exact |
+| Exact `CycleSummary` + lifetime counters + `stream_seq` at ceiling `0` | `test_zero_ceiling_keeps_summary_and_lifetime_counters_exact` — 400 records retained **0**, summary 400/200/200/0, lifetime 500/300/200/0 |
+| #362 suite (after remediation) | **19 passed, 1 skipped** (13.3 s) — the original Phase-F run recorded 17 passed, 1 skipped |
+| Post-remediation targeted regression (7 telemetry/limiter/retry suites) | **243 passed, 1 skipped** (29.66 s) → `bench/junit_remediation_targeted.xml` (new file; the original JUnit pair untouched) |
 | Gated 1 M-request test | **1 passed** (166.81 s) |
 | Telemetry + limiter + retry smoke | **114 passed** (7.46 s) |
 
@@ -229,17 +248,26 @@ heartbeat/logging (no custom handlers or queues anywhere in `app/`).
   attempt for process lifetime, uncapped; `_calls` is that file's only
   unbounded container.
 - Magnitude (measured two ways): a **standalone** `ApiCallRecord` deep-sizes to
-  **2 185–2 193 B** (22 `__dict__` fields, no `__slots__`), but the **marginal**
+  **2 185–2 217 B** (22 `__dict__` fields, no `__slots__`), but the **marginal**
   cost the leak actually pays — shared `endpoint`/`caller`/`symbol`/`result`
-  strings amortised across the retained list — is **386 B/record** at 20 k
-  records, **388 B** marginal, and **457.1 B** in the official 200 k
-  measurement. Using the marginal figure: 1 918 660 KiB would require
-  **≈ 4.4 M records**, whereas EQ's budget (`240 req/h` ⇒ ≤ 80 640 attempts /
-  14 d) can retain only **≈ 37 MB per 14 days** — i.e. ≈ 735 days to reach
-  1.9 GiB. **The structure is unbounded (defect confirmed), but it cannot by
-  itself explain the observed 1.9 GiB at the documented budget.** Full
-  attribution still needs the read-only operator checks in `b5` §5.4
-  (`grep -c "CYCLE #"`, uptime, `BYBIT_API_CALL` count).
+  strings amortised across the retained list — is **386–412 B/record**
+  (386 B @20 k, 388 B marginal, 411.8 B independently by the Phase-F reviewer,
+  457.1 B in the official 200 k workload). Using the marginal figures:
+  1 918 660 KiB would require **≈ 4.30–4.77 M records**.
+- **The 37 MB figure is conditional, not an established measurement.** It
+  assumes EQ's documented budget of `240 req/h` (`config.py:117`) is the
+  effective one — and that budget is **env-overridable**
+  (`H2_CANDLE_MAX_REQUESTS_PER_HOUR`, `config.py:304-307`) — *and* it is a
+  14-day extrapolation. At that budget only **≈ 33–37 MB / 14 d** could be
+  retained, i.e. ≈ **746–828 days** to reach 1.9 GiB. The deployed entry
+  module, the effective budget env and the actual uptime are **not
+  verifiable offline**.
+- **The structure is unbounded (defect confirmed), but it cannot by itself
+  explain the observed 1.9 GiB at the documented budget.** The Entry Quality
+  global-OOM root cause is therefore **NOT established** by this work.
+  Attribution needs the read-only operator checks in `b5` §5.4
+  (`ExecMainStartTimestamp`, `journalctl … | grep -c "CYCLE #"`,
+  `grep -c BYBIT_API_CALL`, `/proc/<pid>/environ` for the budget vars).
 
 ---
 
@@ -256,10 +284,15 @@ tracemalloc hotspot. Thresholds were declared in the runner **before** the runs.
 | 10 k → 2 M (≈29.5 V3-days) | pre-fix | 2 000 000 | **811.7 MiB** | **411.61 B/req** |
 | 10 k → 2 M | fixed (no cycle) | **0** | **26.6 MiB** | **0.17 B/req** |
 | 10 k → 2 M | fixed (cycle/50) | **0** | 25.8 MiB | 0.14 B/req |
-| **10 k → 6.1 M (≈90.6 V3-days)** | pre-fix | **6 100 000** | **2 419.32 MiB** | **411.27 B/req** |
-| **10 k → 6.1 M (≈90.6 V3-days)** | fixed | **0** | **26.47 MiB** | **−0.01 B/req (flat)** |
+| **10 k → 6.1 M (≈89.9 V3-days)** | pre-fix | **6 100 000** | **2 419.32 MiB** | **411.27 B/req** |
+| **10 k → 6.1 M (≈89.9 V3-days)** | fixed | **0** | **26.47 MiB** | **−0.01 B/req (flat)** |
 | with-cycle / exception-cycle, 1 M | pre-fix | 50 (cycle size) | 25.7–25.8 MiB | 0.32–0.35 B/req |
 | with-cycle / exception-cycle, 1 M | fixed | 50 / 0 | 25.6–25.9 MiB | 0.33–0.34 B/req |
+
+"V3-days" is a **volume equivalence** (requests ÷ the measured production
+rate of 67 849 req/day), not elapsed wall-clock: 6.1 M ÷ 67 849 = **89.9**
+days. The runs themselves took ~18 minutes each; nothing here is a 90-day
+observation.
 
 The **90-day-volume run is an executed measurement, not an extrapolation**: at
 6 100 000 requests the pre-fix process held 6 100 000 records and **2.42 GiB**
@@ -267,9 +300,10 @@ RSS — more than the entire Production host's RAM (3815 MiB) — while the fixe
 process sat at **26.47 MiB** with `len(_calls) = 0` and a **negative** slope.
 
 Drop-probe: pre-fix frees **373.67 MiB @1 M**, **761.28 MiB @2 M** and
-**2 361.57 MiB @6.1 M** by releasing `_calls` alone (**96.0 % / 97.4 % / 97.6 %**
-of all measured growth) ⇒ the growth is **live Python objects**, not
-allocator-held pages.
+**2 361.57 MiB @6.1 M** by releasing `_calls` alone. One consistent
+denominator throughout — *freed ÷ (last − first checkpoint)* — gives
+**96.1 % / 97.4 % / 98.9 %** of the measured RSS growth ⇒ the growth is
+**live Python objects**, not allocator-held pages.
 
 All pre-declared thresholds met (`04_memory_benchmark_v1.md` §7):
 before-slope ∈ [200, 2000] ✅ · after-slope ≤ 64 ✅ · after-retained ≤ 64 ✅ ·

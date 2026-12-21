@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import importlib.util
 import json
 import sys
@@ -137,6 +138,11 @@ def main() -> int:
         "impl": args.impl,
         "impl_path": str((CURRENT_IMPL if args.impl == "current"
                           else BASELINE_IMPL).relative_to(REPO_ROOT)),
+        # raw-bytes sha256, same convention as repro_api_telemetry_memory_v1
+        # (ISSUE_362 independent review F5: size results must be hash-checkable)
+        "impl_sha256": hashlib.sha256(
+            (CURRENT_IMPL if args.impl == "current"
+             else BASELINE_IMPL).read_bytes()).hexdigest(),
         "n_requests": args.n,
         "python": sys.version,
         "containers": rows,

@@ -2,10 +2,10 @@
   "meta": {
     "issue": 362,
     "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-    "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+    "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
     "impl": "current",
     "impl_path": "app\\exchange\\api_telemetry.py",
-    "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+    "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
     "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
     "platform": "Windows-10-10.0.19045-SP0",
     "hostname_note": "offline synthetic workload, no network",
@@ -45,9 +45,9 @@
         "ERROR": 0.022
       }
     },
-    "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-    "started_utc": "2026-12-21T11:06:13Z",
-    "total_wall_seconds": 73.215
+    "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+    "started_utc": "2026-12-21T15:20:46Z",
+    "total_wall_seconds": 73.148
   },
   "samples": [
     {
@@ -70,20 +70,20 @@
         "errors": 270
       },
       "stream_anchor": {
-        "emitter": "524d5785",
+        "emitter": "cb158e26",
         "api_call": 10000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 10000
       },
-      "rss_bytes": 26611712,
-      "uss_bytes": 17518592,
-      "rss_delta_bytes": 741376,
-      "uss_delta_bytes": 749568,
+      "rss_bytes": 26681344,
+      "uss_bytes": 17592320,
+      "rss_delta_bytes": 765952,
+      "uss_delta_bytes": 774144,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 0.733,
-      "us_per_request_this_checkpoint": 73.29
+      "wall_seconds_this_checkpoint": 0.736,
+      "us_per_request_this_checkpoint": 73.6
     },
     {
       "requests": 100000,
@@ -105,20 +105,20 @@
         "errors": 2599
       },
       "stream_anchor": {
-        "emitter": "524d5785",
+        "emitter": "cb158e26",
         "api_call": 100000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 100000
       },
-      "rss_bytes": 30892032,
-      "uss_bytes": 21794816,
-      "rss_delta_bytes": 5021696,
+      "rss_bytes": 30904320,
+      "uss_bytes": 21843968,
+      "rss_delta_bytes": 4988928,
       "uss_delta_bytes": 5025792,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 6.753,
-      "us_per_request_this_checkpoint": 75.04
+      "wall_seconds_this_checkpoint": 6.671,
+      "us_per_request_this_checkpoint": 74.12
     },
     {
       "requests": 500000,
@@ -140,20 +140,20 @@
         "errors": 12939
       },
       "stream_anchor": {
-        "emitter": "524d5785",
+        "emitter": "cb158e26",
         "api_call": 500000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 500000
       },
-      "rss_bytes": 48742400,
-      "uss_bytes": 39768064,
-      "rss_delta_bytes": 22872064,
-      "uss_delta_bytes": 22999040,
+      "rss_bytes": 48545792,
+      "uss_bytes": 39608320,
+      "rss_delta_bytes": 22630400,
+      "uss_delta_bytes": 22790144,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 29.225,
-      "us_per_request_this_checkpoint": 73.06
+      "wall_seconds_this_checkpoint": 29.161,
+      "us_per_request_this_checkpoint": 72.9
     },
     {
       "requests": 1000000,
@@ -175,23 +175,23 @@
         "errors": 25881
       },
       "stream_anchor": {
-        "emitter": "524d5785",
+        "emitter": "cb158e26",
         "api_call": 1000000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 1000000
       },
-      "rss_bytes": 53080064,
-      "uss_bytes": 44105728,
-      "rss_delta_bytes": 27209728,
-      "uss_delta_bytes": 27336704,
+      "rss_bytes": 53571584,
+      "uss_bytes": 44634112,
+      "rss_delta_bytes": 27656192,
+      "uss_delta_bytes": 27815936,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 36.474,
-      "us_per_request_this_checkpoint": 72.95
+      "wall_seconds_this_checkpoint": 36.548,
+      "us_per_request_this_checkpoint": 73.1
     }
   ],
-  "rss_slope_bytes_per_request": 27.25,
+  "rss_slope_bytes_per_request": 27.65,
   "tracemalloc_slope_bytes_per_request": null,
   "per_request_us": {
     "sample_count": 0,
@@ -202,11 +202,11 @@
   },
   "retained_breakdown": {
     "calls_len_at_drop": 0,
-    "rss_before_drop_bytes": 53272576,
-    "rss_after_drop_bytes": 53272576,
+    "rss_before_drop_bytes": 53800960,
+    "rss_after_drop_bytes": 53800960,
     "rss_freed_by_dropping_calls_bytes": 0,
-    "uss_before_drop_bytes": 44105728,
-    "uss_after_drop_bytes": 44105728,
+    "uss_before_drop_bytes": 44634112,
+    "uss_after_drop_bytes": 44634112,
     "uss_freed_by_dropping_calls_bytes": 0
   },
   "allocation_hotspots": [],

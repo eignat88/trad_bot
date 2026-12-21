@@ -14,12 +14,12 @@
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario no-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_no-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 189.62,
+      "wall_seconds": 188.93,
       "stdout_tail": [
-        "[no-cycle/current] n=   10,000 calls=        0 rss=   26.07 MiB uss=   17.38 MiB tracemalloc=    0.00 MiB (155.79 us/req)",
-        "[no-cycle/current] n=  100,000 calls=        0 rss=   26.64 MiB uss=   17.94 MiB tracemalloc=    0.00 MiB (183.07 us/req)",
-        "[no-cycle/current] n=  500,000 calls=        0 rss=   26.62 MiB uss=   17.91 MiB tracemalloc=    0.00 MiB (188.71 us/req)",
-        "[no-cycle/current] n=1,000,000 calls=        0 rss=   26.59 MiB uss=   17.88 MiB tracemalloc=    0.00 MiB (191.75 us/req)",
+        "[no-cycle/current] n=   10,000 calls=        0 rss=   26.42 MiB uss=   17.73 MiB tracemalloc=    0.00 MiB (154.84 us/req)",
+        "[no-cycle/current] n=  100,000 calls=        0 rss=   27.05 MiB uss=   18.35 MiB tracemalloc=    0.00 MiB (181.79 us/req)",
+        "[no-cycle/current] n=  500,000 calls=        0 rss=   27.04 MiB uss=   18.32 MiB tracemalloc=    0.00 MiB (187.55 us/req)",
+        "[no-cycle/current] n=1,000,000 calls=        0 rss=   27.01 MiB uss=   18.30 MiB tracemalloc=    0.00 MiB (191.56 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_no-cycle.json"
       ],
       "stderr_tail": [],
@@ -37,7 +37,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5262,
+            "call_timestamps": 5376,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -47,20 +47,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "c3d52c59",
+            "emitter": "62ff135d",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 27340800,
-          "uss_bytes": 18227200,
-          "rss_delta_bytes": 1753088,
-          "uss_delta_bytes": 1675264,
+          "rss_bytes": 27701248,
+          "uss_bytes": 18591744,
+          "rss_delta_bytes": 1658880,
+          "uss_delta_bytes": 1650688,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 1.558,
-          "us_per_request_this_checkpoint": 155.79
+          "wall_seconds_this_checkpoint": 1.548,
+          "us_per_request_this_checkpoint": 154.84
         },
         {
           "requests": 100000,
@@ -72,7 +72,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5429,
+            "call_timestamps": 5447,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -82,20 +82,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "c3d52c59",
+            "emitter": "62ff135d",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 27934720,
-          "uss_bytes": 18808832,
-          "rss_delta_bytes": 2347008,
-          "uss_delta_bytes": 2256896,
+          "rss_bytes": 28368896,
+          "uss_bytes": 19243008,
+          "rss_delta_bytes": 2326528,
+          "uss_delta_bytes": 2301952,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 16.477,
-          "us_per_request_this_checkpoint": 183.07
+          "wall_seconds_this_checkpoint": 16.361,
+          "us_per_request_this_checkpoint": 181.79
         },
         {
           "requests": 500000,
@@ -107,7 +107,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5267,
+            "call_timestamps": 5292,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -117,20 +117,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "c3d52c59",
+            "emitter": "62ff135d",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 27918336,
-          "uss_bytes": 18784256,
-          "rss_delta_bytes": 2330624,
-          "uss_delta_bytes": 2232320,
+          "rss_bytes": 28348416,
+          "uss_bytes": 19214336,
+          "rss_delta_bytes": 2306048,
+          "uss_delta_bytes": 2273280,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 75.485,
-          "us_per_request_this_checkpoint": 188.71
+          "wall_seconds_this_checkpoint": 75.021,
+          "us_per_request_this_checkpoint": 187.55
         },
         {
           "requests": 1000000,
@@ -142,7 +142,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5143,
+            "call_timestamps": 5208,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -152,41 +152,41 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "c3d52c59",
+            "emitter": "62ff135d",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 27885568,
-          "uss_bytes": 18751488,
-          "rss_delta_bytes": 2297856,
-          "uss_delta_bytes": 2199552,
+          "rss_bytes": 28323840,
+          "uss_bytes": 19189760,
+          "rss_delta_bytes": 2281472,
+          "uss_delta_bytes": 2248704,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 95.876,
-          "us_per_request_this_checkpoint": 191.75
+          "wall_seconds_this_checkpoint": 95.78,
+          "us_per_request_this_checkpoint": 191.56
         }
       ],
-      "rss_slope_bytes_per_request": 0.33,
+      "rss_slope_bytes_per_request": 0.38,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 0,
-        "rss_before_drop_bytes": 27885568,
-        "rss_after_drop_bytes": 27885568,
+        "rss_before_drop_bytes": 28323840,
+        "rss_after_drop_bytes": 28323840,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 18751488,
-        "uss_after_drop_bytes": 18751488,
+        "uss_before_drop_bytes": 19189760,
+        "uss_after_drop_bytes": 19189760,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -226,20 +226,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T10:59:06Z",
-        "total_wall_seconds": 189.409
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:13:48Z",
+        "total_wall_seconds": 188.723
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario with-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_with-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 74.99,
+      "wall_seconds": 72.88,
       "stdout_tail": [
-        "[with-cycle/current] n=   10,000 calls=        0 rss=   25.41 MiB uss=   16.78 MiB tracemalloc=    0.00 MiB (73.99 us/req)",
-        "[with-cycle/current] n=  100,000 calls=        0 rss=   25.92 MiB uss=   17.22 MiB tracemalloc=    0.00 MiB (75.05 us/req)",
-        "[with-cycle/current] n=  500,000 calls=        0 rss=   25.95 MiB uss=   17.24 MiB tracemalloc=    0.00 MiB (74.72 us/req)",
-        "[with-cycle/current] n=1,000,000 calls=        0 rss=   25.90 MiB uss=   17.19 MiB tracemalloc=    0.00 MiB (74.77 us/req)",
+        "[with-cycle/current] n=   10,000 calls=        0 rss=   25.34 MiB uss=   16.65 MiB tracemalloc=    0.00 MiB (76.46 us/req)",
+        "[with-cycle/current] n=  100,000 calls=        0 rss=   25.86 MiB uss=   17.16 MiB tracemalloc=    0.00 MiB (74.0 us/req)",
+        "[with-cycle/current] n=  500,000 calls=        0 rss=   25.89 MiB uss=   17.18 MiB tracemalloc=    0.00 MiB (72.64 us/req)",
+        "[with-cycle/current] n=1,000,000 calls=        0 rss=   25.84 MiB uss=   17.13 MiB tracemalloc=    0.00 MiB (72.35 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_with-cycle.json"
       ],
       "stderr_tail": [],
@@ -267,20 +267,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "14819bda",
+            "emitter": "2acce8e5",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 26640384,
-          "uss_bytes": 17592320,
-          "rss_delta_bytes": 548864,
-          "uss_delta_bytes": 532480,
+          "rss_bytes": 26570752,
+          "uss_bytes": 17457152,
+          "rss_delta_bytes": 462848,
+          "uss_delta_bytes": 450560,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 0.74,
-          "us_per_request_this_checkpoint": 73.99
+          "wall_seconds_this_checkpoint": 0.765,
+          "us_per_request_this_checkpoint": 76.46
         },
         {
           "requests": 100000,
@@ -302,20 +302,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "14819bda",
+            "emitter": "2acce8e5",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 27181056,
-          "uss_bytes": 18055168,
-          "rss_delta_bytes": 1089536,
-          "uss_delta_bytes": 995328,
+          "rss_bytes": 27111424,
+          "uss_bytes": 17989632,
+          "rss_delta_bytes": 1003520,
+          "uss_delta_bytes": 983040,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 6.754,
-          "us_per_request_this_checkpoint": 75.05
+          "wall_seconds_this_checkpoint": 6.66,
+          "us_per_request_this_checkpoint": 74.0
         },
         {
           "requests": 500000,
@@ -337,20 +337,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "14819bda",
+            "emitter": "2acce8e5",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 27213824,
-          "uss_bytes": 18079744,
-          "rss_delta_bytes": 1122304,
-          "uss_delta_bytes": 1019904,
+          "rss_bytes": 27152384,
+          "uss_bytes": 18018304,
+          "rss_delta_bytes": 1044480,
+          "uss_delta_bytes": 1011712,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 29.888,
-          "us_per_request_this_checkpoint": 74.72
+          "wall_seconds_this_checkpoint": 29.055,
+          "us_per_request_this_checkpoint": 72.64
         },
         {
           "requests": 1000000,
@@ -372,41 +372,41 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "14819bda",
+            "emitter": "2acce8e5",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 27156480,
-          "uss_bytes": 18022400,
-          "rss_delta_bytes": 1064960,
-          "uss_delta_bytes": 962560,
+          "rss_bytes": 27095040,
+          "uss_bytes": 17960960,
+          "rss_delta_bytes": 987136,
+          "uss_delta_bytes": 954368,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 37.385,
-          "us_per_request_this_checkpoint": 74.77
+          "wall_seconds_this_checkpoint": 36.177,
+          "us_per_request_this_checkpoint": 72.35
         }
       ],
-      "rss_slope_bytes_per_request": 0.33,
+      "rss_slope_bytes_per_request": 0.34,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 0,
-        "rss_before_drop_bytes": 27156480,
-        "rss_after_drop_bytes": 27156480,
+        "rss_before_drop_bytes": 27095040,
+        "rss_after_drop_bytes": 27095040,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 18022400,
-        "uss_after_drop_bytes": 18022400,
+        "uss_before_drop_bytes": 17960960,
+        "uss_after_drop_bytes": 17960960,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -446,20 +446,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:00:21Z",
-        "total_wall_seconds": 74.783
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:15:01Z",
+        "total_wall_seconds": 72.67
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario exception-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_exception-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 66.04,
+      "wall_seconds": 66.53,
       "stdout_tail": [
-        "[exception-cycle/current] n=   10,000 calls=       50 rss=   25.15 MiB uss=   16.47 MiB tracemalloc=    0.00 MiB (65.63 us/req)",
-        "[exception-cycle/current] n=  100,000 calls=       50 rss=   25.64 MiB uss=   16.94 MiB tracemalloc=    0.00 MiB (65.94 us/req)",
-        "[exception-cycle/current] n=  500,000 calls=       50 rss=   25.68 MiB uss=   16.98 MiB tracemalloc=    0.00 MiB (64.95 us/req)",
-        "[exception-cycle/current] n=1,000,000 calls=       50 rss=   25.64 MiB uss=   16.93 MiB tracemalloc=    0.00 MiB (65.32 us/req)",
+        "[exception-cycle/current] n=   10,000 calls=       50 rss=   25.35 MiB uss=   16.68 MiB tracemalloc=    0.00 MiB (68.55 us/req)",
+        "[exception-cycle/current] n=  100,000 calls=       50 rss=   25.71 MiB uss=   17.00 MiB tracemalloc=    0.00 MiB (67.06 us/req)",
+        "[exception-cycle/current] n=  500,000 calls=       50 rss=   25.74 MiB uss=   17.03 MiB tracemalloc=    0.00 MiB (66.0 us/req)",
+        "[exception-cycle/current] n=1,000,000 calls=       50 rss=   25.69 MiB uss=   16.98 MiB tracemalloc=    0.00 MiB (66.36 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_exception-cycle.json"
       ],
       "stderr_tail": [],
@@ -487,20 +487,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "5a5f7675",
+            "emitter": "c023e5b3",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 26370048,
-          "uss_bytes": 17272832,
-          "rss_delta_bytes": 462848,
-          "uss_delta_bytes": 458752,
+          "rss_bytes": 26578944,
+          "uss_bytes": 17485824,
+          "rss_delta_bytes": 499712,
+          "uss_delta_bytes": 495616,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 0.656,
-          "us_per_request_this_checkpoint": 65.63
+          "wall_seconds_this_checkpoint": 0.685,
+          "us_per_request_this_checkpoint": 68.55
         },
         {
           "requests": 100000,
@@ -522,20 +522,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "5a5f7675",
+            "emitter": "c023e5b3",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 26882048,
-          "uss_bytes": 17764352,
-          "rss_delta_bytes": 974848,
-          "uss_delta_bytes": 950272,
+          "rss_bytes": 26955776,
+          "uss_bytes": 17829888,
+          "rss_delta_bytes": 876544,
+          "uss_delta_bytes": 839680,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 5.934,
-          "us_per_request_this_checkpoint": 65.94
+          "wall_seconds_this_checkpoint": 6.036,
+          "us_per_request_this_checkpoint": 67.06
         },
         {
           "requests": 500000,
@@ -557,20 +557,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "5a5f7675",
+            "emitter": "c023e5b3",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 26927104,
-          "uss_bytes": 17805312,
-          "rss_delta_bytes": 1019904,
-          "uss_delta_bytes": 991232,
+          "rss_bytes": 26988544,
+          "uss_bytes": 17854464,
+          "rss_delta_bytes": 909312,
+          "uss_delta_bytes": 864256,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 25.979,
-          "us_per_request_this_checkpoint": 64.95
+          "wall_seconds_this_checkpoint": 26.399,
+          "us_per_request_this_checkpoint": 66.0
         },
         {
           "requests": 1000000,
@@ -592,41 +592,41 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "5a5f7675",
+            "emitter": "c023e5b3",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 26886144,
-          "uss_bytes": 17752064,
-          "rss_delta_bytes": 978944,
-          "uss_delta_bytes": 937984,
+          "rss_bytes": 26935296,
+          "uss_bytes": 17801216,
+          "rss_delta_bytes": 856064,
+          "uss_delta_bytes": 811008,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 32.661,
-          "us_per_request_this_checkpoint": 65.32
+          "wall_seconds_this_checkpoint": 33.182,
+          "us_per_request_this_checkpoint": 66.36
         }
       ],
-      "rss_slope_bytes_per_request": 0.34,
+      "rss_slope_bytes_per_request": 0.23,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 50,
-        "rss_before_drop_bytes": 26886144,
-        "rss_after_drop_bytes": 26886144,
+        "rss_before_drop_bytes": 26935296,
+        "rss_after_drop_bytes": 26935296,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 17752064,
-        "uss_after_drop_bytes": 17752064,
+        "uss_before_drop_bytes": 17801216,
+        "uss_after_drop_bytes": 17801216,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -666,20 +666,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:01:27Z",
-        "total_wall_seconds": 65.244
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:16:08Z",
+        "total_wall_seconds": 66.316
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario threaded-no-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_threaded-no-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 213.1,
+      "wall_seconds": 205.05,
       "stdout_tail": [
-        "[threaded-no-cycle/current] n=   10,000 calls=        0 rss=   26.26 MiB uss=   17.54 MiB tracemalloc=    0.00 MiB (162.61 us/req)",
-        "[threaded-no-cycle/current] n=  100,000 calls=        0 rss=   30.60 MiB uss=   21.87 MiB tracemalloc=    0.00 MiB (200.63 us/req)",
-        "[threaded-no-cycle/current] n=  500,000 calls=        0 rss=   45.95 MiB uss=   37.43 MiB tracemalloc=    0.00 MiB (207.92 us/req)",
-        "[threaded-no-cycle/current] n=1,000,000 calls=        0 rss=   50.99 MiB uss=   42.47 MiB tracemalloc=    0.00 MiB (207.0 us/req)",
+        "[threaded-no-cycle/current] n=   10,000 calls=        0 rss=   26.54 MiB uss=   17.82 MiB tracemalloc=    0.00 MiB (165.8 us/req)",
+        "[threaded-no-cycle/current] n=  100,000 calls=        0 rss=   30.46 MiB uss=   21.79 MiB tracemalloc=    0.00 MiB (200.21 us/req)",
+        "[threaded-no-cycle/current] n=  500,000 calls=        0 rss=   46.39 MiB uss=   37.84 MiB tracemalloc=    0.00 MiB (204.64 us/req)",
+        "[threaded-no-cycle/current] n=1,000,000 calls=        0 rss=   51.00 MiB uss=   42.47 MiB tracemalloc=    0.00 MiB (206.51 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_threaded-no-cycle.json"
       ],
       "stderr_tail": [],
@@ -697,7 +697,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 4999,
+            "call_timestamps": 5031,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -707,20 +707,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "550c4379",
+            "emitter": "0342a2e1",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 27537408,
-          "uss_bytes": 18395136,
-          "rss_delta_bytes": 1875968,
-          "uss_delta_bytes": 1765376,
+          "rss_bytes": 27828224,
+          "uss_bytes": 18681856,
+          "rss_delta_bytes": 1806336,
+          "uss_delta_bytes": 1753088,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 1.626,
-          "us_per_request_this_checkpoint": 162.61
+          "wall_seconds_this_checkpoint": 1.658,
+          "us_per_request_this_checkpoint": 165.8
         },
         {
           "requests": 100000,
@@ -732,7 +732,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 4965,
+            "call_timestamps": 4964,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -742,20 +742,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "550c4379",
+            "emitter": "0342a2e1",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 32088064,
-          "uss_bytes": 22933504,
-          "rss_delta_bytes": 6426624,
-          "uss_delta_bytes": 6303744,
+          "rss_bytes": 31944704,
+          "uss_bytes": 22847488,
+          "rss_delta_bytes": 5922816,
+          "uss_delta_bytes": 5918720,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 18.057,
-          "us_per_request_this_checkpoint": 200.63
+          "wall_seconds_this_checkpoint": 18.019,
+          "us_per_request_this_checkpoint": 200.21
         },
         {
           "requests": 500000,
@@ -767,7 +767,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 4835,
+            "call_timestamps": 4897,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -777,20 +777,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "550c4379",
+            "emitter": "0342a2e1",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 48181248,
-          "uss_bytes": 39243776,
-          "rss_delta_bytes": 22519808,
-          "uss_delta_bytes": 22614016,
+          "rss_bytes": 48648192,
+          "uss_bytes": 39677952,
+          "rss_delta_bytes": 22626304,
+          "uss_delta_bytes": 22749184,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 83.169,
-          "us_per_request_this_checkpoint": 207.92
+          "wall_seconds_this_checkpoint": 81.857,
+          "us_per_request_this_checkpoint": 204.64
         },
         {
           "requests": 1000000,
@@ -802,7 +802,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 4911,
+            "call_timestamps": 4889,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -812,28 +812,28 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "550c4379",
+            "emitter": "0342a2e1",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 53469184,
+          "rss_bytes": 53481472,
           "uss_bytes": 44535808,
-          "rss_delta_bytes": 27807744,
-          "uss_delta_bytes": 27906048,
+          "rss_delta_bytes": 27459584,
+          "uss_delta_bytes": 27607040,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 103.501,
-          "us_per_request_this_checkpoint": 207.0
+          "wall_seconds_this_checkpoint": 103.253,
+          "us_per_request_this_checkpoint": 206.51
         }
       ],
-      "rss_slope_bytes_per_request": 26.35,
+      "rss_slope_bytes_per_request": 26.32,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 0,
-        "rss_before_drop_bytes": 53698560,
-        "rss_after_drop_bytes": 53698560,
+        "rss_before_drop_bytes": 53702656,
+        "rss_after_drop_bytes": 53702656,
         "rss_freed_by_dropping_calls_bytes": 0,
         "uss_before_drop_bytes": 44535808,
         "uss_after_drop_bytes": 44535808,
@@ -843,10 +843,10 @@
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -886,20 +886,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:05:00Z",
-        "total_wall_seconds": 206.385
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:19:33Z",
+        "total_wall_seconds": 204.819
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario threaded-with-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_threaded-with-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 73.44,
+      "wall_seconds": 73.38,
       "stdout_tail": [
-        "[threaded-with-cycle/current] n=   10,000 calls=        0 rss=   25.38 MiB uss=   16.71 MiB tracemalloc=    0.00 MiB (73.29 us/req)",
-        "[threaded-with-cycle/current] n=  100,000 calls=        0 rss=   29.46 MiB uss=   20.79 MiB tracemalloc=    0.00 MiB (75.04 us/req)",
-        "[threaded-with-cycle/current] n=  500,000 calls=        0 rss=   46.48 MiB uss=   37.93 MiB tracemalloc=    0.00 MiB (73.06 us/req)",
-        "[threaded-with-cycle/current] n=1,000,000 calls=        0 rss=   50.62 MiB uss=   42.06 MiB tracemalloc=    0.00 MiB (72.95 us/req)",
+        "[threaded-with-cycle/current] n=   10,000 calls=        0 rss=   25.45 MiB uss=   16.78 MiB tracemalloc=    0.00 MiB (73.6 us/req)",
+        "[threaded-with-cycle/current] n=  100,000 calls=        0 rss=   29.47 MiB uss=   20.83 MiB tracemalloc=    0.00 MiB (74.12 us/req)",
+        "[threaded-with-cycle/current] n=  500,000 calls=        0 rss=   46.30 MiB uss=   37.77 MiB tracemalloc=    0.00 MiB (72.9 us/req)",
+        "[threaded-with-cycle/current] n=1,000,000 calls=        0 rss=   51.09 MiB uss=   42.57 MiB tracemalloc=    0.00 MiB (73.1 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_threaded-with-cycle.json"
       ],
       "stderr_tail": [],
@@ -927,20 +927,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "524d5785",
+            "emitter": "cb158e26",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 26611712,
-          "uss_bytes": 17518592,
-          "rss_delta_bytes": 741376,
-          "uss_delta_bytes": 749568,
+          "rss_bytes": 26681344,
+          "uss_bytes": 17592320,
+          "rss_delta_bytes": 765952,
+          "uss_delta_bytes": 774144,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 0.733,
-          "us_per_request_this_checkpoint": 73.29
+          "wall_seconds_this_checkpoint": 0.736,
+          "us_per_request_this_checkpoint": 73.6
         },
         {
           "requests": 100000,
@@ -962,20 +962,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "524d5785",
+            "emitter": "cb158e26",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 30892032,
-          "uss_bytes": 21794816,
-          "rss_delta_bytes": 5021696,
+          "rss_bytes": 30904320,
+          "uss_bytes": 21843968,
+          "rss_delta_bytes": 4988928,
           "uss_delta_bytes": 5025792,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 6.753,
-          "us_per_request_this_checkpoint": 75.04
+          "wall_seconds_this_checkpoint": 6.671,
+          "us_per_request_this_checkpoint": 74.12
         },
         {
           "requests": 500000,
@@ -997,20 +997,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "524d5785",
+            "emitter": "cb158e26",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 48742400,
-          "uss_bytes": 39768064,
-          "rss_delta_bytes": 22872064,
-          "uss_delta_bytes": 22999040,
+          "rss_bytes": 48545792,
+          "uss_bytes": 39608320,
+          "rss_delta_bytes": 22630400,
+          "uss_delta_bytes": 22790144,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 29.225,
-          "us_per_request_this_checkpoint": 73.06
+          "wall_seconds_this_checkpoint": 29.161,
+          "us_per_request_this_checkpoint": 72.9
         },
         {
           "requests": 1000000,
@@ -1032,41 +1032,41 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "524d5785",
+            "emitter": "cb158e26",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 53080064,
-          "uss_bytes": 44105728,
-          "rss_delta_bytes": 27209728,
-          "uss_delta_bytes": 27336704,
+          "rss_bytes": 53571584,
+          "uss_bytes": 44634112,
+          "rss_delta_bytes": 27656192,
+          "uss_delta_bytes": 27815936,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 36.474,
-          "us_per_request_this_checkpoint": 72.95
+          "wall_seconds_this_checkpoint": 36.548,
+          "us_per_request_this_checkpoint": 73.1
         }
       ],
-      "rss_slope_bytes_per_request": 27.25,
+      "rss_slope_bytes_per_request": 27.65,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 0,
-        "rss_before_drop_bytes": 53272576,
-        "rss_after_drop_bytes": 53272576,
+        "rss_before_drop_bytes": 53800960,
+        "rss_after_drop_bytes": 53800960,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 44105728,
-        "uss_after_drop_bytes": 44105728,
+        "uss_before_drop_bytes": 44634112,
+        "uss_after_drop_bytes": 44634112,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -1106,20 +1106,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:06:13Z",
-        "total_wall_seconds": 73.215
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:20:46Z",
+        "total_wall_seconds": 73.148
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl baseline --scenario no-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_no-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 180.9,
+      "wall_seconds": 181.08,
       "stdout_tail": [
-        "[no-cycle/baseline] n=   10,000 calls=    10000 rss=   29.97 MiB uss=   21.28 MiB tracemalloc=    0.00 MiB (156.64 us/req)",
-        "[no-cycle/baseline] n=  100,000 calls=   100000 rss=   66.18 MiB uss=   57.73 MiB tracemalloc=    0.00 MiB (179.82 us/req)",
-        "[no-cycle/baseline] n=  500,000 calls=   500000 rss=  222.64 MiB uss=  214.55 MiB tracemalloc=    0.00 MiB (178.7 us/req)",
-        "[no-cycle/baseline] n=1,000,000 calls=  1000000 rss=  418.87 MiB uss=  411.66 MiB tracemalloc=    0.00 MiB (179.51 us/req)",
+        "[no-cycle/baseline] n=   10,000 calls=    10000 rss=   29.98 MiB uss=   21.29 MiB tracemalloc=    0.00 MiB (155.74 us/req)",
+        "[no-cycle/baseline] n=  100,000 calls=   100000 rss=   66.14 MiB uss=   57.44 MiB tracemalloc=    0.00 MiB (180.39 us/req)",
+        "[no-cycle/baseline] n=  500,000 calls=   500000 rss=  222.70 MiB uss=  214.30 MiB tracemalloc=    0.00 MiB (181.48 us/req)",
+        "[no-cycle/baseline] n=1,000,000 calls=  1000000 rss=  419.17 MiB uss=  411.96 MiB tracemalloc=    0.00 MiB (179.82 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_no-cycle.json"
       ],
       "stderr_tail": [],
@@ -1137,7 +1137,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5237,
+            "call_timestamps": 5287,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1147,20 +1147,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "e212942e",
+            "emitter": "1b9a488d",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 31428608,
-          "uss_bytes": 22315008,
-          "rss_delta_bytes": 5537792,
-          "uss_delta_bytes": 5525504,
+          "rss_bytes": 31432704,
+          "uss_bytes": 22319104,
+          "rss_delta_bytes": 5627904,
+          "uss_delta_bytes": 5570560,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 1.566,
-          "us_per_request_this_checkpoint": 156.64
+          "wall_seconds_this_checkpoint": 1.557,
+          "us_per_request_this_checkpoint": 155.74
         },
         {
           "requests": 100000,
@@ -1172,7 +1172,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5483,
+            "call_timestamps": 5497,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1182,20 +1182,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "e212942e",
+            "emitter": "1b9a488d",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 69394432,
-          "uss_bytes": 60530688,
-          "rss_delta_bytes": 43503616,
-          "uss_delta_bytes": 43741184,
+          "rss_bytes": 69353472,
+          "uss_bytes": 60231680,
+          "rss_delta_bytes": 43548672,
+          "uss_delta_bytes": 43483136,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 16.184,
-          "us_per_request_this_checkpoint": 179.82
+          "wall_seconds_this_checkpoint": 16.235,
+          "us_per_request_this_checkpoint": 180.39
         },
         {
           "requests": 500000,
@@ -1207,7 +1207,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5595,
+            "call_timestamps": 5494,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1217,20 +1217,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "e212942e",
+            "emitter": "1b9a488d",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 233451520,
-          "uss_bytes": 224976896,
-          "rss_delta_bytes": 207560704,
-          "uss_delta_bytes": 208187392,
+          "rss_bytes": 233517056,
+          "uss_bytes": 224714752,
+          "rss_delta_bytes": 207712256,
+          "uss_delta_bytes": 207966208,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 71.481,
-          "us_per_request_this_checkpoint": 178.7
+          "wall_seconds_this_checkpoint": 72.591,
+          "us_per_request_this_checkpoint": 181.48
         },
         {
           "requests": 1000000,
@@ -1242,7 +1242,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5622,
+            "call_timestamps": 5538,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1252,38 +1252,38 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "e212942e",
+            "emitter": "1b9a488d",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 439214080,
-          "uss_bytes": 431661056,
-          "rss_delta_bytes": 413323264,
-          "uss_delta_bytes": 414871552,
+          "rss_bytes": 439529472,
+          "uss_bytes": 431972352,
+          "rss_delta_bytes": 413724672,
+          "uss_delta_bytes": 415223808,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 89.753,
-          "us_per_request_this_checkpoint": 179.51
+          "wall_seconds_this_checkpoint": 89.908,
+          "us_per_request_this_checkpoint": 179.82
         }
       ],
-      "rss_slope_bytes_per_request": 411.49,
+      "rss_slope_bytes_per_request": 411.83,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 1000000,
-        "rss_before_drop_bytes": 439742464,
-        "rss_after_drop_bytes": 47935488,
-        "rss_freed_by_dropping_calls_bytes": 391806976,
-        "uss_before_drop_bytes": 431661056,
-        "uss_after_drop_bytes": 38801408,
-        "uss_freed_by_dropping_calls_bytes": 392859648
+        "rss_before_drop_bytes": 440053760,
+        "rss_after_drop_bytes": 48222208,
+        "rss_freed_by_dropping_calls_bytes": 391831552,
+        "uss_before_drop_bytes": 431972352,
+        "uss_after_drop_bytes": 39088128,
+        "uss_freed_by_dropping_calls_bytes": 392884224
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "baseline",
         "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
         "impl_sha256": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
@@ -1326,20 +1326,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:09:13Z",
-        "total_wall_seconds": 179.45
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:23:47Z",
+        "total_wall_seconds": 180.746
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl baseline --scenario with-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_with-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 75.92,
+      "wall_seconds": 76.86,
       "stdout_tail": [
-        "[with-cycle/baseline] n=   10,000 calls=       50 rss=   25.35 MiB uss=   16.66 MiB tracemalloc=    0.00 MiB (75.23 us/req)",
-        "[with-cycle/baseline] n=  100,000 calls=       50 rss=   25.76 MiB uss=   17.05 MiB tracemalloc=    0.00 MiB (75.31 us/req)",
-        "[with-cycle/baseline] n=  500,000 calls=       50 rss=   25.79 MiB uss=   17.08 MiB tracemalloc=    0.00 MiB (74.98 us/req)",
-        "[with-cycle/baseline] n=1,000,000 calls=       50 rss=   25.74 MiB uss=   17.03 MiB tracemalloc=    0.00 MiB (74.91 us/req)",
+        "[with-cycle/baseline] n=   10,000 calls=       50 rss=   25.00 MiB uss=   16.31 MiB tracemalloc=    0.00 MiB (75.72 us/req)",
+        "[with-cycle/baseline] n=  100,000 calls=       50 rss=   25.57 MiB uss=   16.87 MiB tracemalloc=    0.00 MiB (77.0 us/req)",
+        "[with-cycle/baseline] n=  500,000 calls=       50 rss=   25.61 MiB uss=   16.93 MiB tracemalloc=    0.00 MiB (77.05 us/req)",
+        "[with-cycle/baseline] n=1,000,000 calls=       50 rss=   25.59 MiB uss=   16.88 MiB tracemalloc=    0.00 MiB (76.26 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_with-cycle.json"
       ],
       "stderr_tail": [],
@@ -1367,20 +1367,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "46244ea1",
+            "emitter": "2f824372",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 26578944,
-          "uss_bytes": 17465344,
-          "rss_delta_bytes": 663552,
-          "uss_delta_bytes": 606208,
+          "rss_bytes": 26214400,
+          "uss_bytes": 17100800,
+          "rss_delta_bytes": 143360,
+          "uss_delta_bytes": 122880,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 0.752,
-          "us_per_request_this_checkpoint": 75.23
+          "wall_seconds_this_checkpoint": 0.757,
+          "us_per_request_this_checkpoint": 75.72
         },
         {
           "requests": 100000,
@@ -1402,20 +1402,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "46244ea1",
+            "emitter": "2f824372",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 27009024,
-          "uss_bytes": 17883136,
-          "rss_delta_bytes": 1093632,
-          "uss_delta_bytes": 1024000,
+          "rss_bytes": 26812416,
+          "uss_bytes": 17686528,
+          "rss_delta_bytes": 741376,
+          "uss_delta_bytes": 708608,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 6.777,
-          "us_per_request_this_checkpoint": 75.31
+          "wall_seconds_this_checkpoint": 6.93,
+          "us_per_request_this_checkpoint": 77.0
         },
         {
           "requests": 500000,
@@ -1437,20 +1437,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "46244ea1",
+            "emitter": "2f824372",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 27045888,
-          "uss_bytes": 17911808,
-          "rss_delta_bytes": 1130496,
-          "uss_delta_bytes": 1052672,
+          "rss_bytes": 26849280,
+          "uss_bytes": 17747968,
+          "rss_delta_bytes": 778240,
+          "uss_delta_bytes": 770048,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 29.993,
-          "us_per_request_this_checkpoint": 74.98
+          "wall_seconds_this_checkpoint": 30.82,
+          "us_per_request_this_checkpoint": 77.05
         },
         {
           "requests": 1000000,
@@ -1472,38 +1472,38 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "46244ea1",
+            "emitter": "2f824372",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 26992640,
-          "uss_bytes": 17858560,
-          "rss_delta_bytes": 1077248,
-          "uss_delta_bytes": 999424,
+          "rss_bytes": 26828800,
+          "uss_bytes": 17694720,
+          "rss_delta_bytes": 757760,
+          "uss_delta_bytes": 716800,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 37.453,
-          "us_per_request_this_checkpoint": 74.91
+          "wall_seconds_this_checkpoint": 38.129,
+          "us_per_request_this_checkpoint": 76.26
         }
       ],
-      "rss_slope_bytes_per_request": 0.27,
+      "rss_slope_bytes_per_request": 0.41,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 50,
-        "rss_before_drop_bytes": 26992640,
-        "rss_after_drop_bytes": 26992640,
+        "rss_before_drop_bytes": 26828800,
+        "rss_after_drop_bytes": 26828800,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 17858560,
-        "uss_after_drop_bytes": 17858560,
+        "uss_before_drop_bytes": 17694720,
+        "uss_after_drop_bytes": 17694720,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "baseline",
         "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
         "impl_sha256": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
@@ -1546,20 +1546,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:10:30Z",
-        "total_wall_seconds": 74.99
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:25:04Z",
+        "total_wall_seconds": 76.65
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl baseline --scenario exception-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_exception-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 68.73,
+      "wall_seconds": 66.38,
       "stdout_tail": [
-        "[exception-cycle/baseline] n=   10,000 calls=       50 rss=   25.33 MiB uss=   16.64 MiB tracemalloc=    0.00 MiB (65.38 us/req)",
-        "[exception-cycle/baseline] n=  100,000 calls=       50 rss=   25.84 MiB uss=   17.14 MiB tracemalloc=    0.00 MiB (66.17 us/req)",
-        "[exception-cycle/baseline] n=  500,000 calls=       50 rss=   25.88 MiB uss=   17.17 MiB tracemalloc=    0.00 MiB (65.73 us/req)",
-        "[exception-cycle/baseline] n=1,000,000 calls=       50 rss=   25.83 MiB uss=   17.12 MiB tracemalloc=    0.00 MiB (65.07 us/req)",
+        "[exception-cycle/baseline] n=   10,000 calls=       50 rss=   25.23 MiB uss=   16.54 MiB tracemalloc=    0.00 MiB (65.43 us/req)",
+        "[exception-cycle/baseline] n=  100,000 calls=       50 rss=   25.64 MiB uss=   16.93 MiB tracemalloc=    0.00 MiB (66.94 us/req)",
+        "[exception-cycle/baseline] n=  500,000 calls=       50 rss=   25.67 MiB uss=   16.96 MiB tracemalloc=    0.00 MiB (66.21 us/req)",
+        "[exception-cycle/baseline] n=1,000,000 calls=       50 rss=   25.62 MiB uss=   16.91 MiB tracemalloc=    0.00 MiB (65.99 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_exception-cycle.json"
       ],
       "stderr_tail": [],
@@ -1587,20 +1587,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "775099c9",
+            "emitter": "6d8bf0b1",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 26558464,
-          "uss_bytes": 17444864,
-          "rss_delta_bytes": 598016,
-          "uss_delta_bytes": 577536,
+          "rss_bytes": 26456064,
+          "uss_bytes": 17342464,
+          "rss_delta_bytes": 659456,
+          "uss_delta_bytes": 643072,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
           "wall_seconds_this_checkpoint": 0.654,
-          "us_per_request_this_checkpoint": 65.38
+          "us_per_request_this_checkpoint": 65.43
         },
         {
           "requests": 100000,
@@ -1622,20 +1622,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "775099c9",
+            "emitter": "6d8bf0b1",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 27095040,
-          "uss_bytes": 17969152,
-          "rss_delta_bytes": 1134592,
-          "uss_delta_bytes": 1101824,
+          "rss_bytes": 26882048,
+          "uss_bytes": 17756160,
+          "rss_delta_bytes": 1085440,
+          "uss_delta_bytes": 1056768,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 5.956,
-          "us_per_request_this_checkpoint": 66.17
+          "wall_seconds_this_checkpoint": 6.025,
+          "us_per_request_this_checkpoint": 66.94
         },
         {
           "requests": 500000,
@@ -1657,20 +1657,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "775099c9",
+            "emitter": "6d8bf0b1",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 27136000,
-          "uss_bytes": 18001920,
-          "rss_delta_bytes": 1175552,
-          "uss_delta_bytes": 1134592,
+          "rss_bytes": 26918912,
+          "uss_bytes": 17784832,
+          "rss_delta_bytes": 1122304,
+          "uss_delta_bytes": 1085440,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 26.29,
-          "us_per_request_this_checkpoint": 65.73
+          "wall_seconds_this_checkpoint": 26.484,
+          "us_per_request_this_checkpoint": 66.21
         },
         {
           "requests": 1000000,
@@ -1692,38 +1692,38 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "775099c9",
+            "emitter": "6d8bf0b1",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 27086848,
-          "uss_bytes": 17952768,
-          "rss_delta_bytes": 1126400,
-          "uss_delta_bytes": 1085440,
+          "rss_bytes": 26865664,
+          "uss_bytes": 17731584,
+          "rss_delta_bytes": 1069056,
+          "uss_delta_bytes": 1032192,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 32.533,
-          "us_per_request_this_checkpoint": 65.07
+          "wall_seconds_this_checkpoint": 32.993,
+          "us_per_request_this_checkpoint": 65.99
         }
       ],
-      "rss_slope_bytes_per_request": 0.34,
+      "rss_slope_bytes_per_request": 0.26,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 50,
-        "rss_before_drop_bytes": 27086848,
-        "rss_after_drop_bytes": 27086848,
+        "rss_before_drop_bytes": 26865664,
+        "rss_after_drop_bytes": 26865664,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 17952768,
-        "uss_after_drop_bytes": 17952768,
+        "uss_before_drop_bytes": 17731584,
+        "uss_after_drop_bytes": 17731584,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "baseline",
         "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
         "impl_sha256": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
@@ -1766,20 +1766,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:11:39Z",
-        "total_wall_seconds": 65.445
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:26:10Z",
+        "total_wall_seconds": 66.168
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl baseline --scenario threaded-no-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_threaded-no-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 207.2,
+      "wall_seconds": 198.32,
       "stdout_tail": [
-        "[threaded-no-cycle/baseline] n=   10,000 calls=    10000 rss=   30.00 MiB uss=   21.27 MiB tracemalloc=    0.00 MiB (158.16 us/req)",
-        "[threaded-no-cycle/baseline] n=  100,000 calls=   100000 rss=   69.17 MiB uss=   60.80 MiB tracemalloc=    0.00 MiB (199.8 us/req)",
-        "[threaded-no-cycle/baseline] n=  500,000 calls=   500000 rss=  240.75 MiB uss=  232.69 MiB tracemalloc=    0.00 MiB (199.04 us/req)",
-        "[threaded-no-cycle/baseline] n=1,000,000 calls=  1000000 rss=  440.94 MiB uss=  434.16 MiB tracemalloc=    0.00 MiB (199.9 us/req)",
+        "[threaded-no-cycle/baseline] n=   10,000 calls=    10000 rss=   30.05 MiB uss=   21.33 MiB tracemalloc=    0.00 MiB (168.92 us/req)",
+        "[threaded-no-cycle/baseline] n=  100,000 calls=   100000 rss=   69.16 MiB uss=   60.87 MiB tracemalloc=    0.00 MiB (199.46 us/req)",
+        "[threaded-no-cycle/baseline] n=  500,000 calls=   500000 rss=  240.23 MiB uss=  232.30 MiB tracemalloc=    0.00 MiB (197.56 us/req)",
+        "[threaded-no-cycle/baseline] n=1,000,000 calls=  1000000 rss=  440.97 MiB uss=  434.20 MiB tracemalloc=    0.00 MiB (197.56 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_threaded-no-cycle.json"
       ],
       "stderr_tail": [],
@@ -1797,7 +1797,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5270,
+            "call_timestamps": 4964,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1807,20 +1807,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "0b42a265",
+            "emitter": "c6d256c4",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 31453184,
-          "uss_bytes": 22306816,
-          "rss_delta_bytes": 5619712,
-          "uss_delta_bytes": 5574656,
+          "rss_bytes": 31514624,
+          "uss_bytes": 22368256,
+          "rss_delta_bytes": 5591040,
+          "uss_delta_bytes": 5476352,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 1.582,
-          "us_per_request_this_checkpoint": 158.16
+          "wall_seconds_this_checkpoint": 1.689,
+          "us_per_request_this_checkpoint": 168.92
         },
         {
           "requests": 100000,
@@ -1832,7 +1832,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5025,
+            "call_timestamps": 5072,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1842,20 +1842,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "0b42a265",
+            "emitter": "c6d256c4",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 72527872,
-          "uss_bytes": 63750144,
-          "rss_delta_bytes": 46694400,
-          "uss_delta_bytes": 47017984,
+          "rss_bytes": 72523776,
+          "uss_bytes": 63823872,
+          "rss_delta_bytes": 46600192,
+          "uss_delta_bytes": 46931968,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 17.982,
-          "us_per_request_this_checkpoint": 199.8
+          "wall_seconds_this_checkpoint": 17.951,
+          "us_per_request_this_checkpoint": 199.46
         },
         {
           "requests": 500000,
@@ -1867,7 +1867,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5030,
+            "call_timestamps": 5041,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1877,20 +1877,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "0b42a265",
+            "emitter": "c6d256c4",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 252440576,
-          "uss_bytes": 243990528,
-          "rss_delta_bytes": 226607104,
-          "uss_delta_bytes": 227258368,
+          "rss_bytes": 251904000,
+          "uss_bytes": 243585024,
+          "rss_delta_bytes": 225980416,
+          "uss_delta_bytes": 226693120,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 79.618,
-          "us_per_request_this_checkpoint": 199.04
+          "wall_seconds_this_checkpoint": 79.025,
+          "us_per_request_this_checkpoint": 197.56
         },
         {
           "requests": 1000000,
@@ -1902,7 +1902,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 5112,
+            "call_timestamps": 5136,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -1912,38 +1912,38 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "0b42a265",
+            "emitter": "c6d256c4",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 462360576,
-          "uss_bytes": 455254016,
-          "rss_delta_bytes": 436527104,
-          "uss_delta_bytes": 438521856,
+          "rss_bytes": 462393344,
+          "uss_bytes": 455294976,
+          "rss_delta_bytes": 436469760,
+          "uss_delta_bytes": 438403072,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 99.948,
-          "us_per_request_this_checkpoint": 199.9
+          "wall_seconds_this_checkpoint": 98.778,
+          "us_per_request_this_checkpoint": 197.56
         }
       ],
-      "rss_slope_bytes_per_request": 435.55,
+      "rss_slope_bytes_per_request": 435.46,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 1000000,
-        "rss_before_drop_bytes": 463368192,
-        "rss_after_drop_bytes": 71577600,
-        "rss_freed_by_dropping_calls_bytes": 391790592,
-        "uss_before_drop_bytes": 455258112,
-        "uss_after_drop_bytes": 62410752,
-        "uss_freed_by_dropping_calls_bytes": 392847360
+        "rss_before_drop_bytes": 463409152,
+        "rss_after_drop_bytes": 72646656,
+        "rss_freed_by_dropping_calls_bytes": 390762496,
+        "uss_before_drop_bytes": 455299072,
+        "uss_after_drop_bytes": 63479808,
+        "uss_freed_by_dropping_calls_bytes": 391819264
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "9c17f2d95966b37fd3ec9f5fb7c40ccab284a02a374b1f538b87b0198620e1e1",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "baseline",
         "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
         "impl_sha256": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
@@ -1986,20 +1986,20 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:15:06Z",
-        "total_wall_seconds": 199.621
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:29:29Z",
+        "total_wall_seconds": 197.956
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl baseline --scenario threaded-with-cycle --checkpoints 10000,100000,500000,1000000 --drop-probe --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_threaded-with-cycle.json",
       "exit_code": 0,
-      "wall_seconds": 73.3,
+      "wall_seconds": 74.32,
       "stdout_tail": [
-        "[threaded-with-cycle/baseline] n=   10,000 calls=       50 rss=   25.76 MiB uss=   17.09 MiB tracemalloc=    0.00 MiB (75.01 us/req)",
-        "[threaded-with-cycle/baseline] n=  100,000 calls=       50 rss=   30.84 MiB uss=   22.11 MiB tracemalloc=    0.00 MiB (73.55 us/req)",
-        "[threaded-with-cycle/baseline] n=  500,000 calls=       50 rss=   46.77 MiB uss=   38.25 MiB tracemalloc=    0.00 MiB (72.47 us/req)",
-        "[threaded-with-cycle/baseline] n=1,000,000 calls=       50 rss=   51.80 MiB uss=   43.27 MiB tracemalloc=    0.00 MiB (73.34 us/req)",
+        "[threaded-with-cycle/baseline] n=   10,000 calls=       50 rss=   25.29 MiB uss=   16.57 MiB tracemalloc=    0.00 MiB (75.59 us/req)",
+        "[threaded-with-cycle/baseline] n=  100,000 calls=       50 rss=   28.99 MiB uss=   20.32 MiB tracemalloc=    0.00 MiB (76.49 us/req)",
+        "[threaded-with-cycle/baseline] n=  500,000 calls=       50 rss=   45.75 MiB uss=   37.22 MiB tracemalloc=    0.00 MiB (73.78 us/req)",
+        "[threaded-with-cycle/baseline] n=1,000,000 calls=       50 rss=   49.77 MiB uss=   41.23 MiB tracemalloc=    0.00 MiB (73.83 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\baseline_ref_threaded-with-cycle.json"
       ],
       "stderr_tail": [],
@@ -2027,20 +2027,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "d73c01aa",
+            "emitter": "679b82d9",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 27009024,
-          "uss_bytes": 17924096,
-          "rss_delta_bytes": 860160,
-          "uss_delta_bytes": 872448,
+          "rss_bytes": 26517504,
+          "uss_bytes": 17371136,
+          "rss_delta_bytes": 724992,
+          "uss_delta_bytes": 671744,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 0.75,
-          "us_per_request_this_checkpoint": 75.01
+          "wall_seconds_this_checkpoint": 0.756,
+          "us_per_request_this_checkpoint": 75.59
         },
         {
           "requests": 100000,
@@ -2062,20 +2062,20 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "d73c01aa",
+            "emitter": "679b82d9",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 32342016,
-          "uss_bytes": 23183360,
-          "rss_delta_bytes": 6193152,
-          "uss_delta_bytes": 6131712,
+          "rss_bytes": 30400512,
+          "uss_bytes": 21303296,
+          "rss_delta_bytes": 4608000,
+          "uss_delta_bytes": 4603904,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 6.62,
-          "us_per_request_this_checkpoint": 73.55
+          "wall_seconds_this_checkpoint": 6.884,
+          "us_per_request_this_checkpoint": 76.49
         },
         {
           "requests": 500000,
@@ -2097,20 +2097,20 @@
             "errors": 12939
           },
           "stream_anchor": {
-            "emitter": "d73c01aa",
+            "emitter": "679b82d9",
             "api_call": 500000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 500000
           },
-          "rss_bytes": 49041408,
-          "uss_bytes": 40103936,
-          "rss_delta_bytes": 22892544,
-          "uss_delta_bytes": 23052288,
+          "rss_bytes": 47976448,
+          "uss_bytes": 39030784,
+          "rss_delta_bytes": 22183936,
+          "uss_delta_bytes": 22331392,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 28.987,
-          "us_per_request_this_checkpoint": 72.47
+          "wall_seconds_this_checkpoint": 29.512,
+          "us_per_request_this_checkpoint": 73.78
         },
         {
           "requests": 1000000,
@@ -2132,38 +2132,38 @@
             "errors": 25881
           },
           "stream_anchor": {
-            "emitter": "d73c01aa",
+            "emitter": "679b82d9",
             "api_call": 1000000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 1000000
           },
-          "rss_bytes": 54312960,
-          "uss_bytes": 45375488,
-          "rss_delta_bytes": 28164096,
-          "uss_delta_bytes": 28323840,
+          "rss_bytes": 52187136,
+          "uss_bytes": 43237376,
+          "rss_delta_bytes": 26394624,
+          "uss_delta_bytes": 26537984,
           "tracemalloc_current_bytes": null,
           "tracemalloc_peak_bytes": null,
-          "wall_seconds_this_checkpoint": 36.671,
-          "us_per_request_this_checkpoint": 73.34
+          "wall_seconds_this_checkpoint": 36.913,
+          "us_per_request_this_checkpoint": 73.83
         }
       ],
-      "rss_slope_bytes_per_request": 27.53,
+      "rss_slope_bytes_per_request": 26.56,
       "tracemalloc_slope_bytes_per_request": null,
       "retained_breakdown": {
         "calls_len_at_drop": 50,
-        "rss_before_drop_bytes": 54542336,
-        "rss_after_drop_bytes": 54542336,
+        "rss_before_drop_bytes": 52404224,
+        "rss_after_drop_bytes": 52404224,
         "rss_freed_by_dropping_calls_bytes": 0,
-        "uss_before_drop_bytes": 45375488,
-        "uss_after_drop_bytes": 45375488,
+        "uss_before_drop_bytes": 43237376,
+        "uss_after_drop_bytes": 43237376,
         "uss_freed_by_dropping_calls_bytes": 0
       },
       "allocation_hotspots": [],
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "f018d65b673743e9854d72eebd5dd276582c729e521004ec568387e48a17ab59",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "baseline",
         "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
         "impl_sha256": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
@@ -2206,18 +2206,18 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:16:19Z",
-        "total_wall_seconds": 73.065
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:30:43Z",
+        "total_wall_seconds": 74.095
       }
     },
     {
       "cmd": "D:\\Python\\python.exe D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py --impl current --scenario no-cycle --checkpoints 10000,100000 --tracemalloc --hotspot --out D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_hotspot_tracemalloc.json",
       "exit_code": 0,
-      "wall_seconds": 31.73,
+      "wall_seconds": 31.8,
       "stdout_tail": [
-        "[no-cycle/current] n=   10,000 calls=        0 rss=   28.88 MiB uss=   20.00 MiB tracemalloc=    1.23 MiB (296.38 us/req)",
-        "[no-cycle/current] n=  100,000 calls=        0 rss=   30.11 MiB uss=   21.21 MiB tracemalloc=    1.54 MiB (316.05 us/req)",
+        "[no-cycle/current] n=   10,000 calls=        0 rss=   28.62 MiB uss=   19.84 MiB tracemalloc=    1.23 MiB (297.76 us/req)",
+        "[no-cycle/current] n=  100,000 calls=        0 rss=   30.16 MiB uss=   21.25 MiB tracemalloc=    1.54 MiB (316.8 us/req)",
         "wrote D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\results\\after\\after_hotspot_tracemalloc.json"
       ],
       "stderr_tail": [],
@@ -2235,7 +2235,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 3238,
+            "call_timestamps": 3210,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -2245,20 +2245,20 @@
             "errors": 270
           },
           "stream_anchor": {
-            "emitter": "a569ca66",
+            "emitter": "459d561b",
             "api_call": 10000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 10000
           },
-          "rss_bytes": 30285824,
-          "uss_bytes": 20975616,
-          "rss_delta_bytes": 3260416,
-          "uss_delta_bytes": 3182592,
-          "tracemalloc_current_bytes": 1288280,
-          "tracemalloc_peak_bytes": 1336877,
-          "wall_seconds_this_checkpoint": 2.964,
-          "us_per_request_this_checkpoint": 296.38
+          "rss_bytes": 30011392,
+          "uss_bytes": 20803584,
+          "rss_delta_bytes": 2859008,
+          "uss_delta_bytes": 2879488,
+          "tracemalloc_current_bytes": 1287712,
+          "tracemalloc_peak_bytes": 1336309,
+          "wall_seconds_this_checkpoint": 2.978,
+          "us_per_request_this_checkpoint": 297.76
         },
         {
           "requests": 100000,
@@ -2270,7 +2270,7 @@
             "by_symbol": 16,
             "by_interval": 6,
             "by_service": 2,
-            "call_timestamps": 3127,
+            "call_timestamps": 3120,
             "cycle_symbols": 0
           },
           "lifetime_totals": {
@@ -2280,24 +2280,24 @@
             "errors": 2599
           },
           "stream_anchor": {
-            "emitter": "a569ca66",
+            "emitter": "459d561b",
             "api_call": 100000,
             "api_skip": 0,
             "queue": 0,
             "last_seq": 100000
           },
-          "rss_bytes": 31567872,
-          "uss_bytes": 22237184,
-          "rss_delta_bytes": 4542464,
-          "uss_delta_bytes": 4444160,
-          "tracemalloc_current_bytes": 1617720,
-          "tracemalloc_peak_bytes": 1647289,
-          "wall_seconds_this_checkpoint": 28.445,
-          "us_per_request_this_checkpoint": 316.05
+          "rss_bytes": 31621120,
+          "uss_bytes": 22286336,
+          "rss_delta_bytes": 4468736,
+          "uss_delta_bytes": 4362240,
+          "tracemalloc_current_bytes": 1617656,
+          "tracemalloc_peak_bytes": 1647209,
+          "wall_seconds_this_checkpoint": 28.512,
+          "us_per_request_this_checkpoint": 316.8
         }
       ],
-      "rss_slope_bytes_per_request": 14.24,
-      "tracemalloc_slope_bytes_per_request": 3.66,
+      "rss_slope_bytes_per_request": 17.89,
+      "tracemalloc_slope_bytes_per_request": 3.67,
       "retained_breakdown": {},
       "allocation_hotspots": [
         {
@@ -2323,17 +2323,17 @@
         },
         {
           "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-          "line": 700,
-          "size_bytes": 75048,
-          "count": 3127,
-          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:700: size=73.3 KiB, count=3127, average=24 B"
+          "line": 727,
+          "size_bytes": 74880,
+          "count": 3120,
+          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:727: size=73.1 KiB, count=3120, average=24 B"
         },
         {
           "file": "<frozen importlib._bootstrap>",
           "line": 488,
-          "size_bytes": 72422,
-          "count": 726,
-          "detail": "<frozen importlib._bootstrap>:488: size=70.7 KiB, count=726, average=100 B"
+          "size_bytes": 72514,
+          "count": 728,
+          "detail": "<frozen importlib._bootstrap>:488: size=70.8 KiB, count=728, average=100 B"
         },
         {
           "file": "D:\\Python\\Lib\\collections\\__init__.py",
@@ -2344,10 +2344,10 @@
         },
         {
           "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-          "line": 1056,
+          "line": 1086,
           "size_bytes": 25984,
           "count": 1,
-          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:1056: size=25.4 KiB, count=1, average=25.4 KiB"
+          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:1086: size=25.4 KiB, count=1, average=25.4 KiB"
         },
         {
           "file": "D:\\Python\\Lib\\collections\\__init__.py",
@@ -2386,17 +2386,17 @@
         },
         {
           "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-          "line": 760,
+          "line": 790,
           "size_bytes": 7872,
           "count": 49,
-          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:760: size=7872 B, count=49, average=161 B"
+          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:790: size=7872 B, count=49, average=161 B"
         },
         {
           "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-          "line": 749,
+          "line": 779,
           "size_bytes": 7760,
           "count": 39,
-          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:749: size=7760 B, count=39, average=199 B"
+          "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:779: size=7760 B, count=39, average=199 B"
         },
         {
           "file": "D:\\Python\\Lib\\collections\\__init__.py",
@@ -2409,10 +2409,10 @@
       "meta": {
         "issue": 362,
         "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-        "script_sha256": "68a8c527d356d0881db8d4bb65c60d85d47b37d2cb84f44677a4d41a42f7f312",
+        "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
         "impl": "current",
         "impl_path": "app\\exchange\\api_telemetry.py",
-        "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+        "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
         "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
         "platform": "Windows-10-10.0.19045-SP0",
         "hostname_note": "offline synthetic workload, no network",
@@ -2450,9 +2450,9 @@
             "ERROR": 0.022
           }
         },
-        "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-        "started_utc": "2026-12-21T11:16:51Z",
-        "total_wall_seconds": 31.415
+        "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+        "started_utc": "2026-12-21T15:31:15Z",
+        "total_wall_seconds": 31.496
       }
     }
   ]

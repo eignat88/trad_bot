@@ -2,10 +2,10 @@
   "meta": {
     "issue": 362,
     "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-    "script_sha256": "68a8c527d356d0881db8d4bb65c60d85d47b37d2cb84f44677a4d41a42f7f312",
+    "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
     "impl": "current",
     "impl_path": "app\\exchange\\api_telemetry.py",
-    "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+    "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
     "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
     "platform": "Windows-10-10.0.19045-SP0",
     "hostname_note": "offline synthetic workload, no network",
@@ -43,9 +43,9 @@
         "ERROR": 0.022
       }
     },
-    "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
-    "started_utc": "2026-12-21T11:16:51Z",
-    "total_wall_seconds": 31.415
+    "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
+    "started_utc": "2026-12-21T15:31:15Z",
+    "total_wall_seconds": 31.496
   },
   "samples": [
     {
@@ -58,7 +58,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 3238,
+        "call_timestamps": 3210,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -68,20 +68,20 @@
         "errors": 270
       },
       "stream_anchor": {
-        "emitter": "a569ca66",
+        "emitter": "459d561b",
         "api_call": 10000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 10000
       },
-      "rss_bytes": 30285824,
-      "uss_bytes": 20975616,
-      "rss_delta_bytes": 3260416,
-      "uss_delta_bytes": 3182592,
-      "tracemalloc_current_bytes": 1288280,
-      "tracemalloc_peak_bytes": 1336877,
-      "wall_seconds_this_checkpoint": 2.964,
-      "us_per_request_this_checkpoint": 296.38
+      "rss_bytes": 30011392,
+      "uss_bytes": 20803584,
+      "rss_delta_bytes": 2859008,
+      "uss_delta_bytes": 2879488,
+      "tracemalloc_current_bytes": 1287712,
+      "tracemalloc_peak_bytes": 1336309,
+      "wall_seconds_this_checkpoint": 2.978,
+      "us_per_request_this_checkpoint": 297.76
     },
     {
       "requests": 100000,
@@ -93,7 +93,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 3127,
+        "call_timestamps": 3120,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -103,30 +103,30 @@
         "errors": 2599
       },
       "stream_anchor": {
-        "emitter": "a569ca66",
+        "emitter": "459d561b",
         "api_call": 100000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 100000
       },
-      "rss_bytes": 31567872,
-      "uss_bytes": 22237184,
-      "rss_delta_bytes": 4542464,
-      "uss_delta_bytes": 4444160,
-      "tracemalloc_current_bytes": 1617720,
-      "tracemalloc_peak_bytes": 1647289,
-      "wall_seconds_this_checkpoint": 28.445,
-      "us_per_request_this_checkpoint": 316.05
+      "rss_bytes": 31621120,
+      "uss_bytes": 22286336,
+      "rss_delta_bytes": 4468736,
+      "uss_delta_bytes": 4362240,
+      "tracemalloc_current_bytes": 1617656,
+      "tracemalloc_peak_bytes": 1647209,
+      "wall_seconds_this_checkpoint": 28.512,
+      "us_per_request_this_checkpoint": 316.8
     }
   ],
-  "rss_slope_bytes_per_request": 14.24,
-  "tracemalloc_slope_bytes_per_request": 3.66,
+  "rss_slope_bytes_per_request": 17.89,
+  "tracemalloc_slope_bytes_per_request": 3.67,
   "per_request_us": {
     "sample_count": 100000,
     "reservoir_size": 20000,
-    "median": 298.6,
-    "p95": 314.1,
-    "mean_all_requests": 305.16
+    "median": 301.4,
+    "p95": 321.1,
+    "mean_all_requests": 305.99
   },
   "retained_breakdown": {},
   "allocation_hotspots": [
@@ -153,17 +153,17 @@
     },
     {
       "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-      "line": 700,
-      "size_bytes": 75048,
-      "count": 3127,
-      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:700: size=73.3 KiB, count=3127, average=24 B"
+      "line": 727,
+      "size_bytes": 74880,
+      "count": 3120,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:727: size=73.1 KiB, count=3120, average=24 B"
     },
     {
       "file": "<frozen importlib._bootstrap>",
       "line": 488,
-      "size_bytes": 72422,
-      "count": 726,
-      "detail": "<frozen importlib._bootstrap>:488: size=70.7 KiB, count=726, average=100 B"
+      "size_bytes": 72514,
+      "count": 728,
+      "detail": "<frozen importlib._bootstrap>:488: size=70.8 KiB, count=728, average=100 B"
     },
     {
       "file": "D:\\Python\\Lib\\collections\\__init__.py",
@@ -174,10 +174,10 @@
     },
     {
       "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-      "line": 1056,
+      "line": 1086,
       "size_bytes": 25984,
       "count": 1,
-      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:1056: size=25.4 KiB, count=1, average=25.4 KiB"
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:1086: size=25.4 KiB, count=1, average=25.4 KiB"
     },
     {
       "file": "D:\\Python\\Lib\\collections\\__init__.py",
@@ -216,17 +216,17 @@
     },
     {
       "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-      "line": 760,
+      "line": 790,
       "size_bytes": 7872,
       "count": 49,
-      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:760: size=7872 B, count=49, average=161 B"
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:790: size=7872 B, count=49, average=161 B"
     },
     {
       "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
-      "line": 749,
+      "line": 779,
       "size_bytes": 7760,
       "count": 39,
-      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:749: size=7760 B, count=39, average=199 B"
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:779: size=7760 B, count=39, average=199 B"
     },
     {
       "file": "D:\\Python\\Lib\\collections\\__init__.py",

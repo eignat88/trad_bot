@@ -1,5 +1,5 @@
 diff --git a/app/exchange/api_telemetry.py b/app/exchange/api_telemetry.py
-index ab4407e..950c526 100644
+index ab4407e..549f236 100644
 --- a/app/exchange/api_telemetry.py
 +++ b/app/exchange/api_telemetry.py
 @@ -65,6 +65,7 @@ import os
@@ -10,82 +10,106 @@ index ab4407e..950c526 100644
  from dataclasses import dataclass, field
  from typing import Any
  
-@@ -73,6 +74,27 @@ logger = logging.getLogger("bybit_api_telemetry")
+@@ -73,6 +74,38 @@ logger = logging.getLogger("bybit_api_telemetry")
  # Explicit service tag env var (wins over caller-path heuristics).
  SERVICE_ENV = "BYBIT_SERVICE_NAME"
  
-+# Issue #362 (bounded memory retention): hard ceiling on retained
-+# ``ApiCallRecord`` objects while a cycle is explicitly open (``0`` =
-+# uncapped in-cycle).  Negative / unparseable values fall back to the
-+# default.
++# Issue #362 (bounded memory retention): retention ceiling for
++# ``ApiCallRecord`` objects.  Retention is capped for EVERY value:
++# ``0`` retains ZERO records (counters and log lines still work), a
++# positive value is the ceiling (clamped to ``_MAX_RETAINED_LIMIT``), a
++# negative value is a misconfiguration and falls back to the default,
++# unparseable input falls back to the default.  There is no "uncapped"
++# setting at all.
 +MAX_RETAINED_ENV = "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS"
 +_DEFAULT_MAX_RETAINED = 10_000
++_MAX_RETAINED_LIMIT = 100_000
 +
 +
-+def _resolve_max_retained() -> int:
-+    """Read ``MAX_RETAINED_ENV``: default 10 000, ``0`` = uncapped,
-+    negative/unparseable -> default.
++def _max_retained_from_env() -> int:
++    """Read the retention ceiling; ALWAYS a finite value in
++    ``[0, _MAX_RETAINED_LIMIT]``.
++
++    ``0`` retains ZERO records; a positive value is the ceiling (clamped
++    to ``_MAX_RETAINED_LIMIT``); a negative value is a misconfiguration
++    and falls back to the default; unparseable input falls back to the
++    default.  Never raises (fail-open contract preserved).
 +    """
-+    raw = os.environ.get(MAX_RETAINED_ENV, "").strip()
-+    if not raw:
++    raw = os.environ.get(MAX_RETAINED_ENV)
++    if raw is None:
 +        return _DEFAULT_MAX_RETAINED
 +    try:
 +        value = int(raw)
 +    except (TypeError, ValueError):
 +        return _DEFAULT_MAX_RETAINED
-+    return value if value >= 0 else _DEFAULT_MAX_RETAINED
++    if value <= 0:
++        return 0 if value == 0 else _DEFAULT_MAX_RETAINED
++    return min(value, _MAX_RETAINED_LIMIT)
 +
  # Value used in log lines for absent optional scalars.
  _NONE = "none"
  
-@@ -415,10 +437,64 @@ class ApiTelemetry:
+@@ -415,10 +448,77 @@ class ApiTelemetry:
          self._lifetime_success = 0
          self._lifetime_rate_limited = 0
          self._lifetime_errors = 0
-+        # Issue #362 (bounded memory retention): ApiCallRecord objects are
-+        # retained ONLY while a cycle is explicitly open (``begin_cycle()``);
-+        # ``end_cycle()`` and the next ``begin_cycle()`` release them, and at
-+        # most ``_max_retained`` records are ever held in-cycle (``0`` =
-+        # uncapped).  The four cycle-scoped counters below reproduce the
-+        # pre-fix ``end_cycle()`` arithmetic (``len(self._calls)`` +
-+        # per-result sums) exactly, without retaining the records themselves.
-+        self._max_retained = _resolve_max_retained()
++        # Issue #362 (bounded memory retention): the diagnostic record
++        # buffer — retained ONLY while a cycle is explicitly open and
++        # never above ``_max_retained`` (a FINITE ceiling for every env
++        # value; ``0`` = retain ZERO records).  ``end_cycle()`` and the
++        # next ``begin_cycle()`` release the buffer.
++        self._max_retained = _max_retained_from_env()
++        # Cycle SCOPED counters.  Reset by ``begin_cycle()``, incremented
++        # by every ``record_call()`` — exactly the numbers the pre-fix
++        # code derived by iterating ``self._calls``.  ``CycleSummary``
++        # reads these, so record retention can be bounded without
++        # changing any summary value.
 +        self._cycle_total = 0
 +        self._cycle_success = 0
 +        self._cycle_failed = 0
 +        self._cycle_rate_limited = 0
++        # Cumulative retention diagnostics (never reset — process
++        # lifetime).
++        self._retained_total = 0
++        self._retained_dropped_cap = 0
  
      def set_enabled(self, enabled: bool) -> None:
          self._enabled = enabled
  
 +    def memory_stats(self) -> dict[str, Any]:
-+        """Additive Issue #362 diagnostics: retained-record high-water
-+        inputs, the cycle-scoped counters and the bounded container
-+        sizes.  Read-only, never raises.
++        """Bounded-memory diagnostic snapshot (ISSUE_362 / C4).
++
++        Read-only, fail-open, O(number of distinct keys): reports how
++        much the telemetry singleton itself is retaining.  Deliberately
++        additive — it changes no counter, no log line and no request
++        behaviour.
 +        """
-+        with self._lock:
-+            return {
-+                "api_call_records_count": len(self._calls),
-+                "call_timestamps_count": len(self._call_timestamps),
-+                "cycle_active": self._cycle_active,
-+                "cycle_id": self._cycle_id,
-+                "cycle_symbols_count": len(self._cycle_symbols),
-+                "max_retained_records": self._max_retained,
-+                "cycle_total": self._cycle_total,
-+                "cycle_success": self._cycle_success,
-+                "cycle_failed": self._cycle_failed,
-+                "cycle_rate_limited": self._cycle_rate_limited,
-+                "lifetime_total": self._lifetime_total,
-+                "lifetime_success": self._lifetime_success,
-+                "lifetime_rate_limited": self._lifetime_rate_limited,
-+                "lifetime_errors": self._lifetime_errors,
-+                "by_endpoint_keys": len(self._by_endpoint),
-+                "by_caller_keys": len(self._by_caller),
-+                "by_symbol_keys": len(self._by_symbol),
-+                "by_interval_keys": len(self._by_interval),
-+                "by_service_keys": len(self._by_service),
-+                "duplicate_keys": len(self._duplicate_counts),
-+            }
++        try:
++            with self._lock:
++                lifetime = self._lifetime_total
++                retained_total = self._retained_total
++                dropped_cap = self._retained_dropped_cap
++                return {
++                    "api_call_records_count": len(self._calls),
++                    "api_call_records_retained_total": retained_total,
++                    "api_call_records_dropped_by_cap": dropped_cap,
++                    "api_call_records_outside_cycle": max(
++                        0, lifetime - retained_total - dropped_cap),
++                    "api_call_records_max_retained": self._max_retained,
++                    "duplicate_keys_count": len(self._duplicate_counts),
++                    "endpoint_stats_keys": len(self._by_endpoint),
++                    "caller_stats_keys": len(self._by_caller),
++                    "symbol_stats_keys": len(self._by_symbol),
++                    "interval_stats_keys": len(self._by_interval),
++                    "service_stats_keys": len(self._by_service),
++                    "call_timestamps_count": len(self._call_timestamps),
++                    "cycle_active": bool(self._cycle_active),
++                    "cycle_id": self._cycle_id,
++                    "cycle_total": self._cycle_total,
++                    "lifetime_total": lifetime,
++                }
++        except Exception:  # pragma: no cover - telemetry is fail-open
++            return {}
 +
 +    @contextmanager
 +    def cycle_scope(self, symbols: list[str] | None = None):
@@ -103,13 +127,15 @@ index ab4407e..950c526 100644
      def begin_cycle(self, symbols: list[str] | None = None) -> None:
          with self._lock:
              self._cycle_id += 1
-@@ -435,6 +511,13 @@ class ApiTelemetry:
+@@ -435,6 +535,15 @@ class ApiTelemetry:
              self._call_timestamps.clear()
              self._peak_rps = 0.0
              self._peak_rps_window_ms = 0.0
 +            # Issue #362: reset the cycle-scoped counters with the cycle
 +            # (the retained records are already released by the
-+            # ``_calls.clear()`` above).
++            # ``_calls.clear()`` above).  The cumulative retention
++            # diagnostics (``_retained_total``/``_retained_dropped_cap``)
++            # are process-lifetime and are NOT reset here.
 +            self._cycle_total = 0
 +            self._cycle_success = 0
 +            self._cycle_failed = 0
@@ -117,15 +143,16 @@ index ab4407e..950c526 100644
          logger.info("CYCLE #%d BEGIN: symbols=%d", self._cycle_id, len(self._cycle_symbols))
  
      def record_http_attempt(
-@@ -560,7 +643,25 @@ class ApiTelemetry:
+@@ -560,7 +669,27 @@ class ApiTelemetry:
          )
  
          with self._lock:
 -            self._calls.append(record)
-+            # Issue #362: cycle-scoped counters — exactly the arithmetic
-+            # ``end_cycle()`` used to derive from ``len(self._calls)`` and
-+            # the per-result sums, so CycleSummary values stay identical
-+            # whether or not records are retained.
++            # --- ISSUE_362 bounded retention -----------------------------
++            # Cycle counters ALWAYS advance (they replace the pre-fix
++            # "iterate self._calls" summary math, so no number changes),
++            # but the record OBJECT is kept only while a cycle is
++            # explicitly open, and never beyond the hard ceiling.
 +            self._cycle_total += 1
 +            if result == "OK":
 +                self._cycle_success += 1
@@ -133,18 +160,19 @@ index ab4407e..950c526 100644
 +                self._cycle_rate_limited += 1
 +            else:
 +                self._cycle_failed += 1
-+            # Issue #362: retain the record ONLY while a cycle is open,
-+            # hard-capped at ``_max_retained`` (0 = uncapped; the oldest
-+            # records are dropped first — the counters above keep the
-+            # exact totals).
 +            if self._cycle_active:
-+                self._calls.append(record)
-+                if self._max_retained and len(self._calls) > self._max_retained:
-+                    del self._calls[: len(self._calls) - self._max_retained]
++                # `_max_retained` is always a finite ceiling (0 = retain
++                # nothing), so this comparison alone bounds the buffer
++                # for EVERY possible value of the setting.
++                if len(self._calls) >= self._max_retained:
++                    self._retained_dropped_cap += 1
++                else:
++                    self._calls.append(record)
++                    self._retained_total += 1
              for stats_dict, key in [
                  (self._by_endpoint, endpoint),
                  (self._by_caller, caller),
-@@ -658,10 +759,10 @@ class ApiTelemetry:
+@@ -658,10 +787,10 @@ class ApiTelemetry:
                  cycle_id=self._cycle_id,
                  start_time=self._cycle_start,
                  symbols=list(self._cycle_symbols),
@@ -159,7 +187,7 @@ index ab4407e..950c526 100644
                  per_endpoint=dict(self._by_endpoint),
                  per_caller=dict(self._by_caller),
                  per_symbol=dict(self._by_symbol),
-@@ -671,6 +772,11 @@ class ApiTelemetry:
+@@ -671,6 +800,11 @@ class ApiTelemetry:
                  peak_rps_window_ms=self._peak_rps_window_ms,
                  duration_sec=elapsed,
              )

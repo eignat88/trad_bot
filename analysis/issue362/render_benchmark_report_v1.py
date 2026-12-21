@@ -15,6 +15,7 @@ before the runs), and pass/fail is evaluated here — not by hand.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -144,32 +145,48 @@ def main() -> int:
     add("| BEFORE | `analysis/issue362/baseline/api_telemetry_pre_fix_v1.py` | "
         "`bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf` | "
         "pinned pre-fix source == production `04dc2255…` (LF) |")
+    # hashed here, never transcribed — a stale hard-coded hash is exactly the
+    # defect this table exists to prevent (independent review F1/req.1)
+    cur_bytes = (REPO_ROOT / "app" / "exchange" / "api_telemetry.py").read_bytes()
+    cur_lf = cur_bytes.replace(b"\r\n", b"\n")
+    cur_hash = hashlib.sha256(cur_bytes).hexdigest()
     add("| AFTER | `app/exchange/api_telemetry.py` | "
-        "`3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c` | "
-        "the #362 change |")
+        f"`{cur_hash}` | "
+        "the #362 change (worktree bytes — Windows copy is CRLF) |")
+    add("| AFTER — **Linux deployment artifact (LF)** | git blob of the same file | "
+        f"`{hashlib.sha256(cur_lf).hexdigest()}` | "
+        "**this is the value `sha256sum` prints on the production host** |")
+    add("")
+    add("`impl_sha256` inside every JSON below is the *raw worktree bytes* hash,")
+    add("so on this Windows machine it matches the first row, not the LF row.")
     add("")
 
     add("### 2.1 Audit of the FIRST matrix (impl drift, excluded)")
     add("")
     add("The first `--phase before --impl current` matrix was executed while")
     add("the fix was being written, so some child processes loaded a")
-    add("partially/fully fixed module. Those rows are **excluded** from every")
-    add("claim in this report; they are listed here so the exclusion is")
-    add("auditable rather than silent.")
+    add("partially/fully fixed module. **Every row of this matrix is")
+    add("excluded**: this report loads its BEFORE evidence exclusively from")
+    add("`results/before_baseline/` (§3 shows 410.88 B/req — the")
+    add("`before_baseline` no-cycle slope, not the 412.02 of this matrix).")
+    add("The `impl_sha256` column records what each child actually loaded,")
+    add("so even an individually valid pinned pre-fix row is not used here.")
     add("")
     if drifted:
-        add("| Run | `impl_sha256` | Loaded version | Used as BEFORE evidence? |")
+        add("| Run | `impl_sha256` | Loaded version | Used as BEFORE evidence in §3? |")
         add("|---|---|---|---|")
         for run in drifted["runs"]:
             sha = ((run.get("meta") or {}).get("impl_sha256") or "")
             if sha.startswith("bc2d067d"):
-                tag, used = "pinned pre-fix", "**yes**"
-            elif sha.startswith("3e741387"):
-                tag, used = "fixed", "no"
+                tag = "pinned pre-fix"
+            elif sha == cur_hash:
+                tag = "fixed (FINAL)"
+            elif sha.startswith(("3e741387", "73b22b65", "c10af359")):
+                tag = "fixed (superseded revision)"
             else:
-                tag, used = "partially edited", "no"
+                tag = "partially edited"
             add(f"| `{run['prefix']}/{run['scenario']}` | `{sha[:12]}` | "
-                f"{tag} | {used} |")
+                f"{tag} | no |")
     add("")
 
     # ------------------------------------------------------------ scenarios
@@ -374,11 +391,20 @@ def _verdict_row(before, after, thresholds) -> str:
         rows.append(("BEFORE no-cycle slope in [200, 2000] B/req",
                      f"[{lo}, {hi}]", f"{slope_b}", "PASS" if ok else "FAIL"))
     if ra:
-        slope_a = ra.get("rss_slope_bytes_per_request")
-        lim = thresholds.get("after_all_scenarios_max_rss_slope_bytes_per_request", 64)
-        ok = slope_a is not None and slope_a <= lim
-        rows.append(("AFTER no-cycle slope ≤ limit",
-                     f"≤ {lim}", f"{slope_a}", "PASS" if ok else "FAIL"))
+        lim = thresholds.get(
+            "after_all_scenarios_max_rss_slope_bytes_per_request", 64)
+        # the threshold is named "all_scenarios": evaluate EVERY after
+        # scenario, not just no-cycle (ISSUE_362 independent review F1)
+        slopes = [(r["scenario"], r.get("rss_slope_bytes_per_request"))
+                  for r in after["runs"]
+                  if r.get("prefix") == after["phase"]
+                  and r.get("rss_slope_bytes_per_request") is not None]
+        worst = max(slopes, key=lambda kv: kv[1]) if slopes else None
+        ok = worst is not None and worst[1] <= lim
+        rows.append((f"AFTER all {len(slopes)} scenario slopes ≤ limit",
+                     f"≤ {lim}",
+                     f"{worst[1]:.2f} ({worst[0]})" if worst else "—",
+                     "PASS" if ok else "FAIL"))
         calls_a = _final(ra)[0]
         lim_calls = thresholds.get("after_no_cycle_max_retained_calls", 64)
         ok = calls_a.isdigit() and int(calls_a) <= lim_calls

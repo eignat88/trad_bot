@@ -62,7 +62,10 @@ migrations, all Grafana assets.
    "no `begin_cycle()` ever" case.
 2. **`self._calls.append(...)` now happens only while `_cycle_active`**, and
    never beyond `max_retained` (default **10 000**, env
-   `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`, `0` = no ceiling inside a cycle).
+   `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`). The ceiling is **finite for every
+   env value**: `0` retains **zero** records, a positive value is clamped to
+   `_MAX_RETAINED_LIMIT = 100_000`, and a negative or unparseable value falls
+   back to the default — there is no setting that switches retention off.
    Dropping a record is counted in `_retained_dropped_cap`.
 3. **`end_cycle()` clears `_calls`** — a record object now lives only from
    `begin_cycle()` until the next `begin_cycle()` or `end_cycle()` (whichever
@@ -125,7 +128,8 @@ api_call_records_count              retained ApiCallRecord objects right now
 api_call_records_retained_total     cumulative retained
 api_call_records_dropped_by_cap     cumulative dropped by the ceiling
 api_call_records_outside_cycle      recorded while no cycle was open
-api_call_records_max_retained       effective ceiling (0 = uncapped in-cycle)
+api_call_records_max_retained       effective ceiling (finite for every env
+                                     value; 0 = retain ZERO records)
 duplicate_keys_count                cardinality of the duplicate map
 endpoint_stats_keys / caller_stats_keys / symbol_stats_keys /
 interval_stats_keys / service_stats_keys   aggregate-map cardinalities

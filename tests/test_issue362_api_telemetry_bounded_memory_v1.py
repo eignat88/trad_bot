@@ -432,6 +432,142 @@ def test_retention_cap_is_enforced_and_never_distorts_the_summary():
     assert summary.rate_limited == 0
 
 
+def test_env_ceiling_is_clamped_and_never_silently_uncaps():
+    """Retention must be capped for **every** ``BYBIT_TELEMETRY_MAX_RETAINED_RECORDS``
+    value (independent-review remediation F1, tightened per #362).
+
+    ``0`` means **zero retained records** — there is no "uncapped" setting.
+    Negative and absurdly large values are misconfigurations and fall back to
+    the safe default / the hard upper bound instead.
+    """
+    from app.exchange import api_telemetry as mod
+
+    default = mod._DEFAULT_MAX_RETAINED
+    limit = mod._MAX_RETAINED_LIMIT
+    assert default == 10_000 and limit == 100_000
+
+    cases: dict[str | None, int] = {
+        None: default,                 # unset
+        "": default,                   # empty
+        "   ": default,
+        "abc": default,                # garbage
+        "10.5": default,
+        "1e999": default,
+        "-1": default,                 # negative -> default, NEVER uncapped
+        "-999999": default,
+        "0": 0,                        # zero retained records
+        "1": 1,
+        "  7  ": 7,
+        "10000": 10000,
+        str(limit): limit,
+        "100001": limit,               # clamped down
+        "99999999999999999999": limit,
+        "9" * 4000: limit,
+    }
+    env = "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS"
+    saved = os.environ.get(env)
+    try:
+        for raw, expected in cases.items():
+            if raw is None:
+                os.environ.pop(env, None)
+            else:
+                os.environ[env] = raw
+            got = mod._max_retained_from_env()
+            assert got == expected, f"{raw!r} -> {got}, expected {expected}"
+            # a FINITE ceiling for every input — nothing may come back uncapped
+            assert 0 <= got <= limit, f"{raw!r} produced unbounded {got}"
+
+        # the instance must pick the clamped value up, not the raw one
+        os.environ[env] = "-1"
+        assert ApiTelemetry()._max_retained == default
+        os.environ[env] = "9" * 4000
+        assert ApiTelemetry()._max_retained == limit
+        os.environ[env] = "0"
+        assert ApiTelemetry()._max_retained == 0
+
+        # ...and 0 must actually retain NOTHING while still counting
+        zero = ApiTelemetry()
+        zero.begin_cycle(["BTCUSDT"])
+        for i in range(25):
+            zero.record_call("/v5/market/kline", CALLER, "BTCUSDT", "5m",
+                             100, 12.0, "OK" if i % 2 else "ERROR")
+        zstats = zero.memory_stats()
+        assert zstats["api_call_records_count"] == 0, "0 = zero retained"
+        assert zstats["api_call_records_dropped_by_cap"] == 25
+        zsummary = zero.end_cycle()
+        assert (zsummary.total_calls, zsummary.success, zsummary.failed,
+                zsummary.rate_limited) == (25, 12, 13, 0)
+        assert zero.lifetime_totals["total"] == 25
+    finally:
+        if saved is None:
+            os.environ.pop(env, None)
+        else:
+            os.environ[env] = saved
+
+
+def test_zero_ceiling_keeps_summary_and_lifetime_counters_exact():
+    """With the ceiling at ``0`` the ``CycleSummary``, lifetime counters,
+    ``stream_seq`` and logging must stay exact while **zero** records are
+    retained."""
+    telemetry = ApiTelemetry()
+    telemetry._max_retained = 0
+
+    telemetry.begin_cycle(["BTCUSDT"])
+    for i in range(400):
+        telemetry.record_call("/v5/market/kline", CALLER, "BTCUSDT", "5m",
+                              100, 12.0, "OK" if i % 2 else "ERROR")
+    stats = telemetry.memory_stats()
+    assert stats["api_call_records_count"] == 0, "0 = zero retained records"
+    assert stats["api_call_records_dropped_by_cap"] == 400
+    assert stats["api_call_records_retained_total"] == 0
+    summary = telemetry.end_cycle()
+    assert (summary.total_calls, summary.success, summary.failed,
+            summary.rate_limited) == (400, 200, 200, 0)
+    assert telemetry.memory_stats()["api_call_records_count"] == 0
+
+    # the same traffic outside a cycle must still be counted, never retained
+    for i in range(100):
+        telemetry.record_call("/v5/market/tickers", CALLER, "ETHUSDT", "1m",
+                              100, 3.0, "OK")
+    stats = telemetry.memory_stats()
+    assert stats["api_call_records_count"] == 0
+    assert stats["api_call_records_outside_cycle"] == 100
+
+    totals = telemetry.lifetime_totals
+    assert totals["total"] == 500
+    # 400 in-cycle calls (200 OK / 200 ERROR) + 100 outside-cycle OK
+    assert totals["success"] == 300
+    assert totals["errors"] == 200
+    assert totals["rate_limited"] == 0
+    assert sum(s.total for s in telemetry.service_totals.values()) == 500
+    # stream contract unaffected by a zero ceiling
+    assert telemetry.stream_anchor()["last_seq"] >= 500
+    assert telemetry.stream_anchor()["api_call"] >= 400
+
+    # ...and the env-sourced zero behaves the same way
+    env = "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS"
+    saved = os.environ.get(env)
+    try:
+        os.environ[env] = "0"
+        fresh = ApiTelemetry()
+        assert fresh._max_retained == 0
+        fresh.begin_cycle(["BTCUSDT"])
+        for i in range(50):
+            fresh.record_call("/v5/market/kline", CALLER, "BTCUSDT", "5m",
+                              100, 12.0, "OK")
+        assert fresh.memory_stats()["api_call_records_count"] == 0
+        assert fresh.memory_stats()["api_call_records_dropped_by_cap"] == 50
+        env_summary = fresh.end_cycle()
+        assert env_summary.total_calls == 50
+        assert env_summary.success == 50
+        assert fresh.lifetime_totals["total"] == 50
+    finally:
+        if saved is None:
+            os.environ.pop(env, None)
+        else:
+            os.environ[env] = saved
+
+
 def test_cycle_scope_context_manager_closes_on_exception():
     telemetry = ApiTelemetry()
     with pytest.raises(ValueError):
@@ -468,9 +604,11 @@ def test_call_timestamps_window_stays_pruned():
 # ---------------------------------------------------------------------
 def test_multithreaded_recording_is_counted_once_and_stays_bounded():
     telemetry = ApiTelemetry()
-    telemetry._max_retained = 0          # retain the whole open cycle
-    telemetry.begin_cycle(["BTCUSDT"])
     n_threads, per_thread = 8, 2_000
+    # ceiling exactly equal to the cycle size: every record is retained AND
+    # the ceiling itself is exercised (0 would now mean ZERO retained records)
+    telemetry._max_retained = n_threads * per_thread
+    telemetry.begin_cycle(["BTCUSDT"])
 
     def worker(tag: int) -> None:
         for i in range(per_thread):

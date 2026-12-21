@@ -54,24 +54,31 @@ excluded rather than silently averaged in.
 | Tag | File | sha256 (worktree bytes) | Role |
 |---|---|---|---|
 | BEFORE | `analysis/issue362/baseline/api_telemetry_pre_fix_v1.py` | `bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf` | pinned pre-fix source == production `04dc2255…` (LF) |
-| AFTER | `app/exchange/api_telemetry.py` | `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c` | the #362 change |
+| AFTER | `app/exchange/api_telemetry.py` | `c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c` | the #362 change (worktree bytes — Windows copy is CRLF) |
+| AFTER — **Linux deployment artifact (LF)** | git blob of the same file | `6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14` | **this is the value `sha256sum` prints on the production host** |
+
+`impl_sha256` inside every JSON below is the *raw worktree bytes* hash,
+so on this Windows machine it matches the first row, not the LF row.
 
 ### 2.1 Audit of the FIRST matrix (impl drift, excluded)
 
 The first `--phase before --impl current` matrix was executed while
 the fix was being written, so some child processes loaded a
-partially/fully fixed module. Those rows are **excluded** from every
-claim in this report; they are listed here so the exclusion is
-auditable rather than silent.
+partially/fully fixed module. **Every row of this matrix is
+excluded**: this report loads its BEFORE evidence exclusively from
+`results/before_baseline/` (§3 shows 410.88 B/req — the
+`before_baseline` no-cycle slope, not the 412.02 of this matrix).
+The `impl_sha256` column records what each child actually loaded,
+so even an individually valid pinned pre-fix row is not used here.
 
-| Run | `impl_sha256` | Loaded version | Used as BEFORE evidence? |
+| Run | `impl_sha256` | Loaded version | Used as BEFORE evidence in §3? |
 |---|---|---|---|
-| `before/no-cycle` | `bc2d067d1b83` | pinned pre-fix | **yes** |
-| `before/with-cycle` | `bc2d067d1b83` | pinned pre-fix | **yes** |
+| `before/no-cycle` | `bc2d067d1b83` | pinned pre-fix | no |
+| `before/with-cycle` | `bc2d067d1b83` | pinned pre-fix | no |
 | `before/exception-cycle` | `8e0f3f2d9f6f` | partially edited | no |
-| `before/threaded-no-cycle` | `3e7413877686` | fixed | no |
-| `before/threaded-with-cycle` | `3e7413877686` | fixed | no |
-| `before_hotspot/no-cycle` | `3e7413877686` | fixed | no |
+| `before/threaded-no-cycle` | `3e7413877686` | fixed (superseded revision) | no |
+| `before/threaded-with-cycle` | `3e7413877686` | fixed (superseded revision) | no |
+| `before_hotspot/no-cycle` | `3e7413877686` | fixed (superseded revision) | no |
 
 ## 3. Scenario matrix — 10 000 → 1 000 000 requests
 
@@ -83,15 +90,15 @@ seed 362, fixed 4 096-entry template pool, `--log-mode format`
 | Scenario | Impl | `len(_calls)` @1 M | RSS @1 M, MiB | USS @1 M, MiB | RSS slope, B/req | wall, s |
 |---|---|---:|---:|---:|---:|---:|
 | `no-cycle` | BEFORE `bc2d067d1b83` | 1000000 | 418.82 | 410.81 | 410.88 | 179.92 |
-| `no-cycle` | AFTER `3e7413877686` | 0 | 26.59 | 17.88 | 0.33 | 189.62 |
+| `no-cycle` | AFTER `c10af3593ed7` | 0 | 27.01 | 18.30 | 0.38 | 188.93 |
 | `with-cycle` | BEFORE `bc2d067d1b83` | 50 | 25.82 | 17.11 | 0.35 | 76.94 |
-| `with-cycle` | AFTER `3e7413877686` | 0 | 25.90 | 17.19 | 0.33 | 74.99 |
+| `with-cycle` | AFTER `c10af3593ed7` | 0 | 25.84 | 17.13 | 0.34 | 72.88 |
 | `exception-cycle` | BEFORE `bc2d067d1b83` | 50 | 25.72 | 17.01 | 0.32 | 64.83 |
-| `exception-cycle` | AFTER `3e7413877686` | 50 | 25.64 | 16.93 | 0.34 | 66.04 |
+| `exception-cycle` | AFTER `c10af3593ed7` | 50 | 25.69 | 16.98 | 0.23 | 66.53 |
 | `threaded-no-cycle` | BEFORE `bc2d067d1b83` | 1000000 | 440.34 | 433.18 | 434.72 | 199.74 |
-| `threaded-no-cycle` | AFTER `3e7413877686` | 0 | 50.99 | 42.47 | 26.35 | 213.1 |
+| `threaded-no-cycle` | AFTER `c10af3593ed7` | 0 | 51.00 | 42.47 | 26.32 | 205.05 |
 | `threaded-with-cycle` | BEFORE `bc2d067d1b83` | 50 | 50.78 | 42.22 | 27.10 | 73.27 |
-| `threaded-with-cycle` | AFTER `3e7413877686` | 0 | 50.62 | 42.06 | 27.25 | 73.44 |
+| `threaded-with-cycle` | AFTER `c10af3593ed7` | 0 | 51.09 | 42.57 | 27.65 | 73.38 |
 
 **Notes.**
 
@@ -122,16 +129,16 @@ was *live objects* rather than allocator-held free pages.
 | BEFORE (`bc2d067d1b83`) | `exception-cycle` | 50 | 25.72 | 25.72 | 0.00 |
 | BEFORE (`bc2d067d1b83`) | `threaded-no-cycle` | 1000000 | 441.18 | 68.53 | 372.65 |
 | BEFORE (`bc2d067d1b83`) | `threaded-with-cycle` | 50 | 50.96 | 50.96 | 0.00 |
-| AFTER (`3e7413877686`) | `no-cycle` | 0 | 26.59 | 26.59 | 0.00 |
-| AFTER (`3e7413877686`) | `with-cycle` | 0 | 25.90 | 25.90 | 0.00 |
-| AFTER (`3e7413877686`) | `exception-cycle` | 50 | 25.64 | 25.64 | 0.00 |
-| AFTER (`3e7413877686`) | `threaded-no-cycle` | 0 | 51.21 | 51.21 | 0.00 |
-| AFTER (`3e7413877686`) | `threaded-with-cycle` | 0 | 50.80 | 50.80 | 0.00 |
-| BEFORE (`bc2d067d1b83`) | `no-cycle` | 1000000 | 419.37 | 45.71 | 373.66 |
-| BEFORE (`bc2d067d1b83`) | `with-cycle` | 50 | 25.74 | 25.74 | 0.00 |
-| BEFORE (`bc2d067d1b83`) | `exception-cycle` | 50 | 25.83 | 25.83 | 0.00 |
-| BEFORE (`bc2d067d1b83`) | `threaded-no-cycle` | 1000000 | 441.90 | 68.26 | 373.64 |
-| BEFORE (`bc2d067d1b83`) | `threaded-with-cycle` | 50 | 52.02 | 52.02 | 0.00 |
+| AFTER (`c10af3593ed7`) | `no-cycle` | 0 | 27.01 | 27.01 | 0.00 |
+| AFTER (`c10af3593ed7`) | `with-cycle` | 0 | 25.84 | 25.84 | 0.00 |
+| AFTER (`c10af3593ed7`) | `exception-cycle` | 50 | 25.69 | 25.69 | 0.00 |
+| AFTER (`c10af3593ed7`) | `threaded-no-cycle` | 0 | 51.21 | 51.21 | 0.00 |
+| AFTER (`c10af3593ed7`) | `threaded-with-cycle` | 0 | 51.31 | 51.31 | 0.00 |
+| BEFORE (`bc2d067d1b83`) | `no-cycle` | 1000000 | 419.67 | 45.99 | 373.68 |
+| BEFORE (`bc2d067d1b83`) | `with-cycle` | 50 | 25.59 | 25.59 | 0.00 |
+| BEFORE (`bc2d067d1b83`) | `exception-cycle` | 50 | 25.62 | 25.62 | 0.00 |
+| BEFORE (`bc2d067d1b83`) | `threaded-no-cycle` | 1000000 | 441.94 | 69.28 | 372.66 |
+| BEFORE (`bc2d067d1b83`) | `threaded-with-cycle` | 50 | 49.98 | 49.98 | 0.00 |
 
 Interpretation: before the fix, dropping the record list alone
 releases ≈ 373 MiB of the ≈ 392 MiB growth — i.e. the growth is *live
@@ -156,15 +163,15 @@ below, never for an RSS claim.
 | `analysis\issue362\baseline\api_telemetry_pre_fix_v1.py:672: size=782 KiB, count=1, average=782 KiB` | 800928 | 1 | 800928 B |
 | `analysis\issue362\repro_api_telemetry_memory_v1.py:342: size=469 KiB, count=20001, average=24 B` | 480024 | 20001 | 24 B |
 
-### AFTER — tracemalloc current `1.54` MiB, peak `1.57` MiB (impl `3e7413877686`)
+### AFTER — tracemalloc current `1.54` MiB, peak `1.57` MiB (impl `c10af3593ed7`)
 
 | Site | Retained bytes | Allocations | Mean |
 |---|---:|---:|---:|
 | `analysis\issue362\repro_api_telemetry_memory_v1.py:340: size=469 KiB, count=20001, average=24 B` | 480024 | 20001 | 24 B |
 | `<frozen importlib._bootstrap_external>:781: size=342 KiB, count=3268, average=107 B` | 350261 | 3268 | 107 B |
 | `analysis\issue362\repro_api_telemetry_memory_v1.py:344: size=169 KiB, count=1, average=169 KiB` | 172960 | 1 | 172960 B |
-| `app\exchange\api_telemetry.py:700: size=73.3 KiB, count=3127, average=24 B` | 75048 | 3127 | 24 B |
-| `<frozen importlib._bootstrap>:488: size=70.7 KiB, count=726, average=100 B` | 72422 | 726 | 100 B |
+| `app\exchange\api_telemetry.py:727: size=73.1 KiB, count=3120, average=24 B` | 74880 | 3120 | 24 B |
+| `<frozen importlib._bootstrap>:488: size=70.8 KiB, count=728, average=100 B` | 72514 | 728 | 100 B |
 | `D:\Python\Lib\collections\__init__.py:512: size=58.2 KiB, count=289, average=206 B` | 59558 | 289 | 206 B |
 
 
@@ -182,10 +189,10 @@ no cycle, id-memoised deep-size walk.
 | `_by_symbol` | 4 | 2.3 | 585.0 | 4 | 2.3 |
 | `_by_interval` | 4 | 2.3 | 580.2 | 4 | 2.3 |
 | `_by_service` | 1 | 1.0 | 1048.0 | 1 | 1.0 |
-| `_call_timestamps` | 6237 | 198.0 | 32.5 | 6244 | 198.2 |
+| `_call_timestamps` | 6237 | 198.0 | 32.5 | 6275 | 198.9 |
 | `_cycle_symbols` | 0 | 0.1 | — | 0 | 0.1 |
 | `_stream_counts` | 3 | 0.4 | 128.0 | 3 | 0.4 |
-| **TOTAL** | | **89492.3** | **458.2** | | **209.2** (**1.07** B/req) |
+| **TOTAL** | | **89492.3** | **458.2** | | **209.9** (**1.07** B/req) |
 
 **Retained-telemetry reduction: 99.77 %** (458.2 → 1.07 B/request).
 
@@ -195,18 +202,18 @@ no cycle, id-memoised deep-size walk.
 |---|---:|---|---|---:|---:|---:|---:|
 | `stress_baseline_nocycle_2m.json` | 2000000 | baseline `bc2d067d1b83` | no-cycle | 2000000 | 811.73 | 411.61 | 362.959 |
 | `stress_baseline_nocycle_90d.json` | 6100000 | baseline `bc2d067d1b83` | no-cycle | 6100000 | 2419.32 | 411.27 | 1096.184 |
-| `stress_current_nocycle_2m.json` | 2000000 | current `3e7413877686` | no-cycle | 0 | 26.62 | 0.17 | 392.592 |
-| `stress_current_nocycle_90d.json` | 6100000 | current `3e7413877686` | no-cycle | 0 | 26.47 | -0.01 | 1164.729 |
-| `stress_current_withcycle_2m.json` | 2000000 | current `3e7413877686` | with-cycle | 0 | 25.82 | 0.14 | 151.747 |
+| `stress_current_nocycle_2m.json` | 2000000 | current `c10af3593ed7` | no-cycle | 0 | 26.75 | 0.11 | 383.807 |
+| `stress_current_nocycle_90d.json` | 6100000 | current `c10af3593ed7` | no-cycle | 0 | 26.55 | 0.03 | 1185.982 |
+| `stress_current_withcycle_2m.json` | 2000000 | current `c10af3593ed7` | with-cycle | 0 | 25.72 | 0.12 | 149.457 |
 
 ## 7. Threshold evaluation
 
 | Check | Threshold | Measured | Result |
 |---|---|---|---|
 | BEFORE no-cycle slope in [200, 2000] B/req | [200.0, 2000.0] | 410.88 | **PASS** |
-| AFTER no-cycle slope ≤ limit | ≤ 64.0 | 0.33 | **PASS** |
+| AFTER all 5 scenario slopes ≤ limit | ≤ 64.0 | 27.65 (threaded-with-cycle) | **PASS** |
 | AFTER no-cycle retained records ≤ limit | ≤ 64 | 0 | **PASS** |
-| AFTER growth reduction vs BEFORE | ≥ 95 % | 99.87 % | **PASS** |
+| AFTER growth reduction vs BEFORE | ≥ 95 % | 99.85 % | **PASS** |
 | AFTER `with-cycle` retained records ≤ limit | ≤ 64 | 0 | **PASS** |
 | AFTER `exception-cycle` retained records ≤ limit | ≤ 64 | 50 | **PASS** |
 

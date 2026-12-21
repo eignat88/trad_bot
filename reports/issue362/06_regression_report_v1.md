@@ -13,7 +13,20 @@ in which `app/exchange/api_telemetry.py` is on disk:
 | Run | File state | Artifact |
 |---|---|---|
 | **BEFORE** | `git stash push` of the #362 change → source == commit `32746839` == `origin/main` content | `reports/issue362/bench/junit_before.xml` |
-| **AFTER** | the #362 change applied (`3e7413877686…`) | `reports/issue362/bench/junit_after.xml` |
+| **AFTER** | the #362 change applied (`3e7413877686…` — CRLF worktree hash at that moment) | `reports/issue362/bench/junit_after.xml` |
+
+> **Why the AFTER hash is not the final artifact.** These two runs are kept
+> byte-identical and unmodified — they are the regression evidence of record.
+> After independent review the retention-ceiling logic was tightened twice
+> (ceiling clamp; then `0` changed from "uncapped" to **zero retained
+> records**), so the final reviewed artifact is
+> `6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14` (LF).
+> The delta between them is confined to `_max_retained_from_env()` and the
+> one ceiling comparison in `record_call()`; it is covered by targeted
+> re-runs (§5 and the post-review suite), not by a third full-tree run.
+> Nothing in §6–§8 depends on that delta: no scenario in the full tree sets
+> `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS`, so every run in both JUnit files
+> used the default ceiling of 10 000, before and after.
 
 Command (identical for both):
 
@@ -131,11 +144,22 @@ only in whether the #362 change is present:
 | AFTER | fix restored → file hash `3E741387…` (hash re-checked before **and** after the run) | 970.99 s | **93 failed, 9223 passed, 316 skipped, 73 errors**, 5 subtests passed |
 
 JUnit element counts (`junit_*.xml`): BEFORE 9 686 / AFTER 9 704
-(**+18** = the new #362 test module: 17 pass + 1 skip); 6 nodeids appear twice
+(**+18** = the new #362 test module as it stood during these runs: 17 pass +
+1 skip); 6 nodeids appear twice
 in *both* files (pre-existing duplicate `testcase` entries in
 `test_migration_013_quality_latest_state` and `test_canonical_analytics_db`),
 so the classifier de-duplicates them identically on both sides
 (9 680 → 9 698 unique).
+
+**Known ±1 on the `passed` counter (independent review F2).** The pytest
+summary lines above say **9210 / 9223 passed**, while the shipped XMLs
+contain **9209 / 9222** `<testcase>` elements with no `failure`/`error`/
+`skipped` child — exactly one more on each side. Every other counter
+(`failed`, `skipped`, `errors`, and the unique-nodeid totals 9 680 → 9 698)
+reproduces from the XMLs exactly. The cause of that single-element gap is
+**not established** here; it is published rather than papered over. It does
+not affect any conclusion, because **all classification in §6.1 and §7 is
+computed from unique nodeids read out of the XMLs**, which are exact.
 
 ### 6.1 Per-contour matrix (`regression_matrix_v1.json`)
 
@@ -172,23 +196,52 @@ them is a funding, market-data, runtime-recovery or scanner behaviour test.
 ## 7. Environmental adjudication of the 6 flagged nodeids
 
 The classifier flags *any* nodeid that failed AFTER but not BEFORE. All 6 were
-re-run under **controlled A/B** (same interpreter, same clean `TEMP`/`TMP`
-root, source swapped only by `git stash`/`git stash pop`, 3 repetitions each):
+re-run under **controlled A/B** (same interpreter, source swapped only by
+`git stash`/`git stash pop`, 3 repetitions each):
 
 | Nodeid | BEFORE (pre-fix) ×3 | AFTER (post-fix) ×3 | Adjudication |
 |---|---|---|---|
 | `test_mdv1_lease_bounded_lock_namespace_v1::…test_bn05_coordinated_migration_and_atomic_bootstrap` | 3 F | 2 F / 1 P | **fails in BOTH states in isolation** → isolation-fragile multiprocess suite, not #362 |
 | `test_mdv1_lease_reclaim_atomicity_v1::…test_ac02_concurrent_reclaim_exactly_one_winner` | 3 F | 2 F / 1 P | same |
 | `test_mdv1_lease_reclaim_atomicity_v1::…test_ac06_renew_release_reclaim_storm_keeps_ownership_invariant` | 3 F | 2 F / 1 P | same |
-| `test_me_r_close_location_durable_runtime_v120::test_durable_replay_after_database_recovery` | **3 P** | **3 P** | passes in BOTH states with a clean temp root; the in-suite failure was `PermissionError [WinError 5]` while rmtree-ing `TemporaryDirectory` under the session `%TEMP%` |
-| `test_me_r_close_location_durable_runtime_v120::test_spool_failure_does_not_claim_success` | **3 P** | **3 P** | same |
-| `test_me_r_close_location_save_setup_failure_v120::test_me_spooled_before_save_setup_failure` | **3 P** | **3 P** | same |
+| `test_me_r_close_location_durable_runtime_v120::test_durable_replay_after_database_recovery` | 3 P | 3 P | passes in BOTH states **in the original session `TEMP`**; the in-suite failure is `PermissionError [WinError 5]` in `TemporaryDirectory` cleanup |
+| `test_me_r_close_location_durable_runtime_v120::test_spool_failure_does_not_claim_success` | 3 P | 3 P | same |
+| `test_me_r_close_location_save_setup_failure_v120::test_me_spooled_before_save_setup_failure` | 3 P | 3 P | same |
 
-Evidence for the temp-dir class of failure (full traceback captured): the error
-originates in `tempfile.py:272 _dont_follow_symlinks(_os.chmod, …)` during
-`TemporaryDirectory.cleanup()`, **with no `app/exchange/api_telemetry.py`
-frame anywhere in the traceback**, and disappears when `TEMP`/`TMP` are pointed
-at a fresh directory.
+### 7.1 Correction to the first wording of this table (independent review F7)
+
+The first draft claimed the three `test_me_r_close_location_*` tests "pass in
+BOTH states **with a clean temp root**". **That specific claim is not
+reproducible** and has been withdrawn. The independent reviewer re-ran all
+three against a *brand-new* `TEMP`/`TMP` root and all three failed again in
+≤ 0.51 s with the identical `PermissionError [WinError 5]` at
+`tempfile.py:272`, and a minimal repro (`tempfile.mkdtemp()` / `os.mkdir(p,
+0o700)`) shows why: **in this sandboxed session a freshly created `0700`
+directory is not accessible to the same process** (`write` → `Errno 13`,
+`rmtree`/`chmod` → `WinError 5`). `junit_after.xml` is the only artifact that
+references a DSH session temp (`dsh-QaxX4N`); `junit_before.xml` contains no
+real `PermissionError` failure at all.
+
+What the evidence **does** still support, and what the adjudication now rests
+on:
+
+1. the observed pass/fail flip is **entirely determined by which session
+   temp root the run inherits**, i.e. by the environment, not by the source
+   state — the same 3 tests pass *and* fail in the *same* state depending on
+   `TEMP`;
+2. **no `app/exchange/api_telemetry.py` frame appears in any of the six
+   tracebacks**, and an independent `sys.modules` audit at runtime printed
+   `[]` for all six tests — the module is never even imported by them (static
+   import graph: only `bybit_client` and `production_runtime` load it);
+3. the two `mdv1_lease_*` nodeids fail in BOTH states when run in isolation,
+   and the two "recovered" nodeids (below) moved in the opposite direction —
+   load-sensitive behaviour in both directions, which is the signature of
+   flakiness rather than of a code change.
+
+Evidence for the temp-dir class of failure (full traceback captured): the
+error originates in `tempfile.py:272 _dont_follow_symlinks(_os.chmod, …)`
+during `TemporaryDirectory.cleanup()`, **with no
+`app/exchange/api_telemetry.py` frame anywhere in the traceback**.
 
 Two nodeids that failed in BEFORE **recovered** in AFTER
 (`test_issue253_shared_limiter_mp_v1::test_mp_consumers_share_one_state_and_one_budget`,
@@ -196,8 +249,14 @@ Two nodeids that failed in BEFORE **recovered** in AFTER
 are load-sensitive in both directions, which is the expected signature of
 flakiness rather than of a code change.
 
+> **Arithmetic reconciliation (review F2/F9):** raw `failed` 89 → 93 = **+4**
+> = 6 new − 2 recovered. Unique `failed` nodeids in AFTER = **87** = 81 that
+> also failed in BEFORE + the 6 new. Adding the 73 collection errors (identical
+> sets on both sides) gives **154 pre-existing failing nodeids**, and
+> 87 + 73 + 316 skipped + 9 222 raw passes = 9 698 unique AFTER nodeids. ✔
+>
 > **NET: 0 code-caused new regressions; 0 missing tests; 154 pre-existing
-> failures (identical set before and after).**
+> failing nodeids (identical set before and after).**
 
 ---
 
@@ -206,8 +265,8 @@ flakiness rather than of a code change.
 | Check | Result |
 |---|---|
 | New regressions attributable to the #362 change | **0** |
-| Pre-existing failures (unrelated, present at `32746839`) | 154 — unchanged |
-| Collection errors (`fcntl`, missing optional modules, PG fixtures) | 73 in **both** runs — unchanged |
+| Pre-existing failing nodeids at `32746839` (unchanged) | **154 total = 81 `failure` + 73 `error`** — the 73 collection errors are a *subset* of the 154, not an additional row |
+| of which collection errors (`fcntl`/`pwd`, missing optional modules, PG fixtures) | 73 in **both** runs — identical nodeid sets |
 | Frozen protocol fingerprints / activation guards / registry assertions | **no new regression** |
 | Contour suites (V3, OOS-2 V2, Entry Quality, Scanner, limiter, retry budget) | **no new regression** |
 | Missing tests | **0** |

@@ -34,7 +34,10 @@ no repository file modified except the two deliverables named in §9.
 2. Line-level `git diff --no-index` inventory EQ→main (§3).
 3. Fix change-set modelled from the operator's written specification (§4). **The worktree fix file was
    hash-observed only** — its sha256 at audit time was
-   `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c`, which matches the operator-recorded
+   `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c` (the
+   **Windows worktree CRLF** bytes at audit time — never a Linux gate, and
+   superseded; the final LF artifact is
+   `6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14`), which matches the operator-recorded
    fix hash; per the hard constraint its **content was not read or used as a diff source**, so every patch
    hunk below is derived from (a) the operator's description of the fix and (b) the EQ blob itself.
 4. Caller search for `begin_cycle`/`end_cycle` across the worktree (§5).
@@ -51,7 +54,7 @@ no repository file modified except the two deliverables named in §9.
 
 | Property | **Deployed EQ** (`ad735302`, 2026-10-29) | **main / base** (`origin/main` = `32746839`) | **Local #362 fix** (worktree, uncommitted) |
 |---|---|---|---|
-| sha256 (LF-normalized) | `4d8917d6847e3bf509defab1960ff3d82980b047322fed4009bdb58d9d0f5fdb` | `04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7` | `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c` (observed; content not used) |
+| sha256 (as recorded) | `4d8917d6847e3bf509defab1960ff3d82980b047322fed4009bdb58d9d0f5fdb` (LF) | `04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7` (LF) | `3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c` = **Windows worktree CRLF bytes at audit time**, superseded; the current Linux artifact (LF) is `6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14` |
 | size / lines | 29,304 B / 743 lines (operator counted 744 — counting convention; hash proves identical content) | 38,317 B / 926 lines | (not read) |
 | lineage | 3 revisions behind main (pre-`5489f81`, `737ae94`, `0cec4a1` = pre-#340/#341) | after #340 + #341 | main + #362 fix |
 | `record_queue_telemetry` (BYBIT_QUEUE_TELEMETRY) | **absent** | present | present |
@@ -59,7 +62,7 @@ no repository file modified except the two deliverables named in §9.
 | `stream_anchor()` / `emit_stream_anchor()` | **absent** | present | present (byte-identical per spec) |
 | `BYBIT_API_SKIP` stream kind | **absent** | present (`_register_stream("api_skip")`) | present |
 | **#362 bounded retention (cycle-gated `_calls`)** | **ABSENT — defect** | **ABSENT — same defect** | **present** |
-| `_max_retained` + `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS` | absent | absent | present (default 10 000, `0` = uncapped in-cycle) |
+| `_max_retained` + `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS` | absent | absent | present (finite for **every** env value: default 10 000; `0` = **zero retained**; positive clamped to 100 000; negative/unparseable → default) |
 | four cycle counters in `CycleSummary` | absent — `end_cycle` reads `len(self._calls)` + sums (EQ `:661-664`) | same as EQ | present |
 | `memory_stats()` / `cycle_scope()` | absent | absent | present |
 | `BYBIT_API_CALL` line format | legacy + `telemetry_v=1` suffix, **no emitter/seq** | legacy + suffix **+ `emitter=… stream_seq=…`** | same as main (lines untouched by fix) |
@@ -196,8 +199,9 @@ Corrected arithmetic (marginal-cost basis; operator-supplied measurements, offli
   (`app/research/me_entry_quality_h2_prospective_v1/config.py:117`; per-cycle `:116` = 10) →
   5,760 attempts/day → 80,640 per 14 days × ~457 B ⇒ **≤ ~37 MB of retained telemetry per 14 days at
   the budget cap** (the earlier "179 MiB/14 d" figure used the standalone cost and is superseded).
-- Reaching 1.9 GiB at that budget: 1,964,707,840 B ÷ (5,760 × ~457 B) ≈ **~735 days of uptime**
-  (≈747 days at exactly 457.1 B) — **not the ~147 days** previously stated.
+- Reaching 1.9 GiB at that budget: 1,964,707,840 B ÷ (5,760 × ~457 B) ≈ **~746 days of uptime**
+  (746.2 d at exactly 457.1 B; 828 d at the 411.8 B marginal figure) — **not the ~147 days**
+  previously stated, and correcting the earlier "~735 days" rounding.
 - Conclusion (stronger than the pre-correction version): the deployed `_calls` structure is
   **genuinely unbounded — `DEFECT_CONFIRMED` stands** — but **it cannot by itself account for the
   observed 1.9 GiB at EQ's documented request budget**: that would need ≈4.4 M retained records, i.e.
@@ -222,22 +226,25 @@ Corrected arithmetic (marginal-cost basis; operator-supplied measurements, offli
 
 ### 6.1 Artifact
 - Path: `analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch`
-- sha256: `e09b2fca60740f8083a4c89dca2096c523ffef96daf867e4e504421dd30dddac`
-- 7,631 B, 173 lines, **pure LF**, git-style `a/app/exchange/api_telemetry.py` → `b/…`
-- `git apply --stat`: **1 file changed, 111 insertions(+), 5 deletions(−)** — one file only
-- Target: the deployed EQ blob (`4d8917d6…`); base index line `ab4407e..950c526`
-- Resulting file (LF): 849 lines, sha256
-  `0cb33b2b2402358c895d3ce9716fb6f6a207242ff3e27a3d1a72d553e9d3cb44`
+- **Revision v2** — adopts the reviewed main-line semantics: `0` = **zero retained records**, retention
+  capped for EVERY env value (v1's "`0` = uncapped" is superseded; its hashes `e09b2fca…` /
+  `0cb33b2b…` / `67d0f290…` are obsolete and no longer apply).
+- sha256: `5dade25a7388f12c9ff03052580fc2a4c8baf84807028c6c82d393f62aaffa28`
+- 9,053 B, 201 lines, **pure LF**, git-style `a/app/exchange/api_telemetry.py` → `b/…`
+- `git apply --stat`: **1 file changed, 139 insertions(+), 5 deletions(−)** — one file only
+- Target: the deployed EQ blob (`4d8917d6…`); base index line `ab4407e..549f236`
+- Resulting file (LF): 877 lines, sha256
+  `a821faaa4c5e7b0f4adf94bd26903ab6e46a27ccab99345075fa7802cc9e8f12`
 
 ### 6.2 What the patch changes (8 anchored edits, all EQ line numbers)
 | # | Anchor (EQ) | Change |
 |---|---|---|
-| E1 | after `SERVICE_ENV` (`:74`) | +`MAX_RETAINED_ENV = "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS"`, `_DEFAULT_MAX_RETAINED = 10_000`, `_resolve_max_retained()` (default 10 000; `0` = uncapped; negative/unparseable → default) |
+| E1 | after `SERVICE_ENV` (`:74`) | +`MAX_RETAINED_ENV = "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS"`, `_DEFAULT_MAX_RETAINED = 10_000`, `_MAX_RETAINED_LIMIT = 100_000`, `_max_retained_from_env()` — resolver copied from the reviewed main-line file: default 10 000; **`0` = zero retained**; positive clamped to `min(value, 100_000)`; negative/unparseable → default; never raises. (`os` is already imported at `:64`, so no `os` import is needed; only `contextlib` is added by E2.) |
 | E2 | imports (`:67-68`) | +`from contextlib import contextmanager` (only import added) |
-| E3 | `__init__` tail (`:416-417`) | +`self._max_retained`, `self._cycle_total/_cycle_success/_cycle_failed/_cycle_rate_limited` (with an Issue #362 comment) |
-| E4 | after `set_enabled` (`:419-420`) | +additive `memory_stats()` (read-only: retained count, timestamps count, cycle state, counters, lifetime totals, bounded-container key counts) and additive `cycle_scope()` context manager (guarantees `end_cycle()` on exit) |
-| E5 | `begin_cycle` (`:436-438`) | +reset the four counters with the cycle (inside the existing lock, before the unchanged `CYCLE #… BEGIN` log line) |
-| E6 | `record_call` lock block (`:562-563`) | +increment the four counters (every `record_call`, reproducing `len(self._calls)`/per-result-sums arithmetic exactly); **retain the record only `if self._cycle_active`**, with the `_max_retained` ceiling (oldest dropped first; `0` = uncapped) |
+| E3 | `__init__` tail (`:416-417`) | +`self._max_retained = _max_retained_from_env()`, the four cycle counters `_cycle_total/_cycle_success/_cycle_failed/_cycle_rate_limited`, and the cumulative diagnostics `_retained_total` / `_retained_dropped_cap` (process-lifetime — deliberately NOT reset by `begin_cycle`) |
+| E4 | after `set_enabled` (`:419-420`) | +additive `memory_stats()` — main-line key set minus every stream/queue key: `api_call_records_count/_retained_total/_dropped_by_cap/_outside_cycle/_max_retained`, `duplicate_keys_count`, `*_stats_keys`, `call_timestamps_count`, `cycle_active/cycle_id/cycle_total`, `lifetime_total`, wrapped in fail-open `try/except → {}` — and additive `cycle_scope()` context manager (guarantees `end_cycle()` on exit) |
+| E5 | `begin_cycle` (`:436-438`) | +reset the four counters with the cycle (the cumulative retention diagnostics are NOT reset) — inside the existing lock, before the unchanged `CYCLE #… BEGIN` log line |
+| E6 | `record_call` lock block (`:562-563`) | +increment the four counters on **every** `record_call` (reproducing `len(self._calls)`/per-result-sums arithmetic exactly); retention block copied from the reviewed main-line file: while `self._cycle_active`, `len(self._calls) >= self._max_retained` → `_retained_dropped_cap += 1` (the **incoming** record is dropped — first-N-wins, no eviction of older records), else `append` + `_retained_total += 1`; **ceiling `0` → zero retained**, ceiling N → `len(_calls) <= N` after every call |
 | E7 | `end_cycle` summary (`:661-664`) | `total_calls/success/failed/rate_limited` now read the four counters instead of `len(self._calls)` + generator sums (summary values identical — proven in §6.3) |
 | E8 | `end_cycle` after `CycleSummary(...)` (`:673`) | +`self._calls.clear()` — records released the moment the cycle ends |
 
@@ -248,23 +255,59 @@ signatures and log emission, lifetime counters and `lifetime_totals`, `service_t
 and every other file in the repository (the fix's retry-budget/limiter constants live elsewhere and are
 not touched).
 
-### 6.3 Offline verification performed (all green)
-- `py_compile` on both pristine and patched copies ✔
-- `git apply --check <patch>` on a pristine copy → exit 0; real apply → result byte-compares to the
-  intended file **modulo line endings**: with `core.autocrlf=true` git writes CRLF → sha256
-  `67d0f2906d956799ec0f42b251853176374ebea389687eed2e173512d2cd1fc8`, whose LF-normalized form is exactly
-  `0cb33b2b…` (verified). On the Linux deployment target (LF checkout) expect `0cb33b2b…` directly.
-- `git apply -R --check <patch>` on the applied file → exit 0 (clean reverse) ✔
-- **Equivalence smoke test** (scratch `issue362_eq_patch_smoke.py`, offline): original vs patched module,
-  same call sequence:
-  - `CycleSummary` values **identical** for cycle 1 (`total=5 ok=3 failed=1 rl=1`), cycle 2
-    (`total=3 ok=2 failed=0 rl=1`) and the **end-without-begin edge** (`total=5 ok=3 failed=1 rl=1`);
-  - all 12 `BYBIT_API_CALL` lines and both `CYCLE #… BEGIN` lines **byte-identical**;
-  - retention: original still holding 5 records after the final `end_cycle`, patched holding **0**;
-  - ceiling (`BYBIT_TELEMETRY_MAX_RETAINED_RECORDS=5`): retained 5 of 8, `cycle_total=8`;
-  - `cycle_scope`: 1 record inside, 0 after; uncapped (`=50`→`0`): 50/50 retained in-cycle;
-    bad env value → default 10 000 ✔
-  - `ALL SMOKE CHECKS PASSED`
+### 6.3 Offline verification performed (all green; actual outputs)
+
+All apply/test work ran in `%TEMP%` only (never on production, never on the worktree file):
+
+- `py_compile` → exit 0 on (a) the pristine copy `4d8917d6…`, (b) the intended patched copy
+  `a821faaa…`, and (c) the `git apply`-produced file.
+- `git -c core.autocrlf=false apply --check <patch>` on a pristine copy → **exit 0**; real apply →
+  on-disk sha256 = **`a821faaa4c5e7b0f4adf94bd26903ab6e46a27ccab99345075fa7802cc9e8f12`** (877 lines,
+  LF) — byte-identical to the intended result. With `core.autocrlf=true` git writes CRLF →
+  `99fac3223e595eb3744b637137d147fe96110d4578ac83d63b19daebf38ed181`, whose LF-normalized form is
+  exactly `a821faaa…` (verified: 877 CR + 877 LF, normalize → `a821faaa…`). On the Linux deployment
+  target (LF checkout) expect `a821faaa…` directly.
+- `git apply -R --check <patch>` on the applied file → **exit 0** (clean reverse) ✔
+- `git apply --stat` → `1 file changed, 139 insertions(+), 5 deletions(−)` ✔ (scope proof: one file)
+
+**Equivalence harness** (scratch `issue362_eq_patch_smoke_v2.py`, offline) — pristine vs patched,
+same call sequence:
+- `CycleSummary` values **identical** for cycle 1 (`total=5 ok=3 failed=1 rl=1`), cycle 2
+  (`total=3 ok=2 failed=0 rl=1`) and the **end-without-begin edge** (`total=5 ok=3 failed=1 rl=1`);
+- all 12 `BYBIT_API_CALL` lines and both `CYCLE #… BEGIN` lines **byte-identical**;
+  no `stream_seq` anywhere (EQ has no stream concept — main's stream/queue `memory_stats` keys are
+  deliberately NOT ported);
+- retention: pristine still holding 5 records after the final `end_cycle`, patched holding **0**;
+- `cycle_scope`: 1 record inside, released on exit ✔
+
+**Env-matrix table (v2 semantics — `0` = ZERO retained; actual harness output):**
+
+| `BYBIT_TELEMETRY_MAX_RETAINED_RECORDS` | resolved ceiling | retained | dropped-by-cap | `CycleSummary.total_calls` | lifetime | verdict |
+|---|---|---|---|---|---|---|
+| unset | 10 000 (default) | — | — | — | — | ✔ |
+| **`0`**, N=7 in-cycle records | **0** | **0** (mid-cycle *and* after `end_cycle`; `api_call_records_count=0`) | **7 = N** | **7 = N**, ok/failed/rl = **5/1/1 exact** | **7 exact**, `outside_cycle=0` | ✔ per-attempt lines (7) + `CYCLE BEGIN` lines **byte-identical vs pristine**; `stream_seq`: N/A (EQ has none) |
+| `5`, 8 in-cycle records | 5 | **5 ≤ 5** | 3 | **8 exact**, `retained_total=5` | — | ✔ ceiling holds after every call |
+| `-3` | 10 000 (fallback) | — | — | — | — | ✔ never uncapped |
+| `abc` / `""` | 10 000 (fallback) | — | — | — | — | ✔ never uncapped |
+| `999999999` | **100 000** — `min(value, _MAX_RETAINED_LIMIT)`, clamped exactly as main-line | — | — | — | — | ✔ finite, never uncapped |
+
+Implementation note: the copied main-line resolver **clamps** out-of-range positive values to
+`_MAX_RETAINED_LIMIT = 100_000` (its docstring and code agree; main's header comment says
+"falls back" for out-of-range — the **code** was followed as the reviewed source of truth).
+Negative and unparseable values fall back to 10 000 as specified. Precisely what was implemented in
+E6: while a cycle is open, an incoming record is retained only if `len(_calls) < _max_retained`;
+at the ceiling the incoming record is counted in `_retained_dropped_cap` and **not** stored
+(first-N-wins — no eviction of already-retained records), so ceiling 0 retains zero records and
+ceiling N keeps `len(_calls) <= N` at all times; cycle counters and `CycleSummary` are unaffected.
+
+- Harness result: **`ALL SMOKE CHECKS PASSED`** (31 checks, 0 failures)
+
+**Caller search re-run** (`.begin_cycle(` / `.end_cycle(` / `cycle_scope(` across all `*.py`): only
+`tests/` (the fix author's `tests/test_issue362_api_telemetry_bounded_memory_v1.py` and two other
+test files), `analysis/issue362/repro_api_telemetry_memory_v1.py:279,285`, the fix's own
+`cycle_scope` in `app/exchange/api_telemetry.py:1006-1023`, and an unrelated local `_BUDGET` class in
+`app/research/srr_short_fill_feasibility_v1.py:241,247`. **No production entry point opens an
+ApiTelemetry cycle** — the §5 conclusion is unchanged.
 
 ### 6.4 README — how to apply and how to reverse (operator runbook; NOT executed here)
 Run from the release root that contains `app/exchange/api_telemetry.py`
@@ -287,13 +330,19 @@ git apply analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch
 
 # 4) POST-STATE
 sha256sum app/exchange/api_telemetry.py
-#    expect 0cb33b2b2402358c895d3ce9716fb6f6a207242ff3e27a3d1a72d553e9d3cb44
+#    expect a821faaa4c5e7b0f4adf94bd26903ab6e46a27ccab99345075fa7802cc9e8f12
+#    (EOL caveat, review finding 6): that value is the LF hash. On a checkout
+#    with core.autocrlf=true the on-disk file is CRLF and hashes to
+#    99fac3223e595eb3744b637137d147fe96110d4578ac83d63b19daebf38ed181 —
+#    normalise to LF before comparing, or apply with core.autocrlf=false.
 python -m py_compile app/exchange/api_telemetry.py        # optional syntax gate
 #    scope proof: only one path changed (git apply --stat shows 1 file)
 ```
 Rollback — either operation, both verified offline:
 ```bash
-# A) reverse the patch (git apply -R --check was verified = 0 on the applied file)
+# A) reverse the patch — note: `git apply -R --check` is verified on the
+#    POST-state (applied) file; run against the pristine pre-state it fails
+#    by design, because there is nothing to reverse yet.
 git apply -R --check analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch \
   && git apply -R  analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch
 sha256sum app/exchange/api_telemetry.py      # expect 4d8917d6… again
@@ -349,7 +398,7 @@ operator's monitoring.
 
 ## 9. Files created by this audit
 - `reports/issue362/b5_entry_quality_version_compat_v1.md` (this file)
-- `analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch` (sha256 `e09b2fca…`, 7,631 B, LF)
+- `analysis/issue362/patch/issue362_eq_telemetry_bounded_v1.patch` (v2, sha256 `5dade25a…`, 9,053 B, LF)
 
 Scratch artifacts outside the repository (system temp dir `…\Temp\dsh-oxPvKc\`): blob extractions,
 EQ↔main diff, patch build/normalize/apply-test scripts, record-size measurement, equivalence smoke test.

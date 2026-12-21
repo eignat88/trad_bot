@@ -435,18 +435,45 @@ def _anchor_every_from_env() -> int:
 #: Hard ceiling on retained ``ApiCallRecord`` objects (ISSUE_362).  A single
 #: cycle normally holds dozens of records; the ceiling only exists so that a
 #: pathologically long / never-closed cycle can still not grow the heap.
-#: Env-overridable for diagnostics; ``0`` means "retain only within a cycle,
-#: no extra ceiling" (the cycle itself is still bounded by its own length).
+#: Env-overridable for diagnostics.  **Retention is capped for EVERY value**:
+#: ``0`` means "retain zero records" (counters and logs still work), any
+#: positive value is the ceiling, and anything invalid or out of range falls
+#: back to the default — there is no "uncapped" setting at all.
 _DEFAULT_MAX_RETAINED = 10_000
+
+#: Absolute upper bound for a *configured* ceiling.  A fat-fingered
+#: environment value must never widen retention, so anything outside
+#: ``[0, _MAX_RETAINED_LIMIT]`` falls back to the safe default instead of
+#: being trusted.
+_MAX_RETAINED_LIMIT = 100_000
 
 
 def _max_retained_from_env() -> int:
+    """Resolve the retention ceiling from the environment, fail-safe.
+
+    The result is **always** a finite ceiling in
+    ``[0, _MAX_RETAINED_LIMIT]``:
+
+    * ``0`` retains **zero** records (counters, summaries and log lines are
+      unaffected — only the record objects are dropped);
+    * a positive value is the ceiling, clamped to ``_MAX_RETAINED_LIMIT``;
+    * a negative value is a misconfiguration and falls back to the default;
+    * unparseable input falls back to the default.
+
+    The parse never raises (pre-existing fail-open contract).
+    """
+    raw = os.environ.get("BYBIT_TELEMETRY_MAX_RETAINED_RECORDS")
+    if raw is None:
+        return _DEFAULT_MAX_RETAINED
     try:
-        value = int(os.environ.get(
-            "BYBIT_TELEMETRY_MAX_RETAINED_RECORDS", str(_DEFAULT_MAX_RETAINED)))
+        value = int(raw)
     except (TypeError, ValueError):
-        value = _DEFAULT_MAX_RETAINED
-    return max(0, value)
+        return _DEFAULT_MAX_RETAINED
+    if value <= 0:
+        # 0 = retain nothing; negative = invalid, but both are finite and
+        # both can only ever *reduce* retention, never widen it.
+        return 0 if value == 0 else _DEFAULT_MAX_RETAINED
+    return min(value, _MAX_RETAINED_LIMIT)
 
 
 class ApiTelemetry:
@@ -734,7 +761,10 @@ class ApiTelemetry:
             else:
                 self._cycle_failed += 1
             if self._cycle_active:
-                if self._max_retained and len(self._calls) >= self._max_retained:
+                # `_max_retained` is always a finite ceiling (0 = retain
+                # nothing), so this comparison alone bounds the buffer for
+                # EVERY possible value of the setting.
+                if len(self._calls) >= self._max_retained:
                     self._retained_dropped_cap += 1
                 else:
                     self._calls.append(record)
