@@ -1,0 +1,240 @@
+{
+  "meta": {
+    "issue": 362,
+    "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
+    "script_sha256": "68a8c527d356d0881db8d4bb65c60d85d47b37d2cb84f44677a4d41a42f7f312",
+    "impl": "current",
+    "impl_path": "app\\exchange\\api_telemetry.py",
+    "impl_sha256": "3e7413877686b73256c29fbdbaadb178f47abb53158c11b409f197c64f6b075c",
+    "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "hostname_note": "offline synthetic workload, no network",
+    "scenario": "no-cycle",
+    "log_mode": "format",
+    "tracemalloc_enabled": true,
+    "seed": 362,
+    "threads": 1,
+    "cycle_every_requests": null,
+    "checkpoints": [
+      10000,
+      100000
+    ],
+    "workload": {
+      "endpoints": [
+        "/v5/market/kline",
+        "/v5/market/tickers",
+        "/v5/market/instruments-info",
+        "/v5/market/funding/history",
+        "/v5/market/orderbook",
+        "/v5/order/create"
+      ],
+      "symbols": 16,
+      "intervals": [
+        "1m",
+        "5m",
+        "15m",
+        "1h",
+        "4h",
+        "1d"
+      ],
+      "result_mix": {
+        "OK": 0.945,
+        "RATE_LIMIT": 0.033,
+        "ERROR": 0.022
+      }
+    },
+    "git_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
+    "started_utc": "2026-12-21T11:16:51Z",
+    "total_wall_seconds": 31.415
+  },
+  "samples": [
+    {
+      "requests": 10000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 48,
+        "by_endpoint": 6,
+        "by_caller": 3,
+        "by_symbol": 16,
+        "by_interval": 6,
+        "by_service": 2,
+        "call_timestamps": 3238,
+        "cycle_symbols": 0
+      },
+      "lifetime_totals": {
+        "total": 10000,
+        "success": 9424,
+        "rate_limited": 306,
+        "errors": 270
+      },
+      "stream_anchor": {
+        "emitter": "a569ca66",
+        "api_call": 10000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 10000
+      },
+      "rss_bytes": 30285824,
+      "uss_bytes": 20975616,
+      "rss_delta_bytes": 3260416,
+      "uss_delta_bytes": 3182592,
+      "tracemalloc_current_bytes": 1288280,
+      "tracemalloc_peak_bytes": 1336877,
+      "wall_seconds_this_checkpoint": 2.964,
+      "us_per_request_this_checkpoint": 296.38
+    },
+    {
+      "requests": 100000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 48,
+        "by_endpoint": 6,
+        "by_caller": 3,
+        "by_symbol": 16,
+        "by_interval": 6,
+        "by_service": 2,
+        "call_timestamps": 3127,
+        "cycle_symbols": 0
+      },
+      "lifetime_totals": {
+        "total": 100000,
+        "success": 94346,
+        "rate_limited": 3055,
+        "errors": 2599
+      },
+      "stream_anchor": {
+        "emitter": "a569ca66",
+        "api_call": 100000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 100000
+      },
+      "rss_bytes": 31567872,
+      "uss_bytes": 22237184,
+      "rss_delta_bytes": 4542464,
+      "uss_delta_bytes": 4444160,
+      "tracemalloc_current_bytes": 1617720,
+      "tracemalloc_peak_bytes": 1647289,
+      "wall_seconds_this_checkpoint": 28.445,
+      "us_per_request_this_checkpoint": 316.05
+    }
+  ],
+  "rss_slope_bytes_per_request": 14.24,
+  "tracemalloc_slope_bytes_per_request": 3.66,
+  "per_request_us": {
+    "sample_count": 100000,
+    "reservoir_size": 20000,
+    "median": 298.6,
+    "p95": 314.1,
+    "mean_all_requests": 305.16
+  },
+  "retained_breakdown": {},
+  "allocation_hotspots": [
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py",
+      "line": 340,
+      "size_bytes": 480024,
+      "count": 20001,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py:340: size=469 KiB, count=20001, average=24 B"
+    },
+    {
+      "file": "<frozen importlib._bootstrap_external>",
+      "line": 781,
+      "size_bytes": 350261,
+      "count": 3268,
+      "detail": "<frozen importlib._bootstrap_external>:781: size=342 KiB, count=3268, average=107 B"
+    },
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py",
+      "line": 344,
+      "size_bytes": 172960,
+      "count": 1,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\analysis\\issue362\\repro_api_telemetry_memory_v1.py:344: size=169 KiB, count=1, average=169 KiB"
+    },
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
+      "line": 700,
+      "size_bytes": 75048,
+      "count": 3127,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:700: size=73.3 KiB, count=3127, average=24 B"
+    },
+    {
+      "file": "<frozen importlib._bootstrap>",
+      "line": 488,
+      "size_bytes": 72422,
+      "count": 726,
+      "detail": "<frozen importlib._bootstrap>:488: size=70.7 KiB, count=726, average=100 B"
+    },
+    {
+      "file": "D:\\Python\\Lib\\collections\\__init__.py",
+      "line": 512,
+      "size_bytes": 59558,
+      "count": 289,
+      "detail": "D:\\Python\\Lib\\collections\\__init__.py:512: size=58.2 KiB, count=289, average=206 B"
+    },
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
+      "line": 1056,
+      "size_bytes": 25984,
+      "count": 1,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:1056: size=25.4 KiB, count=1, average=25.4 KiB"
+    },
+    {
+      "file": "D:\\Python\\Lib\\collections\\__init__.py",
+      "line": 444,
+      "size_bytes": 22001,
+      "count": 240,
+      "detail": "D:\\Python\\Lib\\collections\\__init__.py:444: size=21.5 KiB, count=240, average=92 B"
+    },
+    {
+      "file": "<frozen abc>",
+      "line": 106,
+      "size_bytes": 15239,
+      "count": 56,
+      "detail": "<frozen abc>:106: size=14.9 KiB, count=56, average=272 B"
+    },
+    {
+      "file": "D:\\Python\\Lib\\enum.py",
+      "line": 569,
+      "size_bytes": 13720,
+      "count": 35,
+      "detail": "D:\\Python\\Lib\\enum.py:569: size=13.4 KiB, count=35, average=392 B"
+    },
+    {
+      "file": "D:\\Python\\Lib\\collections\\__init__.py",
+      "line": 490,
+      "size_bytes": 10976,
+      "count": 192,
+      "detail": "D:\\Python\\Lib\\collections\\__init__.py:490: size=10.7 KiB, count=192, average=57 B"
+    },
+    {
+      "file": "D:\\Python\\Lib\\enum.py",
+      "line": 506,
+      "size_bytes": 10080,
+      "count": 31,
+      "detail": "D:\\Python\\Lib\\enum.py:506: size=10080 B, count=31, average=325 B"
+    },
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
+      "line": 760,
+      "size_bytes": 7872,
+      "count": 49,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:760: size=7872 B, count=49, average=161 B"
+    },
+    {
+      "file": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py",
+      "line": 749,
+      "size_bytes": 7760,
+      "count": 39,
+      "detail": "D:\\py_pro\\trad_bot_issue362\\app\\exchange\\api_telemetry.py:749: size=7760 B, count=39, average=199 B"
+    },
+    {
+      "file": "D:\\Python\\Lib\\collections\\__init__.py",
+      "line": 451,
+      "size_bytes": 7168,
+      "count": 64,
+      "detail": "D:\\Python\\Lib\\collections\\__init__.py:451: size=7168 B, count=64, average=112 B"
+    }
+  ],
+  "errors": []
+}

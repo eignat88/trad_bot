@@ -1,0 +1,81 @@
+{
+  "impl": "baseline",
+  "impl_path": "analysis\\issue362\\baseline\\api_telemetry_pre_fix_v1.py",
+  "n_requests": 200000,
+  "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+  "containers": [
+    {
+      "container": "_calls",
+      "length": 200000,
+      "deep_bytes": 91426109,
+      "bytes_per_item": 457.1
+    },
+    {
+      "container": "_duplicate_counts",
+      "length": 8,
+      "deep_bytes": 2491,
+      "bytes_per_item": 311.4
+    },
+    {
+      "container": "_by_endpoint",
+      "length": 2,
+      "deep_bytes": 1496,
+      "bytes_per_item": 748.0
+    },
+    {
+      "container": "_by_caller",
+      "length": 1,
+      "deep_bytes": 1089,
+      "bytes_per_item": 1089.0
+    },
+    {
+      "container": "_by_symbol",
+      "length": 4,
+      "deep_bytes": 2340,
+      "bytes_per_item": 585.0
+    },
+    {
+      "container": "_by_interval",
+      "length": 4,
+      "deep_bytes": 2321,
+      "bytes_per_item": 580.2
+    },
+    {
+      "container": "_by_service",
+      "length": 1,
+      "deep_bytes": 1048,
+      "bytes_per_item": 1048.0
+    },
+    {
+      "container": "_call_timestamps",
+      "length": 6237,
+      "deep_bytes": 202768,
+      "bytes_per_item": 32.5
+    },
+    {
+      "container": "_cycle_symbols",
+      "length": 0,
+      "deep_bytes": 56,
+      "bytes_per_item": null
+    },
+    {
+      "container": "_stream_counts",
+      "length": 3,
+      "deep_bytes": 384,
+      "bytes_per_item": 128.0
+    }
+  ],
+  "total_retained_deep_bytes": 91640102,
+  "total_retained_deep_mib": 87.395,
+  "bytes_per_request": 458.2,
+  "scalars": {
+    "_lifetime_total": 200000,
+    "_lifetime_success": 190000,
+    "_lifetime_errors": 10000,
+    "_lifetime_rate_limited": 0,
+    "_stream_seq": 200000,
+    "_cycle_id": 0,
+    "_peak_rps": 8393
+  },
+  "memory_stats": null
+}
