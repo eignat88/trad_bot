@@ -1,15 +1,30 @@
 ﻿{
     "task":  "ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1",
     "issue":  "https://github.com/eignat88/trad_bot/issues/359",
-    "generated_at":  "2026-12-18T21:36:29.7867698+03:00",
+    "generated_at":  "2026-12-21T11:41:55.9078781+03:00",
     "branch":  "fix/me-entry-quality-terminal-state-v1",
     "commits":  {
                     "baseline_align":  "abf7e47",
                     "baseline_self_containment":  "c94af17",
-                    "repair":  "bb94155"
+                    "repair":  "bb94155",
+                    "report_set":  "b4ec6a7",
+                    "review_remediation":  "36cef1b"
                 },
     "deployed_baseline_commit":  "9e736a2",
     "protocol_fingerprint":  "9c918fd85c0587c8985865ddb3c92107975a2b559304b4c9a5c7dca235725357",
+    "implementation_revision":  "me-pqo-v1-admission-terminal-state-repair-v1",
+    "independent_review":  {
+                               "round1":  "INDEPENDENT_REVIEW_FAIL",
+                               "round2":  "INDEPENDENT_REVIEW_PASS",
+                               "findings_round1":  "0 BLOCKER, 2 MAJOR (D-1,D-6), 3 MINOR (D-2,D-3,D-4), 1 MINOR-doc (D-5), 6 NIT — all remediated",
+                               "findings_round2":  "0 BLOCKER, 0 MAJOR, 2 new NIT (NIT-7 documented, NIT-8 documented non-blocking)"
+                           },
+    "test_results":  {
+                         "baseline_true":  "18 failed / 215 passed (reproduction scope)",
+                         "final_repair_suite":  "23 passed",
+                         "final_experiment_scope":  "234 passed",
+                         "final_full_repo":  "86 failed / 9695 passed / 324 skipped / 58 errors (baseline: 105/9675/324/58; only delta passes in isolation)"
+                     },
     "report_artifacts":  [
                              "01_deployed_lineage_audit.md",
                              "02_root_cause_analysis.md",
@@ -23,9 +38,11 @@
                              "10_corrected_monitoring_sql.md",
                              "11_protocol_fingerprint_verification.md",
                              "12_deployment_plan.md",
-                             "13_rollback_plan.md"
+                             "13_rollback_plan.md",
+                             "14_independent_review.md",
+                             "15_final_readiness_status.md"
                          ],
-    "evidence_file_count":  53,
+    "evidence_file_count":  56,
     "evidence_files":  [
                            {
                                "path":  "evidence/audit_batch1.sql",
@@ -49,8 +66,8 @@
                            },
                            {
                                "path":  "evidence/lineage/lineage_byte_verification.txt",
-                               "bytes":  3119,
-                               "sha256":  "a24defee3fc57b3ab16b05d49f4ebf85083b521f42596e6a40c0183940983ca9"
+                               "bytes":  4889,
+                               "sha256":  "f90fb721850d84e6f357aafdb45226d6cfae9755595d64242b657f486ae38e3f"
                            },
                            {
                                "path":  "evidence/lineage/opt_trad_bot_stale_pkg/__init__.py",
@@ -268,6 +285,11 @@
                                "sha256":  "df37ce7df3f5f75dfe3a2146d41b6bf4d1c3b0e2bab8e1ce6fdd262ead2676c9"
                            },
                            {
+                               "path":  "evidence/phase09_experiment_suite_post_review_fix.txt",
+                               "bytes":  694,
+                               "sha256":  "b974c34380a02fc2a656128d9c2266f1dc43c9d8286ae12b0b005e97eebff8f2"
+                           },
+                           {
                                "path":  "evidence/phase09_full_suite_baseline_failed_list.txt",
                                "bytes":  11615,
                                "sha256":  "849b904d906bd2e8b93a2afbedfbd4d641ad09a23f14140210420bdb1a8b673b"
@@ -281,6 +303,16 @@
                                "path":  "evidence/phase09_full_suite_post_repair_failed_list.txt",
                                "bytes":  21229,
                                "sha256":  "c74dbec0868b0acd9197490fa21fc973d10c35838005857be7163f01a0d43957"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_post_review_fix.txt",
+                               "bytes":  1780138,
+                               "sha256":  "b6b5602dae887d5bb864b53781b7c5d78f4939ba50aefcac2f755127f8d9f67d"
+                           },
+                           {
+                               "path":  "evidence/phase09_full_suite_post_review_fix_failed_list.txt",
+                               "bytes":  9061,
+                               "sha256":  "205d0a9f0cde3f849746acb9841860062cd1c9ea35fe2666029a0798984cdd29"
                            },
                            {
                                "path":  "evidence/phase09_full_suite_true_baseline.txt",
