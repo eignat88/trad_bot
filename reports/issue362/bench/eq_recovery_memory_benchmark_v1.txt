@@ -1,0 +1,9 @@
+﻿FULL            rows= 18000 retained= 18000 raw_mib=5.996 peak_mib=10.520 extra_peak_mib=4.524 current_mib=10.512 seconds=0.243
+COMPACT         rows= 18000 retained=  1024 raw_mib=5.996 peak_mib=6.370 extra_peak_mib=0.373 current_mib=6.357 seconds=0.243
+EXTRA_PEAK_REDUCTION=91.75%
+
+FULL            rows=100000 retained=100000 raw_mib=33.217 peak_mib=57.750 extra_peak_mib=24.533 current_mib=57.743 seconds=1.473
+COMPACT         rows=100000 retained=  1024 raw_mib=33.217 peak_mib=33.591 extra_peak_mib=0.373 current_mib=33.578 seconds=1.349
+EXTRA_PEAK_REDUCTION=98.48%
+
+RECOVERY_BENCHMARK_COMPLETE

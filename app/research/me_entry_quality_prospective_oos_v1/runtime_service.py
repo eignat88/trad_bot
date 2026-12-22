@@ -411,8 +411,24 @@ class RuntimeService:
                 vid, self.market_feed, self.features, as_of=now,
                 protocol_fingerprint=self.fingerprint,
                 max_open=self.max_open, cooldown_hours=self.cooldown_hours)
+            compact_total = None
+
             if self.repository is not None:
-                rt.state = self.repository.load_variant_state(vid)
+                compact_loader = getattr(
+                    self.repository,
+                    "load_variant_state_compact",
+                    None,
+                )
+
+                if compact_loader is not None:
+                    rt.state, compact_total = compact_loader(
+                        vid,
+                        recent_limit=self.RECENT_DECISIONS_LIMIT,
+                        persisted_index=self._persisted_decisions,
+                    )
+                else:
+                    rt.state = self.repository.load_variant_state(vid)
+
             self.runtimes[vid] = rt
             state = rt.state
             # RC3 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
@@ -424,7 +440,10 @@ class RuntimeService:
             for rec in state.decisions:
                 self._persisted_decisions.add(
                     (vid, rec.source_event_key, rec.attempt_no))
-            self._evicted_decision_counts[vid] = 0
+            self._evicted_decision_counts[vid] = (
+                compact_total - len(state.decisions)
+                if compact_total is not None else 0
+            )
             self._compact_committed_decisions(rt)
 
             summary[vid] = {
