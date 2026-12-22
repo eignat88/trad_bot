@@ -283,6 +283,8 @@ def _accepts_now(fn: Any) -> bool:
 class RuntimeService:
     """Runnable research runtime: capture + admission + exits + persistence."""
 
+    RECENT_DECISIONS_LIMIT = 1024
+
     def __init__(self, *, adapter: UpstreamSourceAdapter,
                  market_feed: Any,
                  repository: Repository | None = None,
@@ -325,6 +327,7 @@ class RuntimeService:
             repository=repository, prospective_start=prospective_start,
             freeze_ts=freeze_ts, variant_ids=self.variant_ids)
         self._persisted_decisions: set[tuple[str, str, int]] = set()
+        self._evicted_decision_counts: dict[str, int] = {}
         self._last_attempt_at: dict[tuple[str, str], dt.datetime] = {}
         #: Exit-evaluation cursor per position: the close_ms of the newest
         #: 1m bar already walked through the STOP_FIRST ladder (Issue #359 —
@@ -420,6 +423,9 @@ class RuntimeService:
             for rec in state.decisions:
                 self._persisted_decisions.add(
                     (vid, rec.source_event_key, rec.attempt_no))
+            self._evicted_decision_counts[vid] = 0
+            self._compact_committed_decisions(rt)
+
             summary[vid] = {
                 "balance": state.balance,
                 "positions": len(state.positions),
@@ -1088,6 +1094,35 @@ class RuntimeService:
             if ident not in self._persisted_decisions:
                 self._persist_decision(rt, rec, now)
 
+        self._compact_committed_decisions(rt)
+
+    def _compact_committed_decisions(
+        self, rt: ProspectiveVariantRuntime
+    ) -> None:
+        # Without a durable repository, preserve the complete history.
+        if self.repository is None:
+            return
+
+        decisions = rt.state.decisions
+        excess = len(decisions) - self.RECENT_DECISIONS_LIMIT
+
+        if excess <= 0:
+            return
+
+        vid = rt.spec.variant_id
+
+        # Do not discard any unconfirmed decision.
+        for rec in decisions[:excess]:
+            ident = (vid, rec.source_event_key, rec.attempt_no)
+            if ident not in self._persisted_decisions:
+                return
+
+        del decisions[:excess]
+
+        self._evicted_decision_counts[vid] = (
+            self._evicted_decision_counts.get(vid, 0) + excess
+        )
+
     # -- one service cycle -----------------------------------------------
     def cycle(self, now: dt.datetime | None = None) -> dict[str, Any]:
         pinned = now is not None
@@ -1303,7 +1338,12 @@ class RuntimeService:
                     open_count / self.max_open if self.max_open else 0.0),
                 "capacity_limit": self.max_open,
                 "last_decision_at": last_decision,
-                "decisions": len(state.decisions),
+                "decisions": (
+                    len(state.decisions)
+                    + self._evicted_decision_counts.get(vid, 0)
+                ),
+                "retained_decisions": len(state.decisions),
+                "evicted_decisions": self._evicted_decision_counts.get(vid, 0),
                 "balance": state.balance,
                 "terminal_events": len(state.terminal),
             }
