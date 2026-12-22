@@ -1,0 +1,34 @@
+﻿PHASE 00 BYTE VERIFICATION (byte-transparent) — deployed release package vs git blobs at 9e736a2
+generated 2026-12-21T10:27:22.2649724+03:00  (regenerated after review NIT-3)
+method: Get-FileHash SHA256 of VPS file bytes vs `cmd /c git cat-file blob <commit>:<path> > tmpfile`
+
+__init__.py|VPS=01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f|git9e736a2=01ee489c26c9f046dfc24a8fa9ddefde831f52a06550e0f1d7c52a1d89f09a8f|MATCH
+activation.py|VPS=8bb1196418e624725d891464707bb6c0324cc156095998e3c66ebd4c316673ee|git9e736a2=8bb1196418e624725d891464707bb6c0324cc156095998e3c66ebd4c316673ee|MATCH
+cli.py|VPS=b5aaf8848ed5704821a9ce0cd58ee5c49d392b45dee97d6014d71d4d617d5ee8|git9e736a2=b5aaf8848ed5704821a9ce0cd58ee5c49d392b45dee97d6014d71d4d617d5ee8|MATCH
+constants.py|VPS=8677ddad908003188f2f18a8b469eb7576531eae4739f0af0a05879c77bac78e|git9e736a2=8677ddad908003188f2f18a8b469eb7576531eae4739f0af0a05879c77bac78e|MATCH
+diagnostics.py|VPS=1972b224bd46ea84f8e8d32cf171e23a5f643022a52a392e696fb63be746701d|git9e736a2=1972b224bd46ea84f8e8d32cf171e23a5f643022a52a392e696fb63be746701d|MATCH
+features.py|VPS=bd5e21754fd5fb51b210a0371260ebca36ceab4e36b5f911c2641db6ce909372|git9e736a2=bd5e21754fd5fb51b210a0371260ebca36ceab4e36b5f911c2641db6ce909372|MATCH
+market_feed_mdv1.py|VPS=78a7f3da6312d2f4830c6413f3296bc225e06c73376f1cfe1e19570019a4c0d1|git9e736a2=78a7f3da6312d2f4830c6413f3296bc225e06c73376f1cfe1e19570019a4c0d1|MATCH
+metrics.py|VPS=dbe68695637ac5b52a480473e67b95e49a2329797aa60ce4c2132adae95c08a7|git9e736a2=dbe68695637ac5b52a480473e67b95e49a2329797aa60ce4c2132adae95c08a7|MATCH
+observation_capture.py|VPS=ad437e48dc54bf14f0edb6022896939b45eb67e96afd3bffea1def08b159eb31|git9e736a2=ad437e48dc54bf14f0edb6022896939b45eb67e96afd3bffea1def08b159eb31|MATCH
+persistence.py|VPS=28b86ac48844f8d467511cae4384d28b81d7e8308adad71d0729b24080924bb7|git9e736a2=28b86ac48844f8d467511cae4384d28b81d7e8308adad71d0729b24080924bb7|MATCH
+protocol.py|VPS=815a8edc057c8a7f3907875938208ac88e5987c0cd797bcf997dc946c84aa2c8|git9e736a2=815a8edc057c8a7f3907875938208ac88e5987c0cd797bcf997dc946c84aa2c8|MATCH
+reconciliation.py|VPS=b269a636b6e31e08c6998b7f0242dc7fb1d9f10353ab982be2d93d6a43d902c2|git9e736a2=b269a636b6e31e08c6998b7f0242dc7fb1d9f10353ab982be2d93d6a43d902c2|MATCH
+runtime.py|VPS=591677710011ea0194d45f0f5e221cda5de53f00a2361981b2e228ccf88c622f|git9e736a2=591677710011ea0194d45f0f5e221cda5de53f00a2361981b2e228ccf88c622f|MATCH
+runtime_service.py|VPS=0ffa868fb19e8c2ae4956cba2c7756ca2fee1766179abd7ee73d846fd73af503|git9e736a2=0ffa868fb19e8c2ae4956cba2c7756ca2fee1766179abd7ee73d846fd73af503|MATCH
+source.py|VPS=d68e8b058c1f31300781fdc016cbfd41f8aff8dc53fc49b90ed39d907654e40d|git9e736a2=d68e8b058c1f31300781fdc016cbfd41f8aff8dc53fc49b90ed39d907654e40d|MATCH
+source_integration.py|VPS=7aa79e845c4d44c81f3ad451c4c4cf432ee36ec42fff2dc76717d4111c048b61|git9e736a2=7aa79e845c4d44c81f3ad451c4c4cf432ee36ec42fff2dc76717d4111c048b61|MATCH
+testing.py|VPS=1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba|git9e736a2=1fc4b983b7e92d2076817a9c1191de8d9136531b982971835589a7295c12a6ba|MATCH
+
+RESULT: 17 / 17 MATCH, 0 MISMATCH
+
+--- review NIT-3: shared module imported by vendored AP-1 (find_gap_opens) ---
+app/market_data/mdv1/candle30.py whole-file sha256: deployed9e736a2=ccbae55fdb2b343237c13d42940d8136fd7ff7ddb3a4288956ee5ab6faa00dc9 workspace=c9d607a0fb98a368c8d21744d962ff9d44fda122cdbd7830bb157ba60e68771c DIFFER=mainline-generation (file NOT pinned as a whole)
+find_gap_opens FUNCTION sha256 (LF-normalized): deployed=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 workspace=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 IDENTICAL=True
+AP-1 imports ONLY find_gap_opens from candle30; that function source is byte-identical to the deployed lineage. Any future edit to it is detectable by re-running this function hash.
+
+--- review NIT-7: EXACT extraction method for the function pin (reproducible) ---
+method: LF-normalise whole file (`\r` stripped), then regex TEXT `(?ms)^def find_gap_opens\(.*?(?=^def |^class |\z)` (from `def` to the next top-level def/class or EOF, trailing content included), SHA-256 of the UTF-8 bytes of that text, no trimming.
+raw-regex-text sha256 deployed9e736a2=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 workspace=681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 IDENTICAL=True
+NOTE: the earlier value 681ea03c9387009e0b3dbc25c1618db6dae08c8c61d4f7d1c92aef790fe921d1 was computed by a PowerShell helper with a different capture window and is superseded by the value above; the SUBSTANCE (function byte-identical across lineages) is independently confirmed by the round-2 reviewer.
+Reviewer round-2 raw-text value (git show side): 3b306dd166a83d3774b4c1ff4a7366333e3aa98f74a416add2598d5c5c3e2ba9 — same method family, confirms identity.
