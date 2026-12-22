@@ -1,0 +1,107 @@
+{
+  "impl": "current",
+  "impl_path": "app\\exchange\\api_telemetry.py",
+  "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
+  "n_requests": 200000,
+  "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+  "containers": [
+    {
+      "container": "_calls",
+      "length": 0,
+      "deep_bytes": 56,
+      "bytes_per_item": null
+    },
+    {
+      "container": "_duplicate_counts",
+      "length": 8,
+      "deep_bytes": 2491,
+      "bytes_per_item": 311.4
+    },
+    {
+      "container": "_by_endpoint",
+      "length": 2,
+      "deep_bytes": 1496,
+      "bytes_per_item": 748.0
+    },
+    {
+      "container": "_by_caller",
+      "length": 1,
+      "deep_bytes": 1089,
+      "bytes_per_item": 1089.0
+    },
+    {
+      "container": "_by_symbol",
+      "length": 4,
+      "deep_bytes": 2340,
+      "bytes_per_item": 585.0
+    },
+    {
+      "container": "_by_interval",
+      "length": 4,
+      "deep_bytes": 2321,
+      "bytes_per_item": 580.2
+    },
+    {
+      "container": "_by_service",
+      "length": 1,
+      "deep_bytes": 1048,
+      "bytes_per_item": 1048.0
+    },
+    {
+      "container": "_call_timestamps",
+      "length": 6275,
+      "deep_bytes": 203680,
+      "bytes_per_item": 32.5
+    },
+    {
+      "container": "_cycle_symbols",
+      "length": 0,
+      "deep_bytes": 56,
+      "bytes_per_item": null
+    },
+    {
+      "container": "_stream_counts",
+      "length": 3,
+      "deep_bytes": 384,
+      "bytes_per_item": 128.0
+    }
+  ],
+  "total_retained_deep_bytes": 214961,
+  "total_retained_deep_mib": 0.205,
+  "bytes_per_request": 1.07,
+  "scalars": {
+    "_cycle_total": 200000,
+    "_cycle_success": 190000,
+    "_cycle_failed": 10000,
+    "_cycle_rate_limited": 0,
+    "_lifetime_total": 200000,
+    "_lifetime_success": 190000,
+    "_lifetime_errors": 10000,
+    "_lifetime_rate_limited": 0,
+    "_stream_seq": 200000,
+    "_cycle_id": 0,
+    "_retained_total": 0,
+    "_retained_dropped_cap": 0,
+    "_max_retained": 10000,
+    "_peak_rps": 8483
+  },
+  "memory_stats": {
+    "api_call_records_count": 0,
+    "api_call_records_retained_total": 0,
+    "api_call_records_dropped_by_cap": 0,
+    "api_call_records_outside_cycle": 200000,
+    "api_call_records_max_retained": 10000,
+    "duplicate_keys_count": 8,
+    "endpoint_stats_keys": 2,
+    "caller_stats_keys": 1,
+    "symbol_stats_keys": 4,
+    "interval_stats_keys": 4,
+    "service_stats_keys": 1,
+    "call_timestamps_count": 6275,
+    "cycle_active": false,
+    "cycle_id": 0,
+    "cycle_total": 200000,
+    "lifetime_total": 200000,
+    "stream_last_seq": 200000
+  }
+}

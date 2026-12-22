@@ -1,0 +1,15 @@
+{
+  "artifact": "analysis/issue362/baseline/api_telemetry_pre_fix_v1.py",
+  "purpose": "Exact pre-fix copy of app/exchange/api_telemetry.py pinned for BEFORE/AFTER issue-362 benchmark comparison.",
+  "captured_from_branch": "issue-362/memory-oom-investigation-v1",
+  "captured_from_commit": "32746839c959fcc3d9d213d83701c20b5ac0de09",
+  "captured_utc": "2026-12-21T00:00:00Z (session capture, see git log for authoritative date)",
+  "sha256_working_tree_bytes": "bc2d067d1b83ea8876eb3bee4787088ae13fa98b723eadd2ac1f85232ed208bf",
+  "sha256_git_blob_lf_normalized": "04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7",
+  "production_parity": {
+    "trad_bot_me_inverse_short_v3_release/app/exchange/api_telemetry.py": "04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7 (MATCH)",
+    "trad_bot_me_inverse_short_oos2_v2_release/app/exchange/api_telemetry.py": "04dc22556377293df9485eaa7b19418d29da89d9a8e0a548f29a9e743e6e76c7 (MATCH)",
+    "trad_bot_pqo_exit_path_release_v3/app/exchange/api_telemetry.py": "4d8917d6847e3bf509defab1960ff3d82980b047322fed4009bdb58d9d0f5fdb (DIFFERENT - older revision, resolved to git commit ad735302)"
+  },
+  "note": "Windows checkout stores CRLF; git blob content is LF. Both hashes are recorded so the parity claim is reproducible on either side."
+}

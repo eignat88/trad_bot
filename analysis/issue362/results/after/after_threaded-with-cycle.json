@@ -1,0 +1,222 @@
+{
+  "status": "OK",
+  "meta": {
+    "issue": 362,
+    "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
+    "script_sha256": "17fb4d5bc831fe94c99d3c004cb328c6d1278b5efd69c372ef8f826672bc2365",
+    "impl": "current",
+    "impl_path": "app\\exchange\\api_telemetry.py",
+    "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
+    "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "platform": "Windows-10-10.0.19045-SP0",
+    "hostname_note": "offline synthetic workload, no network",
+    "scenario": "threaded-with-cycle",
+    "log_mode": "format",
+    "tracemalloc_enabled": false,
+    "seed": 362,
+    "threads": 8,
+    "cycle_every_requests": 50,
+    "checkpoints": [
+      10000,
+      100000,
+      500000,
+      1000000
+    ],
+    "workload": {
+      "endpoints": [
+        "/v5/market/kline",
+        "/v5/market/tickers",
+        "/v5/market/instruments-info",
+        "/v5/market/funding/history",
+        "/v5/market/orderbook",
+        "/v5/order/create"
+      ],
+      "symbols": 16,
+      "intervals": [
+        "1m",
+        "5m",
+        "15m",
+        "1h",
+        "4h",
+        "1d"
+      ],
+      "result_mix": {
+        "OK": 0.945,
+        "RATE_LIMIT": 0.033,
+        "ERROR": 0.022
+      }
+    },
+    "git_commit": "629af8e96a49acdef1e28f0d6a46cad57a71aad0",
+    "started_utc": "2026-12-22T08:20:28Z",
+    "total_wall_seconds": 75.284
+  },
+  "samples": [
+    {
+      "requests": 10000,
+      "processed_requests": 10000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 6,
+        "by_endpoint": 3,
+        "by_caller": 3,
+        "by_symbol": 2,
+        "by_interval": 3,
+        "by_service": 2,
+        "call_timestamps": 50,
+        "cycle_symbols": 16
+      },
+      "lifetime_totals": {
+        "total": 10000,
+        "success": 9424,
+        "rate_limited": 306,
+        "errors": 270
+      },
+      "stream_anchor": {
+        "emitter": "a55f23db",
+        "api_call": 10000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 10000
+      },
+      "rss_bytes": 26869760,
+      "uss_bytes": 17809408,
+      "rss_delta_bytes": 655360,
+      "uss_delta_bytes": 610304,
+      "tracemalloc_current_bytes": null,
+      "tracemalloc_peak_bytes": null,
+      "wall_seconds_this_checkpoint": 0.751,
+      "us_per_request_this_checkpoint": 75.11
+    },
+    {
+      "requests": 100000,
+      "processed_requests": 100000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 6,
+        "by_endpoint": 3,
+        "by_caller": 3,
+        "by_symbol": 2,
+        "by_interval": 3,
+        "by_service": 2,
+        "call_timestamps": 50,
+        "cycle_symbols": 16
+      },
+      "lifetime_totals": {
+        "total": 100000,
+        "success": 94346,
+        "rate_limited": 3055,
+        "errors": 2599
+      },
+      "stream_anchor": {
+        "emitter": "a55f23db",
+        "api_call": 100000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 100000
+      },
+      "rss_bytes": 31203328,
+      "uss_bytes": 22097920,
+      "rss_delta_bytes": 4988928,
+      "uss_delta_bytes": 4898816,
+      "tracemalloc_current_bytes": null,
+      "tracemalloc_peak_bytes": null,
+      "wall_seconds_this_checkpoint": 6.706,
+      "us_per_request_this_checkpoint": 74.51
+    },
+    {
+      "requests": 500000,
+      "processed_requests": 500000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 6,
+        "by_endpoint": 3,
+        "by_caller": 3,
+        "by_symbol": 2,
+        "by_interval": 3,
+        "by_service": 2,
+        "call_timestamps": 50,
+        "cycle_symbols": 16
+      },
+      "lifetime_totals": {
+        "total": 500000,
+        "success": 471803,
+        "rate_limited": 15258,
+        "errors": 12939
+      },
+      "stream_anchor": {
+        "emitter": "a55f23db",
+        "api_call": 500000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 500000
+      },
+      "rss_bytes": 47607808,
+      "uss_bytes": 38658048,
+      "rss_delta_bytes": 21393408,
+      "uss_delta_bytes": 21458944,
+      "tracemalloc_current_bytes": null,
+      "tracemalloc_peak_bytes": null,
+      "wall_seconds_this_checkpoint": 30.079,
+      "us_per_request_this_checkpoint": 75.2
+    },
+    {
+      "requests": 1000000,
+      "processed_requests": 1000000,
+      "containers": {
+        "calls": 0,
+        "duplicate_counts": 6,
+        "by_endpoint": 3,
+        "by_caller": 3,
+        "by_symbol": 2,
+        "by_interval": 3,
+        "by_service": 2,
+        "call_timestamps": 50,
+        "cycle_symbols": 16
+      },
+      "lifetime_totals": {
+        "total": 1000000,
+        "success": 943604,
+        "rate_limited": 30515,
+        "errors": 25881
+      },
+      "stream_anchor": {
+        "emitter": "a55f23db",
+        "api_call": 1000000,
+        "api_skip": 0,
+        "queue": 0,
+        "last_seq": 1000000
+      },
+      "rss_bytes": 53944320,
+      "uss_bytes": 44994560,
+      "rss_delta_bytes": 27729920,
+      "uss_delta_bytes": 27795456,
+      "tracemalloc_current_bytes": null,
+      "tracemalloc_peak_bytes": null,
+      "wall_seconds_this_checkpoint": 37.718,
+      "us_per_request_this_checkpoint": 75.44
+    }
+  ],
+  "rss_slope_bytes_per_request": 27.59,
+  "tracemalloc_slope_bytes_per_request": null,
+  "per_request_us": {
+    "sample_count": 0,
+    "reservoir_size": 0,
+    "median": null,
+    "p95": null,
+    "mean_all_requests": null
+  },
+  "retained_breakdown": {
+    "calls_len_at_drop": 0,
+    "rss_before_drop_bytes": 54140928,
+    "rss_after_drop_bytes": 54140928,
+    "rss_freed_by_dropping_calls_bytes": 0,
+    "uss_before_drop_bytes": 44994560,
+    "uss_after_drop_bytes": 44994560,
+    "uss_freed_by_dropping_calls_bytes": 0
+  },
+  "allocation_hotspots": [],
+  "errors": [],
+  "injected_faults": [],
+  "synthetic_cycle_errors": 0,
+  "processed_requests_total": 1000000
+}
