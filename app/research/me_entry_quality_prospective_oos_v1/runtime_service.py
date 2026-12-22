@@ -314,7 +314,11 @@ class RuntimeService:
 
         self.capture = SourceCaptureStore(prospective_start=prospective_start)
         self.features = FeatureEngine(self.candle_source)
-        self.observation_capture = ObservationCapture(self.fingerprint)
+        self.observation_capture = ObservationCapture(
+            self.fingerprint,
+            max_rows=1024,
+            max_failures=128,
+        )
         self.runtimes: dict[str, ProspectiveVariantRuntime] = {}
         self.pipeline = SourcePipeline(
             adapter=adapter, store=self.capture, runtimes=self.runtimes,
@@ -1166,8 +1170,13 @@ class RuntimeService:
     def run(self, *, interval_seconds: float = 1.0,
             max_cycles: int | None = None) -> list[dict[str, Any]]:
         """Service loop.  ``max_cycles=1`` is the ``--once`` mode."""
+        if max_cycles is None:
+            while True:
+                self.cycle()
+                time.sleep(interval_seconds)
+
         reports: list[dict[str, Any]] = []
-        while max_cycles is None or len(reports) < max_cycles:
+        while len(reports) < max_cycles:
             reports.append(self.cycle())
             if max_cycles is not None and len(reports) >= max_cycles:
                 break
@@ -1340,6 +1349,7 @@ class RuntimeService:
             },
             "disk": {
                 "observation_retention": retention,
+                "estimated_bytes_scope": "in_memory",
                 "estimated_bytes": retention["estimated_bytes"],
                 "max_bytes": OBSERVATION_MAX_BYTES,
                 "within_bound": retention["within_bound"],
