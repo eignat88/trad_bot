@@ -467,3 +467,120 @@ Deployment itself is explicitly **out of scope** for this gate.
 * Deployment of any contour requires a **separate operator GO** under
   `07_deployment_rollback_plan_v1.md`; Entry Quality requires a further
   separate GO under `b5_entry_quality_version_compat_v1.md`.
+
+---
+
+## 11. Addendum — Codex review finding on PR #368 (post-review)
+
+After this gate passed and PR #368 was opened, an automated **Codex code
+review** posted a P2 finding against the *benchmark harness* (not against the
+production fix):
+
+> `analysis/issue362/repro_api_telemetry_memory_v1.py:334` — "If a recording
+> call raises in either threaded scenario, the exception terminates only that
+> worker; `join()` does not propagate it, and the benchmark still advances
+> `idx` to the checkpoint, leaves `errors` empty, and exits successfully. This
+> can make a broken telemetry implementation appear to have excellent memory
+> behavior simply because it stopped processing requests."
+
+### 11.1 Reproduced against the pre-fix harness
+
+Extracting the harness as it stood at `HEAD` and replacing `_record` with a
+function that raises produced **exactly** the reported symptom:
+
+```
+OLD HARNESS: run() RETURNED NORMALLY -> CLI would exit 0
+  has status key : False
+  errors         : []
+  claimed reqs   : [24, 48]
+  lifetime total : 0
+  -> claimed 48 requests, only 0 actually recorded
+```
+
+with eight `Exception in thread Thread-N (<lambda>)` tracebacks at
+`lambda s=sl: [worker(i) for i in s]` — i.e. workers dying while the parent
+reported success. The finding was valid.
+
+### 11.2 Remediation (harness only — no production change)
+
+`analysis/issue362/repro_api_telemetry_memory_v1.py`:
+
+1. **Worker exceptions reach the main process.** Each worker body is wrapped;
+   `SyntheticWorkerFault` and any other `BaseException` are recorded
+   thread-safely and the thread stops instead of dying silently.
+2. **Any unexpected error ends the run with a non-zero exit code.**
+   `main()` returns `2` for a failed integrity check and `1` for any other
+   exception, and always writes a `{"status": "FAILED", "fatal": [...]}` marker
+   so no reader can mistake it for a good run. Successful runs now carry
+   `"status": "OK"`.
+3. **The actually processed request count is verified at every checkpoint.**
+   Per-thread counters are summed and passed to the new module-level gate
+   `check_checkpoint_integrity(cp, processed, errors, injected)`, which fails
+   closed on `processed != cp` ("silent request loss"). Each sample also
+   records `processed_requests`.
+4. **Injected faults are never mixed with real telemetry errors.** Three
+   distinct types now exist — `SyntheticCycleError` (the scenario's own
+   intended mid-cycle failure), `SyntheticWorkerFault` (`--fault-inject
+   synthetic`) and a plain `RuntimeError` (`--fault-inject record`, standing in
+   for a genuine telemetry failure) — reported in `synthetic_cycle_errors`,
+   `injected_faults` and `errors` respectively. The scenario's
+   `except RuntimeError: pass` was narrowed to `except SyntheticCycleError`,
+   so a real telemetry `RuntimeError` can no longer be reclassified as the
+   intended fault.
+
+Ruff delta on the harness versus `HEAD`: **0** (same 7 pre-existing findings).
+
+### 11.3 Regression tests with fault injection
+
+New file `tests/test_issue362_benchmark_fault_injection_v1.py` — **15 passed**
+(4.2 s): all three branches of `check_checkpoint_integrity`, threaded and
+sequential worker death, per-checkpoint reconciliation, synthetic-vs-real
+error separation, and the CLI exit-code contract (0 clean / non-zero on a dead
+worker / non-zero on an unexpected error).
+
+Combined targeted adjacency including the new suite: **258 passed, 1 skipped**
+(37.5 s).
+
+### 11.4 Affected scenarios re-run BEFORE/AFTER
+
+The two threaded scenarios were re-run on the fixed harness for **both**
+implementations (`impl_sha256` unchanged):
+
+| File | impl | slope B/req | processed at every checkpoint | errors / injected |
+|---|---|---:|---|---|
+| `after_threaded-no-cycle` | current | **26.72** (was 26.32) | 10 k / 100 k / 500 k / 1 M ✓ | empty |
+| `after_threaded-with-cycle` | current | **27.59** (was 27.65) | ✓ | empty |
+| `baseline_ref_threaded-no-cycle` | baseline | **435.59** (was 435.46) | ✓ | empty |
+| `baseline_ref_threaded-with-cycle` | baseline | **27.95** (was 26.56) | ✓ | empty |
+
+All four carry `status: OK` and the current `script_sha256`. `04` was
+re-rendered from a refreshed `SUMMARY_after_current.json`
+(`refresh_summary_runs_v1.py` rewrites only the four affected entries):
+**every threshold still PASS**, worst AFTER scenario slope **27.59 ≤ 64**.
+The pre-fix impl still leaks (435.59 B/req, 1 M retained records), so the
+root-cause reproduction is intact.
+
+### 11.5 Sequential results reconciled instead of re-run
+
+Per the review instruction the 6.1 M-call stress runs were **not** repeated.
+Instead every already-recorded result was reconciled against the counters of
+actually processed requests: across all 14 sequential/threaded evidence files
+(`after_*`, `baseline_ref_*`, `stress_current_*`) every sample satisfies
+`lifetime_totals.total == requests`, with **zero mismatches** — so no prior
+number was produced by a run that had silently stopped processing.
+
+### 11.6 Production file untouched
+
+`app/exchange/api_telemetry.py` was **not modified** in this round (no
+separate defect was found in it). Verified SHA256 of the Linux (LF) artifact:
+
+```
+6165c31007cd42df72f53f176d4a62622c8595c07a87cf98cd4631b3774c1a14   (UNCHANGED)
+```
+
+### 11.7 Scope note on §10
+
+§10 records the red lines of the *review* round. The subsequent push of this
+branch and the opening of PR #368 were performed later under an **explicit
+operator instruction**, still without force, without merge, without
+Production deployment and without closing #362.

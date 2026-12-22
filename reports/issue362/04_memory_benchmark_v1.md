@@ -96,9 +96,9 @@ seed 362, fixed 4 096-entry template pool, `--log-mode format`
 | `exception-cycle` | BEFORE `bc2d067d1b83` | 50 | 25.72 | 17.01 | 0.32 | 64.83 |
 | `exception-cycle` | AFTER `c10af3593ed7` | 50 | 25.69 | 16.98 | 0.23 | 66.53 |
 | `threaded-no-cycle` | BEFORE `bc2d067d1b83` | 1000000 | 440.34 | 433.18 | 434.72 | 199.74 |
-| `threaded-no-cycle` | AFTER `c10af3593ed7` | 0 | 51.00 | 42.47 | 26.32 | 205.05 |
+| `threaded-no-cycle` | AFTER `c10af3593ed7` | 0 | 51.56 | 42.96 | 26.72 | 207.901 |
 | `threaded-with-cycle` | BEFORE `bc2d067d1b83` | 50 | 50.78 | 42.22 | 27.10 | 73.27 |
-| `threaded-with-cycle` | AFTER `c10af3593ed7` | 0 | 51.09 | 42.57 | 27.65 | 73.38 |
+| `threaded-with-cycle` | AFTER `c10af3593ed7` | 0 | 51.45 | 42.91 | 27.59 | 75.284 |
 
 **Notes.**
 
@@ -132,13 +132,13 @@ was *live objects* rather than allocator-held free pages.
 | AFTER (`c10af3593ed7`) | `no-cycle` | 0 | 27.01 | 27.01 | 0.00 |
 | AFTER (`c10af3593ed7`) | `with-cycle` | 0 | 25.84 | 25.84 | 0.00 |
 | AFTER (`c10af3593ed7`) | `exception-cycle` | 50 | 25.69 | 25.69 | 0.00 |
-| AFTER (`c10af3593ed7`) | `threaded-no-cycle` | 0 | 51.21 | 51.21 | 0.00 |
-| AFTER (`c10af3593ed7`) | `threaded-with-cycle` | 0 | 51.31 | 51.31 | 0.00 |
+| AFTER (`c10af3593ed7`) | `threaded-no-cycle` | 0 | 51.68 | 51.68 | 0.00 |
+| AFTER (`c10af3593ed7`) | `threaded-with-cycle` | 0 | 51.63 | 51.63 | 0.00 |
 | BEFORE (`bc2d067d1b83`) | `no-cycle` | 1000000 | 419.67 | 45.99 | 373.68 |
 | BEFORE (`bc2d067d1b83`) | `with-cycle` | 50 | 25.59 | 25.59 | 0.00 |
 | BEFORE (`bc2d067d1b83`) | `exception-cycle` | 50 | 25.62 | 25.62 | 0.00 |
-| BEFORE (`bc2d067d1b83`) | `threaded-no-cycle` | 1000000 | 441.94 | 69.28 | 372.66 |
-| BEFORE (`bc2d067d1b83`) | `threaded-with-cycle` | 50 | 49.98 | 49.98 | 0.00 |
+| BEFORE (`bc2d067d1b83`) | `threaded-no-cycle` | 1000000 | 442.04 | 69.41 | 372.63 |
+| BEFORE (`bc2d067d1b83`) | `threaded-with-cycle` | 50 | 51.87 | 51.87 | 0.00 |
 
 Interpretation: before the fix, dropping the record list alone
 releases ≈ 373 MiB of the ≈ 392 MiB growth — i.e. the growth is *live
@@ -211,7 +211,7 @@ no cycle, id-memoised deep-size walk.
 | Check | Threshold | Measured | Result |
 |---|---|---|---|
 | BEFORE no-cycle slope in [200, 2000] B/req | [200.0, 2000.0] | 410.88 | **PASS** |
-| AFTER all 5 scenario slopes ≤ limit | ≤ 64.0 | 27.65 (threaded-with-cycle) | **PASS** |
+| AFTER all 5 scenario slopes ≤ limit | ≤ 64.0 | 27.59 (threaded-with-cycle) | **PASS** |
 | AFTER no-cycle retained records ≤ limit | ≤ 64 | 0 | **PASS** |
 | AFTER growth reduction vs BEFORE | ≥ 95 % | 99.85 % | **PASS** |
 | AFTER `with-cycle` retained records ≤ limit | ≤ 64 | 0 | **PASS** |

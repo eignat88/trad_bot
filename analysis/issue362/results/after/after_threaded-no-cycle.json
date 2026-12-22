@@ -1,8 +1,9 @@
 {
+  "status": "OK",
   "meta": {
     "issue": 362,
     "script": "analysis\\issue362\\repro_api_telemetry_memory_v1.py",
-    "script_sha256": "b54aa1e1c5f0ec9ba643f159ddfef69cb2600f055f81b811a7971d91984513cb",
+    "script_sha256": "17fb4d5bc831fe94c99d3c004cb328c6d1278b5efd69c372ef8f826672bc2365",
     "impl": "current",
     "impl_path": "app\\exchange\\api_telemetry.py",
     "impl_sha256": "c10af3593ed74d0b1e82168a5e791a642fa91622ce6318dc570ebf41b5ac9f8c",
@@ -45,13 +46,14 @@
         "ERROR": 0.022
       }
     },
-    "git_commit": "e6850a3c4d7ddf0c36fb67e42dc3bd244e41ce22",
-    "started_utc": "2026-12-21T15:19:33Z",
-    "total_wall_seconds": 204.819
+    "git_commit": "629af8e96a49acdef1e28f0d6a46cad57a71aad0",
+    "started_utc": "2026-12-22T08:19:02Z",
+    "total_wall_seconds": 207.901
   },
   "samples": [
     {
       "requests": 10000,
+      "processed_requests": 10000,
       "containers": {
         "calls": 0,
         "duplicate_counts": 48,
@@ -60,7 +62,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 5031,
+        "call_timestamps": 5147,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -70,23 +72,24 @@
         "errors": 270
       },
       "stream_anchor": {
-        "emitter": "0342a2e1",
+        "emitter": "95ebbe6c",
         "api_call": 10000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 10000
       },
-      "rss_bytes": 27828224,
-      "uss_bytes": 18681856,
-      "rss_delta_bytes": 1806336,
-      "uss_delta_bytes": 1753088,
+      "rss_bytes": 27901952,
+      "uss_bytes": 18776064,
+      "rss_delta_bytes": 1794048,
+      "uss_delta_bytes": 1716224,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 1.658,
-      "us_per_request_this_checkpoint": 165.8
+      "wall_seconds_this_checkpoint": 1.597,
+      "us_per_request_this_checkpoint": 159.66
     },
     {
       "requests": 100000,
+      "processed_requests": 100000,
       "containers": {
         "calls": 0,
         "duplicate_counts": 48,
@@ -95,7 +98,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 4964,
+        "call_timestamps": 5050,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -105,23 +108,24 @@
         "errors": 2599
       },
       "stream_anchor": {
-        "emitter": "0342a2e1",
+        "emitter": "95ebbe6c",
         "api_call": 100000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 100000
       },
-      "rss_bytes": 31944704,
-      "uss_bytes": 22847488,
-      "rss_delta_bytes": 5922816,
-      "uss_delta_bytes": 5918720,
+      "rss_bytes": 32112640,
+      "uss_bytes": 22974464,
+      "rss_delta_bytes": 6004736,
+      "uss_delta_bytes": 5914624,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 18.019,
-      "us_per_request_this_checkpoint": 200.21
+      "wall_seconds_this_checkpoint": 17.902,
+      "us_per_request_this_checkpoint": 198.91
     },
     {
       "requests": 500000,
+      "processed_requests": 500000,
       "containers": {
         "calls": 0,
         "duplicate_counts": 48,
@@ -130,7 +134,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 4897,
+        "call_timestamps": 4609,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -140,23 +144,24 @@
         "errors": 12939
       },
       "stream_anchor": {
-        "emitter": "0342a2e1",
+        "emitter": "95ebbe6c",
         "api_call": 500000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 500000
       },
-      "rss_bytes": 48648192,
-      "uss_bytes": 39677952,
-      "rss_delta_bytes": 22626304,
-      "uss_delta_bytes": 22749184,
+      "rss_bytes": 48414720,
+      "uss_bytes": 39395328,
+      "rss_delta_bytes": 22306816,
+      "uss_delta_bytes": 22335488,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 81.857,
-      "us_per_request_this_checkpoint": 204.64
+      "wall_seconds_this_checkpoint": 82.507,
+      "us_per_request_this_checkpoint": 206.27
     },
     {
       "requests": 1000000,
+      "processed_requests": 1000000,
       "containers": {
         "calls": 0,
         "duplicate_counts": 48,
@@ -165,7 +170,7 @@
         "by_symbol": 16,
         "by_interval": 6,
         "by_service": 2,
-        "call_timestamps": 4889,
+        "call_timestamps": 4744,
         "cycle_symbols": 0
       },
       "lifetime_totals": {
@@ -175,23 +180,23 @@
         "errors": 25881
       },
       "stream_anchor": {
-        "emitter": "0342a2e1",
+        "emitter": "95ebbe6c",
         "api_call": 1000000,
         "api_skip": 0,
         "queue": 0,
         "last_seq": 1000000
       },
-      "rss_bytes": 53481472,
-      "uss_bytes": 44535808,
-      "rss_delta_bytes": 27459584,
-      "uss_delta_bytes": 27607040,
+      "rss_bytes": 54063104,
+      "uss_bytes": 45047808,
+      "rss_delta_bytes": 27955200,
+      "uss_delta_bytes": 27987968,
       "tracemalloc_current_bytes": null,
       "tracemalloc_peak_bytes": null,
-      "wall_seconds_this_checkpoint": 103.253,
-      "us_per_request_this_checkpoint": 206.51
+      "wall_seconds_this_checkpoint": 105.862,
+      "us_per_request_this_checkpoint": 211.72
     }
   ],
-  "rss_slope_bytes_per_request": 26.32,
+  "rss_slope_bytes_per_request": 26.72,
   "tracemalloc_slope_bytes_per_request": null,
   "per_request_us": {
     "sample_count": 0,
@@ -202,13 +207,16 @@
   },
   "retained_breakdown": {
     "calls_len_at_drop": 0,
-    "rss_before_drop_bytes": 53702656,
-    "rss_after_drop_bytes": 53702656,
+    "rss_before_drop_bytes": 54194176,
+    "rss_after_drop_bytes": 54194176,
     "rss_freed_by_dropping_calls_bytes": 0,
-    "uss_before_drop_bytes": 44535808,
-    "uss_after_drop_bytes": 44535808,
+    "uss_before_drop_bytes": 45047808,
+    "uss_after_drop_bytes": 45047808,
     "uss_freed_by_dropping_calls_bytes": 0
   },
   "allocation_hotspots": [],
-  "errors": []
+  "errors": [],
+  "injected_faults": [],
+  "synthetic_cycle_errors": 0,
+  "processed_requests_total": 1000000
 }

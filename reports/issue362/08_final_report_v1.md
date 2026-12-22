@@ -171,6 +171,8 @@ New test module: `tests/test_issue362_api_telemetry_bounded_memory_v1.py`
 | Exact `CycleSummary` + lifetime counters + `stream_seq` at ceiling `0` | `test_zero_ceiling_keeps_summary_and_lifetime_counters_exact` — 400 records retained **0**, summary 400/200/200/0, lifetime 500/300/200/0 |
 | #362 suite (after remediation) | **19 passed, 1 skipped** (13.3 s) — the original Phase-F run recorded 17 passed, 1 skipped |
 | Post-remediation targeted regression (7 telemetry/limiter/retry suites) | **243 passed, 1 skipped** (29.66 s) → `bench/junit_remediation_targeted.xml` (new file; the original JUnit pair untouched) |
+| Codex-review fault-injection suite (`tests/test_issue362_benchmark_fault_injection_v1.py`) | **15 passed** (4.2 s) — worker-death propagation, non-zero exit codes, per-checkpoint processed-count verification, synthetic/real error separation |
+| Targeted adjacency including the fault-injection suite | **258 passed, 1 skipped** (37.5 s) |
 | Gated 1 M-request test | **1 passed** (166.81 s) |
 | Telemetry + limiter + retry smoke | **114 passed** (7.46 s) |
 

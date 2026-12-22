@@ -50,6 +50,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import tracemalloc
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,50 @@ SYMBOLS = tuple(
     )
 )
 INTERVALS = ("1m", "5m", "15m", "1h", "4h", "1d")
+
+
+# ---- fault taxonomy (Codex review, PR #368, discussion_r5004567894) -------
+# Three deliberately DISTINCT types so that a failure the harness injects on
+# purpose can never be confused with a real telemetry error, and so that a
+# worker that dies can never be mistaken for a worker that succeeded.
+class SyntheticCycleError(Exception):
+    """Raised on purpose by the ``exception-cycle`` scenario mid-cycle."""
+
+
+class SyntheticWorkerFault(Exception):
+    """Raised on purpose by ``--fault-inject`` to kill a worker."""
+
+
+class BenchmarkIntegrityError(RuntimeError):
+    """A worker died, or a checkpoint did not process every request."""
+
+
+_FAULT_EVERY = 7
+
+
+def check_checkpoint_integrity(cp: int, processed: int,
+                               errors: list[str],
+                               injected: list[str]) -> None:
+    """Fail closed: refuse a checkpoint the harness did not actually complete.
+
+    Called once per checkpoint by :func:`run`. Before it existed, a worker
+    thread that raised died on its own, ``join()`` returned normally, ``idx``
+    jumped to the checkpoint, ``errors`` stayed empty and the process exited 0
+    -- so a broken implementation could look memory-efficient purely because it
+    had stopped processing requests.
+    """
+    if errors:
+        raise BenchmarkIntegrityError(
+            f"checkpoint {cp}: {len(errors)} unexpected worker failure(s); "
+            f"first: {errors[0]}")
+    if injected:
+        raise BenchmarkIntegrityError(
+            f"checkpoint {cp}: {len(injected)} injected worker fault(s) were "
+            f"not absorbed; first: {injected[0]}")
+    if processed != cp:
+        raise BenchmarkIntegrityError(
+            f"checkpoint {cp}: only {processed} of {cp} requests were "
+            f"processed successfully (silent request loss)")
 
 
 class _FormattingNullHandler(logging.Handler):
@@ -268,7 +313,27 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     resp_cache: dict[int, _FakeResponse] = {}
     lock = threading.Lock()
+    # REAL, unexpected failures. Any entry makes the run fail.
     errors: list[str] = []
+    # Failures the harness injected on purpose (--fault-inject). Tracked
+    # separately from `errors` and ALSO fatal: the point of the fault is to
+    # prove the harness refuses to report a run it did not actually complete.
+    injected_faults: list[str] = []
+    # The exception-cycle scenario's own mid-cycle raises: intentional,
+    # absorbed by design, NOT telemetry errors, never fatal.
+    synthetic_cycle_errors = {"count": 0}
+    # Requests that completed successfully, verified at every checkpoint.
+    processed_total = 0
+
+    def _accept_checkpoint(cp: int) -> None:
+        """Fail closed: never advance a checkpoint that did not fully process.
+
+        A dead worker used to end only that thread, ``join()`` returned
+        normally, ``idx`` jumped to the checkpoint, the run reported
+        ``errors: []`` and exited 0.
+        """
+        check_checkpoint_integrity(cp, processed_total, errors,
+                                   injected_faults)
 
     cycle_every = max(1, args.cycle_every)
     state = {"cycle_pos": 0, "opened": False}
@@ -285,26 +350,52 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 telemetry.end_cycle()
                 state["opened"] = False
 
+    def _maybe_fault(idx: int) -> None:
+        """``--fault-inject synthetic``: kill the calling worker on purpose.
+
+        Deliberately a ``SyntheticWorkerFault`` (not a ``RuntimeError``) so it
+        can never be mistaken for a real telemetry failure.
+        """
+        if args.fault_inject == "synthetic" and idx % _FAULT_EVERY == 0:
+            raise SyntheticWorkerFault(f"injected fault at idx={idx}")
+
+    def _record_guard(idx: int) -> None:
+        """``--fault-inject record``: make the TELEMETRY call itself fail.
+
+        The exception is a plain ``RuntimeError`` standing in for a real
+        telemetry error, so it must propagate and fail the run -- it must never
+        be reclassified as the scenario's own intended mid-cycle fault.
+        """
+        if args.fault_inject == "record" and idx % _FAULT_EVERY == 0:
+            raise RuntimeError("simulated telemetry failure")
+        _record(telemetry, pool[idx % pool_size], f"{idx:016x}", resp_cache)
+
     def do_plain(idx: int) -> None:
         """Production V3 / OOS-2 V2 behaviour: never a cycle boundary."""
-        _record(telemetry, pool[idx % pool_size], f"{idx:016x}", resp_cache)
+        _maybe_fault(idx)
+        _record_guard(idx)
 
     def do_cycle_request(idx: int) -> None:
         """Correct lifecycle: begin/end a cycle every ``cycle_every`` requests."""
+        _maybe_fault(idx)
         _maybe_begin()
-        _record(telemetry, pool[idx % pool_size], f"{idx:016x}", resp_cache)
+        _record_guard(idx)
         state["cycle_pos"] += 1
         _maybe_end()
 
     def do_exception_cycle(idx: int) -> None:
         """A cycle raises mid-way; the NEXT cycle still starts cleanly."""
+        _maybe_fault(idx)
         _maybe_begin()
         try:
-            _record(telemetry, pool[idx % pool_size], f"{idx:016x}", resp_cache)
+            _record_guard(idx)
             if idx % 7 == 0:
-                raise RuntimeError("synthetic mid-cycle failure")
-        except RuntimeError:
-            pass
+                raise SyntheticCycleError("synthetic mid-cycle failure")
+        except SyntheticCycleError:
+            # Only the scenario's OWN failure is absorbed. A real RuntimeError
+            # escaping the telemetry call must propagate and fail the run
+            # instead of being silently reclassified as the intended fault.
+            synthetic_cycle_errors["count"] += 1
         finally:
             # production code does NOT call end_cycle() when a cycle raises;
             # the next begin_cycle() is the only cleanup that ever happens.
@@ -326,23 +417,57 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             offsets = list(range(idx, cp))
             slices = [offsets[i::args.threads] for i in range(args.threads)]
             threads = []
+            local_counts: list[int] = []
+
+            def _thread_body(s: list[int], sink: list[int]) -> None:
+                # A worker that raises used to die SILENTLY: join() does not
+                # propagate the exception, so the run advanced `idx` to the
+                # checkpoint, reported `errors: []` and exited 0. Capture the
+                # failure here; _accept_checkpoint() then refuses the sample.
+                n = 0
+                for i in s:
+                    try:
+                        worker(i)
+                    except SyntheticWorkerFault as exc:
+                        with lock:
+                            injected_faults.append(f"idx={i}: {exc}")
+                        break
+                    except BaseException as exc:  # noqa: BLE001 - never escape
+                        with lock:
+                            errors.append(f"idx={i}: {type(exc).__name__}: {exc}")
+                        break
+                    n += 1
+                sink.append(n)
+
             for sl in slices:
-                t = threading.Thread(target=lambda s=sl: [worker(i) for i in s])
+                t = threading.Thread(target=_thread_body,
+                                     args=(sl, local_counts))
                 threads.append(t)
                 t.start()
             for t in threads:
                 t.join()
+            processed_total += sum(local_counts)
+            _accept_checkpoint(cp)
             idx = cp
         else:
             while idx < cp:
                 t0 = time.perf_counter()
-                worker(idx)
+                try:
+                    worker(idx)
+                except SyntheticWorkerFault as exc:
+                    injected_faults.append(f"idx={idx}: {exc}")
+                    break
+                except BaseException as exc:  # noqa: BLE001 - never escape
+                    errors.append(f"idx={idx}: {type(exc).__name__}: {exc}")
+                    break
                 dt = (time.perf_counter() - t0) * 1e6
                 timing["count"] += 1
                 timing["sum"] += dt
                 if len(per_request_us) < _RESERVOIR:
                     per_request_us.append(dt)
+                processed_total += 1
                 idx += 1
+            _accept_checkpoint(cp)
         elapsed = time.perf_counter() - cp_start
         gc.collect()
         rss, uss = _rss_uss()
@@ -352,6 +477,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             current, peak = int(cur), int(pk)
         sample = {
             "requests": cp,
+            "processed_requests": processed_total,
             "containers": _containers(telemetry),
             "lifetime_totals": dict(telemetry.lifetime_totals),
             "stream_anchor": telemetry.stream_anchor(),
@@ -416,6 +542,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         tm_slope = _fit_slope(xs, ys)
 
     result = {
+        "status": "OK",
         "meta": {
             "issue": 362,
             "script": str(Path(__file__).relative_to(REPO_ROOT)),
@@ -457,6 +584,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "retained_breakdown": retained_breakdown,
         "allocation_hotspots": hotspots,
         "errors": errors,
+        "injected_faults": injected_faults,
+        "synthetic_cycle_errors": synthetic_cycle_errors["count"],
+        "processed_requests_total": processed_total,
     }
     return result
 
@@ -502,15 +632,64 @@ def main() -> int:
     parser.add_argument("--pool-size", type=int, default=4096)
     parser.add_argument("--cycle-every", type=int, default=50)
     parser.add_argument("--seed", type=int, default=362)
+    parser.add_argument(
+        "--fault-inject", choices=("off", "synthetic", "record"),
+        default="off",
+        help="Regression probe for PR #368. 'synthetic' kills a worker every "
+             f"{_FAULT_EVERY} requests; 'record' makes the telemetry call "
+             "itself raise a plain RuntimeError. Either way a correct harness "
+             "MUST exit non-zero -- a run may never report success after a "
+             "worker died or a request was not processed.")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    result = run(args)
+    try:
+        result = run(args)
+    except BenchmarkIntegrityError as exc:
+        print(f"[FATAL] benchmark integrity check failed: {exc}",
+              file=sys.stderr)
+        _write_failure(args, str(exc))
+        return 2
+    except Exception:  # noqa: BLE001 - any error must become a non-zero exit
+        # Any unexpected error must abort the benchmark with a non-zero exit
+        # code -- never with a plausible-looking success file.
+        traceback.print_exc()
+        _write_failure(args, "unexpected exception during the run")
+        return 1
+
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"wrote {out}")
     return 0
+
+
+def _write_failure(args: argparse.Namespace, reason: str) -> None:
+    """Persist a FAILED marker so no reader can mistake it for a good run."""
+    out = Path(args.out)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({
+            "status": "FAILED",
+            "fatal": [reason],
+            "meta": {
+                "issue": 362,
+                "script": str(Path(__file__).relative_to(REPO_ROOT)),
+                "script_sha256": _sha256(Path(__file__)),
+                "impl": args.impl,
+                "scenario": args.scenario,
+                "log_mode": args.log_mode,
+                "threads": args.threads,
+                "fault_inject": args.fault_inject,
+                "checkpoints": [int(x) for x in args.checkpoints.split(",")
+                                if x.strip()],
+                "finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                              time.gmtime()),
+            },
+        }, indent=2), encoding="utf-8")
+        print(f"wrote {out} (FAILED)", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - best-effort diagnostics only
+        print(f"could not write failure marker: {exc}", file=sys.stderr)
 
 
 if __name__ == "__main__":
