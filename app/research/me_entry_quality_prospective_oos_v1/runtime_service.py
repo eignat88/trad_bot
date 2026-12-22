@@ -61,6 +61,7 @@ from .features import (
     SOURCE_MISSING,
     SOURCE_OK,
 )
+from .decision_index import PersistedDecisionIndex
 from .observation_capture import ObservationCapture
 from .persistence import (
     Repository,
@@ -326,7 +327,7 @@ class RuntimeService:
             adapter=adapter, store=self.capture, runtimes=self.runtimes,
             repository=repository, prospective_start=prospective_start,
             freeze_ts=freeze_ts, variant_ids=self.variant_ids)
-        self._persisted_decisions: set[tuple[str, str, int]] = set()
+        self._persisted_decisions = PersistedDecisionIndex()
         self._evicted_decision_counts: dict[str, int] = {}
         self._last_attempt_at: dict[tuple[str, str], dt.datetime] = {}
         #: Exit-evaluation cursor per position: the close_ms of the newest

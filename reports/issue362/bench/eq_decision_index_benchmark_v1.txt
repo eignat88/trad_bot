@@ -1,0 +1,13 @@
+﻿PRODUCTION_SHAPE  set                      keys=  44399 ranges=   None heap_mib=4.710 peak_mib=4.711 seconds=0.056
+PRODUCTION_SHAPE  PersistedDecisionIndex   keys=  44399 ranges=   1400 heap_mib=0.338 peak_mib=0.367 seconds=0.159
+HEAP_REDUCTION: 92.83%
+
+STRESS            set                      keys= 280000 ranges=   None heap_mib=25.090 peak_mib=25.091 seconds=0.354
+STRESS            PersistedDecisionIndex   keys= 280000 ranges=   1400 heap_mib=0.338 peak_mib=0.367 seconds=1.043
+HEAP_REDUCTION: 98.65%
+
+FRAGMENTED        set                      keys=  44800 ranges=   None heap_mib=4.735 peak_mib=4.735 seconds=0.058
+FRAGMENTED        PersistedDecisionIndex   keys=  44800 ranges=  44800 heap_mib=2.955 peak_mib=2.956 seconds=0.166
+HEAP_REDUCTION: 37.59%
+
+BENCHMARK_COMPLETE
