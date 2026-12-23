@@ -799,8 +799,8 @@
     {
       "id": 204,
       "type": "stat",
-      "title": "Unrealized PnL (MTM)",
-      "description": "Только подтверждённые наблюдения (mark_price IS NOT NULL). Нет наблюдения → строка не участвует.",
+      "title": "Unrealized gross PnL (MDV1 quote)",
+      "description": "Gross PnL on remaining quantities using fresh MDV1 market quotes, not exchange mark prices. NULL if any open position has no fresh quote. Entry expenses are already booked in cash balance.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -954,7 +954,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH \nlatest_mark AS (\n  SELECT DISTINCT ON (symbol) symbol, mark_price, observed_at\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n   WHERE mark_price IS NOT NULL\n   ORDER BY symbol, observed_at DESC\n)\n SELECT p.variant_id, sum((m.mark_price - p.entry_price) * p.remaining_size * -1) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p JOIN latest_mark m ON m.symbol = p.symbol WHERE p.status='OPEN' GROUP BY 1 ORDER BY 1",
+          "rawSql": "WITH latest_mark AS (\n    SELECT DISTINCT ON (symbol)\n        symbol,\n        observed_at,\n        CASE\n            WHEN source_coverage->>'quote_status' = 'SOURCE_OK'\n             AND observed_market_price > 0\n             AND observed_at >= NOW() - INTERVAL '3 minutes'\n             AND observed_at <= NOW()\n             AND received_at <= NOW()\n            THEN observed_market_price\n        END AS mark_price\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n      AND price_source = 'MDV1'\n      AND captured_at >= NOW() - INTERVAL '10 minutes'\n      AND captured_at <= NOW()\n    ORDER BY symbol, captured_at DESC, observation_id DESC\n)\n\nSELECT\n    v.variant_id,\n    CASE\n        WHEN COUNT(p.position_key) = 0 THEN 0\n        WHEN COUNT(p.position_key) FILTER (\n            WHERE m.mark_price IS NULL\n        ) > 0 THEN NULL\n        ELSE SUM(\n            (p.entry_market_price - m.mark_price)\n            * p.remaining_size\n        )\n    END AS value\nFROM research_me_entry_quality_prospective_oos.virtual_balance v\nLEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p\n    ON p.variant_id = v.variant_id\n   AND p.status = 'OPEN'\nLEFT JOIN latest_mark m\n    ON m.symbol = p.symbol\n   AND m.observed_at >= p.entered_at\nGROUP BY v.variant_id\nORDER BY v.variant_id",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -2604,7 +2604,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH c AS (SELECT variant_id, entered_at, sum(net_pnl) OVER (PARTITION BY variant_id ORDER BY entered_at ROWS UNBOUNDED PRECEDING) AS eq FROM research_me_entry_quality_prospective_oos.position_ledger WHERE status='CLOSED'), d AS (SELECT variant_id, entered_at, eq - max(eq) OVER (PARTITION BY variant_id ORDER BY entered_at ROWS UNBOUNDED PRECEDING) AS dd FROM c) SELECT variant_id, min(dd) AS value FROM d GROUP BY 1 ORDER BY 1",
+          "rawSql": "WITH exits AS (\n    SELECT variant_id, closed_at,\n           SUM(net_pnl) AS pnl,\n           SUM(net_pnl / NULLIF(risk_usdt,0)) AS total_r,\n           COUNT(net_pnl / NULLIF(risk_usdt,0)) AS trades\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE status='CLOSED'\n      AND closed_at IS NOT NULL\n    GROUP BY variant_id, closed_at\n),\ncurve AS (\n    SELECT *,\n        SUM(pnl) OVER w AS cumulative_pnl,\n        SUM(total_r) OVER w AS cumulative_r,\n        SUM(trades) OVER w AS cumulative_trades\n    FROM exits\n    WINDOW w AS (\n        PARTITION BY variant_id ORDER BY closed_at\n        ROWS UNBOUNDED PRECEDING\n    )\n),\ndd AS (\n    SELECT *,\n        cumulative_pnl - GREATEST(\n            0, MAX(cumulative_pnl) OVER (\n                PARTITION BY variant_id\n                ORDER BY closed_at\n                ROWS UNBOUNDED PRECEDING\n            )\n        ) AS drawdown\n    FROM curve\n)\n\nSELECT variant_id, MIN(drawdown) AS value\nFROM dd GROUP BY variant_id ORDER BY variant_id",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -2627,8 +2627,8 @@
     {
       "id": 310,
       "type": "timeseries",
-      "title": "Realized balance curve",
-      "description": "Все 4 варианта на общей временной шкале",
+      "title": "Historical cash balance (hourly)",
+      "description": "Hourly cash balance reconstructed from entry expenses, close-leg cash flows and signed funding. Includes current snapshot. Funding evidence must reconcile with the position ledger.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -2646,7 +2646,8 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 1,
-            "fillOpacity": 8
+            "fillOpacity": 8,
+            "spanNulls": false
           }
         },
         "overrides": [
@@ -2789,7 +2790,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT p.entered_at AS time, p.variant_id AS metric, 10000.0 + sum(p.net_pnl) OVER (PARTITION BY p.variant_id ORDER BY p.entered_at ROWS UNBOUNDED PRECEDING) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p WHERE p.status='CLOSED' AND $__timeFilter(p.entered_at) ORDER BY 1",
+          "rawSql": "SELECT time, metric, value\nFROM (\n    \nWITH funding AS MATERIALIZED (\n    SELECT\n        position_key,\n        variant_id,\n        execution_cycle_id,\n        observed_at,\n        (ohlcv->>'funding_amount')::numeric AS amount,\n        (ohlcv->>'funding_periods_charged')::int AS period\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE source_coverage->>'kind' = 'FUNDING_SETTLEMENT'\n),\nfunding_summary AS (\n    SELECT\n        position_key,\n        SUM(amount) AS total,\n        MAX(period) AS last_period,\n        COUNT(*) AS records,\n        COUNT(DISTINCT execution_cycle_id) AS unique_records,\n        COUNT(*) FILTER (\n            WHERE amount IS NULL OR period IS NULL\n        ) AS invalid_records\n    FROM funding\n    GROUP BY position_key\n),\nfunding_validity AS (\n    SELECT\n        NOT EXISTS (\n            SELECT 1\n            FROM research_me_entry_quality_prospective_oos.position_ledger p\n            LEFT JOIN funding_summary f\n                USING (position_key)\n            WHERE ABS(\n                p.funding_paid - COALESCE(f.total, 0)\n            ) > 0.000001\n               OR p.funding_periods_charged <>\n                  COALESCE(f.last_period, 0)\n               OR COALESCE(f.invalid_records, 0) > 0\n               OR COALESCE(f.records, 0) <>\n                  COALESCE(f.unique_records, 0)\n        )\n        AND NOT EXISTS (\n            SELECT 1\n            FROM funding f\n            LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p\n                USING (position_key)\n            WHERE p.position_key IS NULL\n               OR f.variant_id IS DISTINCT FROM p.variant_id\n        ) AS valid\n),\ncash_events AS MATERIALIZED (\n    SELECT\n        variant_id,\n        entered_at AS event_time,\n        -(entry_fee + entry_slippage) AS delta\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n\n    UNION ALL\n\n    SELECT\n        p.variant_id,\n        l.executed_at,\n        l.gross_pnl - l.exit_fee - l.exit_slippage\n    FROM research_me_entry_quality_prospective_oos.close_leg_ledger l\n    JOIN research_me_entry_quality_prospective_oos.position_ledger p USING (position_key)\n\n    UNION ALL\n\n    SELECT\n        variant_id,\n        observed_at,\n        -amount\n    FROM funding\n),\ntimes AS (\n    SELECT GENERATE_SERIES(\n        (\n            SELECT DATE_TRUNC('hour', MIN(entered_at))\n            FROM research_me_entry_quality_prospective_oos.position_ledger\n        ),\n        DATE_TRUNC('hour', LEAST(NOW(), CAST($__timeTo() AS timestamptz))),\n        INTERVAL '1 hour'\n    ) AS time\n\n    UNION\n\n    SELECT LEAST(NOW(), CAST($__timeTo() AS timestamptz))\n),\ncash_curve AS (\n    SELECT\n        t.time,\n        v.variant_id AS metric,\n        CASE\n            WHEN f.valid THEN\n                10000.0 + COALESCE(e.cash, 0)\n            ELSE NULL\n        END AS value\n    FROM times t\n    CROSS JOIN research_me_entry_quality_prospective_oos.virtual_balance v\n    CROSS JOIN funding_validity f\n    LEFT JOIN LATERAL (\n        SELECT SUM(delta) AS cash\n        FROM cash_events e\n        WHERE e.variant_id = v.variant_id\n          AND e.event_time <= t.time\n    ) e ON TRUE\n)\n\nSELECT time, metric, value\nFROM cash_curve\nORDER BY time, metric\n\n) AS history\nWHERE $__timeFilter(time)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -2961,7 +2962,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT p.entered_at AS time, p.variant_id AS metric, sum(p.net_pnl) OVER (PARTITION BY p.variant_id ORDER BY p.entered_at ROWS UNBOUNDED PRECEDING) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p WHERE p.status='CLOSED' AND $__timeFilter(p.entered_at) ORDER BY 1",
+          "rawSql": "WITH exits AS (\n    SELECT variant_id, closed_at,\n           SUM(net_pnl) AS pnl,\n           SUM(net_pnl / NULLIF(risk_usdt,0)) AS total_r,\n           COUNT(net_pnl / NULLIF(risk_usdt,0)) AS trades\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE status='CLOSED'\n      AND closed_at IS NOT NULL\n    GROUP BY variant_id, closed_at\n),\ncurve AS (\n    SELECT *,\n        SUM(pnl) OVER w AS cumulative_pnl,\n        SUM(total_r) OVER w AS cumulative_r,\n        SUM(trades) OVER w AS cumulative_trades\n    FROM exits\n    WINDOW w AS (\n        PARTITION BY variant_id ORDER BY closed_at\n        ROWS UNBOUNDED PRECEDING\n    )\n),\ndd AS (\n    SELECT *,\n        cumulative_pnl - GREATEST(\n            0, MAX(cumulative_pnl) OVER (\n                PARTITION BY variant_id\n                ORDER BY closed_at\n                ROWS UNBOUNDED PRECEDING\n            )\n        ) AS drawdown\n    FROM curve\n)\n\nSELECT closed_at AS time, variant_id AS metric,\n       cumulative_pnl AS value\nFROM dd\nWHERE $__timeFilter(closed_at)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -3133,7 +3134,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT p.entered_at AS time, p.variant_id AS metric, sum(p.net_pnl / NULLIF(p.risk_usdt,0)) OVER (PARTITION BY p.variant_id ORDER BY p.entered_at ROWS UNBOUNDED PRECEDING) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p WHERE p.status='CLOSED' AND $__timeFilter(p.entered_at) ORDER BY 1",
+          "rawSql": "WITH exits AS (\n    SELECT variant_id, closed_at,\n           SUM(net_pnl) AS pnl,\n           SUM(net_pnl / NULLIF(risk_usdt,0)) AS total_r,\n           COUNT(net_pnl / NULLIF(risk_usdt,0)) AS trades\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE status='CLOSED'\n      AND closed_at IS NOT NULL\n    GROUP BY variant_id, closed_at\n),\ncurve AS (\n    SELECT *,\n        SUM(pnl) OVER w AS cumulative_pnl,\n        SUM(total_r) OVER w AS cumulative_r,\n        SUM(trades) OVER w AS cumulative_trades\n    FROM exits\n    WINDOW w AS (\n        PARTITION BY variant_id ORDER BY closed_at\n        ROWS UNBOUNDED PRECEDING\n    )\n),\ndd AS (\n    SELECT *,\n        cumulative_pnl - GREATEST(\n            0, MAX(cumulative_pnl) OVER (\n                PARTITION BY variant_id\n                ORDER BY closed_at\n                ROWS UNBOUNDED PRECEDING\n            )\n        ) AS drawdown\n    FROM curve\n)\n\nSELECT closed_at AS time, variant_id AS metric,\n       cumulative_r AS value\nFROM dd\nWHERE $__timeFilter(closed_at)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -3143,8 +3144,8 @@
     {
       "id": 313,
       "type": "timeseries",
-      "title": "Mark-to-market equity curve",
-      "description": "MTM строится ТОЛЬКО по подтверждённым наблюдениям (mark_price IS NOT NULL). Синтез цен запрещён.",
+      "title": "Historical equity reconstructed from MDV1",
+      "description": "Hourly reconstructed equity: cash balance plus unrealized gross PnL on remaining quantities. Uses point-in-time MDV1 market quotes. Missing or stale quotes produce NULL gaps.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -3162,7 +3163,8 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 1,
-            "fillOpacity": 8
+            "fillOpacity": 8,
+            "spanNulls": false
           }
         },
         "overrides": [
@@ -3305,7 +3307,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH \nlatest_mark AS (\n  SELECT DISTINCT ON (symbol) symbol, mark_price, observed_at\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n   WHERE mark_price IS NOT NULL\n   ORDER BY symbol, observed_at DESC\n)\n SELECT o.observed_at AS time, p.variant_id AS metric, 10000.0 + sum(COALESCE(x.net_pnl,0) + CASE WHEN p.status='OPEN' THEN (m.mark_price - p.entry_price) * p.remaining_size * -1 ELSE 0 END) OVER (PARTITION BY p.variant_id ORDER BY o.observed_at ROWS UNBOUNDED PRECEDING) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger x ON x.position_key = p.position_key AND x.status='CLOSED' JOIN latest_mark m ON m.symbol = p.symbol JOIN research_me_entry_quality_prospective_oos.execution_observation o ON o.symbol = p.symbol AND o.mark_price IS NOT NULL WHERE $__timeFilter(o.observed_at) ORDER BY 1",
+          "rawSql": "SELECT time, metric, value\nFROM (\n    \nWITH funding AS MATERIALIZED (\n    SELECT\n        position_key,\n        variant_id,\n        execution_cycle_id,\n        observed_at,\n        (ohlcv->>'funding_amount')::numeric AS amount,\n        (ohlcv->>'funding_periods_charged')::int AS period\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE source_coverage->>'kind' = 'FUNDING_SETTLEMENT'\n),\nfunding_summary AS (\n    SELECT\n        position_key,\n        SUM(amount) AS total,\n        MAX(period) AS last_period,\n        COUNT(*) AS records,\n        COUNT(DISTINCT execution_cycle_id) AS unique_records,\n        COUNT(*) FILTER (\n            WHERE amount IS NULL OR period IS NULL\n        ) AS invalid_records\n    FROM funding\n    GROUP BY position_key\n),\nfunding_validity AS (\n    SELECT\n        NOT EXISTS (\n            SELECT 1\n            FROM research_me_entry_quality_prospective_oos.position_ledger p\n            LEFT JOIN funding_summary f\n                USING (position_key)\n            WHERE ABS(\n                p.funding_paid - COALESCE(f.total, 0)\n            ) > 0.000001\n               OR p.funding_periods_charged <>\n                  COALESCE(f.last_period, 0)\n               OR COALESCE(f.invalid_records, 0) > 0\n               OR COALESCE(f.records, 0) <>\n                  COALESCE(f.unique_records, 0)\n        )\n        AND NOT EXISTS (\n            SELECT 1\n            FROM funding f\n            LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p\n                USING (position_key)\n            WHERE p.position_key IS NULL\n               OR f.variant_id IS DISTINCT FROM p.variant_id\n        ) AS valid\n),\ncash_events AS MATERIALIZED (\n    SELECT\n        variant_id,\n        entered_at AS event_time,\n        -(entry_fee + entry_slippage) AS delta\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n\n    UNION ALL\n\n    SELECT\n        p.variant_id,\n        l.executed_at,\n        l.gross_pnl - l.exit_fee - l.exit_slippage\n    FROM research_me_entry_quality_prospective_oos.close_leg_ledger l\n    JOIN research_me_entry_quality_prospective_oos.position_ledger p USING (position_key)\n\n    UNION ALL\n\n    SELECT\n        variant_id,\n        observed_at,\n        -amount\n    FROM funding\n),\ntimes AS (\n    SELECT GENERATE_SERIES(\n        (\n            SELECT DATE_TRUNC('hour', MIN(entered_at))\n            FROM research_me_entry_quality_prospective_oos.position_ledger\n        ),\n        DATE_TRUNC('hour', LEAST(NOW(), CAST($__timeTo() AS timestamptz))),\n        INTERVAL '1 hour'\n    ) AS time\n\n    UNION\n\n    SELECT LEAST(NOW(), CAST($__timeTo() AS timestamptz))\n),\ncash_curve AS (\n    SELECT\n        t.time,\n        v.variant_id AS metric,\n        CASE\n            WHEN f.valid THEN\n                10000.0 + COALESCE(e.cash, 0)\n            ELSE NULL\n        END AS value\n    FROM times t\n    CROSS JOIN research_me_entry_quality_prospective_oos.virtual_balance v\n    CROSS JOIN funding_validity f\n    LEFT JOIN LATERAL (\n        SELECT SUM(delta) AS cash\n        FROM cash_events e\n        WHERE e.variant_id = v.variant_id\n          AND e.event_time <= t.time\n    ) e ON TRUE\n)\n\n,\nactive_raw AS (\n    SELECT\n        t.time,\n        p.variant_id,\n        p.symbol,\n        p.position_key,\n        p.entry_market_price,\n        p.position_size - COALESCE(l.closed_qty, 0)\n            AS remaining_qty\n    FROM times t\n    JOIN research_me_entry_quality_prospective_oos.position_ledger p\n      ON p.entered_at <= t.time\n     AND (\n        p.closed_at IS NULL\n        OR p.closed_at > t.time\n     )\n    LEFT JOIN LATERAL (\n        SELECT SUM(quantity) AS closed_qty\n        FROM research_me_entry_quality_prospective_oos.close_leg_ledger l\n        WHERE l.position_key = p.position_key\n          AND l.executed_at <= t.time\n    ) l ON TRUE\n),\nactive AS (\n    SELECT *\n    FROM active_raw\n    WHERE remaining_qty > 0.000000000001\n),\nrequired AS (\n    SELECT DISTINCT time, symbol\n    FROM active\n),\nquotes AS MATERIALIZED (\n    SELECT\n        r.time,\n        r.symbol,\n        CASE\n            WHEN q.quote_status = 'SOURCE_OK'\n             AND q.observed_market_price > 0\n             AND q.observed_at >=\n                 r.time - INTERVAL '3 minutes'\n            THEN q.observed_market_price\n        END AS price\n    FROM required r\n\n    LEFT JOIN LATERAL (\n        SELECT\n            o.observed_at,\n            o.observed_market_price,\n            o.source_coverage->>'quote_status'\n                AS quote_status\n        FROM research_me_entry_quality_prospective_oos.execution_observation o\n        WHERE o.symbol = r.symbol\n          AND o.source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n          AND o.price_source = 'MDV1'\n          AND o.observed_at <= r.time\n          AND o.observed_at >=\n              r.time - INTERVAL '10 minutes'\n          AND o.captured_at <= r.time\n          AND o.received_at <= r.time\n        ORDER BY o.captured_at DESC, o.observation_id DESC\n        LIMIT 1\n    ) q ON TRUE\n),\nunrealized AS (\n    SELECT\n        a.time,\n        a.variant_id,\n        CASE\n            WHEN COUNT(*) FILTER (\n                WHERE q.price IS NULL\n            ) > 0\n            THEN NULL\n            ELSE SUM(\n                (a.entry_market_price - q.price)\n                * a.remaining_qty\n            )\n        END AS pnl\n    FROM active a\n    LEFT JOIN quotes q\n      ON q.symbol = a.symbol\n     AND q.time = a.time\n    GROUP BY a.time, a.variant_id\n)\nSELECT\n    c.time,\n    c.metric,\n    c.value + CASE\n        WHEN u.time IS NULL THEN 0\n        ELSE u.pnl\n    END AS value\nFROM cash_curve c\nLEFT JOIN unrealized u\n    ON u.time = c.time\n   AND u.variant_id = c.metric\nORDER BY c.time, c.metric\n\n) AS history\nWHERE $__timeFilter(time)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -3477,7 +3479,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH c AS (SELECT p.variant_id, p.entered_at, sum(p.net_pnl) OVER (PARTITION BY p.variant_id ORDER BY p.entered_at ROWS UNBOUNDED PRECEDING) AS eq FROM research_me_entry_quality_prospective_oos.position_ledger p WHERE p.status='CLOSED' AND $__timeFilter(p.entered_at)), d AS (SELECT variant_id, entered_at, eq - max(eq) OVER (PARTITION BY variant_id ORDER BY entered_at ROWS UNBOUNDED PRECEDING) AS dd FROM c) SELECT entered_at AS time, variant_id AS metric, dd AS value FROM d ORDER BY 1",
+          "rawSql": "WITH exits AS (\n    SELECT variant_id, closed_at,\n           SUM(net_pnl) AS pnl,\n           SUM(net_pnl / NULLIF(risk_usdt,0)) AS total_r,\n           COUNT(net_pnl / NULLIF(risk_usdt,0)) AS trades\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE status='CLOSED'\n      AND closed_at IS NOT NULL\n    GROUP BY variant_id, closed_at\n),\ncurve AS (\n    SELECT *,\n        SUM(pnl) OVER w AS cumulative_pnl,\n        SUM(total_r) OVER w AS cumulative_r,\n        SUM(trades) OVER w AS cumulative_trades\n    FROM exits\n    WINDOW w AS (\n        PARTITION BY variant_id ORDER BY closed_at\n        ROWS UNBOUNDED PRECEDING\n    )\n),\ndd AS (\n    SELECT *,\n        cumulative_pnl - GREATEST(\n            0, MAX(cumulative_pnl) OVER (\n                PARTITION BY variant_id\n                ORDER BY closed_at\n                ROWS UNBOUNDED PRECEDING\n            )\n        ) AS drawdown\n    FROM curve\n)\n\nSELECT closed_at AS time, variant_id AS metric,\n       drawdown AS value\nFROM dd\nWHERE $__timeFilter(closed_at)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -3649,7 +3651,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT p.entered_at AS time, p.variant_id AS metric, avg(p.net_pnl / NULLIF(p.risk_usdt,0)) OVER (PARTITION BY p.variant_id ORDER BY p.entered_at ROWS UNBOUNDED PRECEDING) AS value FROM research_me_entry_quality_prospective_oos.position_ledger p WHERE p.status='CLOSED' AND $__timeFilter(p.entered_at) ORDER BY 1",
+          "rawSql": "WITH exits AS (\n    SELECT variant_id, closed_at,\n           SUM(net_pnl) AS pnl,\n           SUM(net_pnl / NULLIF(risk_usdt,0)) AS total_r,\n           COUNT(net_pnl / NULLIF(risk_usdt,0)) AS trades\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE status='CLOSED'\n      AND closed_at IS NOT NULL\n    GROUP BY variant_id, closed_at\n),\ncurve AS (\n    SELECT *,\n        SUM(pnl) OVER w AS cumulative_pnl,\n        SUM(total_r) OVER w AS cumulative_r,\n        SUM(trades) OVER w AS cumulative_trades\n    FROM exits\n    WINDOW w AS (\n        PARTITION BY variant_id ORDER BY closed_at\n        ROWS UNBOUNDED PRECEDING\n    )\n),\ndd AS (\n    SELECT *,\n        cumulative_pnl - GREATEST(\n            0, MAX(cumulative_pnl) OVER (\n                PARTITION BY variant_id\n                ORDER BY closed_at\n                ROWS UNBOUNDED PRECEDING\n            )\n        ) AS drawdown\n    FROM curve\n)\n\nSELECT closed_at AS time, variant_id AS metric,\n       cumulative_r / NULLIF(cumulative_trades,0) AS value\nFROM dd\nWHERE $__timeFilter(closed_at)\nORDER BY time, metric",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -5259,7 +5261,7 @@
     {
       "id": 520,
       "type": "timeseries",
-      "title": "Distributed events per variant",
+      "title": "Latest event-state updates by variant",
       "description": "Распределение событий по A/C/J/K",
       "datasource": {
         "type": "postgres",
@@ -5421,7 +5423,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT e.last_attempt_no AS time, e.variant_id AS metric, count(*) AS value FROM research_me_entry_quality_prospective_oos.event_state e WHERE $__timeFilter(e.updated_at) GROUP BY 1,2 ORDER BY 1",
+          "rawSql": "SELECT date_trunc('minute', e.updated_at) AS time,\n       e.variant_id AS metric,\n       COUNT(*) AS value\nFROM research_me_entry_quality_prospective_oos.event_state e\nJOIN research_me_entry_quality_prospective_oos.source_event s\n  ON s.source_event_key=e.source_event_key\nWHERE $__timeFilter(e.updated_at)\nGROUP BY 1,2 ORDER BY 1,2",
           "format": "time_series",
           "refId": "A",
           "editorMode": "code"
@@ -5631,7 +5633,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT s.source_event_key AS \"Source event\", s.symbol AS \"Symbol\", max(d.status) FILTER (WHERE d.variant_id='A') AS \"A_CONTROL\", max(d.status) FILTER (WHERE d.variant_id='C') AS \"C_VWAP\", max(d.status) FILTER (WHERE d.variant_id='J') AS \"J_VWAP_WICK\", max(d.status) FILTER (WHERE d.variant_id='K') AS \"K_VWAP_TTL\" FROM research_me_entry_quality_prospective_oos.source_event s LEFT JOIN research_me_entry_quality_prospective_oos.admission_decision d ON d.source_event_key = s.source_event_key WHERE $__timeFilter(s.captured_at) GROUP BY s.source_event_key, s.symbol ORDER BY min(s.captured_at) DESC LIMIT 200",
+          "rawSql": "SELECT s.source_event_key AS \"Source event\",\n       s.symbol AS \"Symbol\",\n       MAX(e.state) FILTER (WHERE e.variant_id='A') AS \"A_CONTROL\",\n       MAX(e.state) FILTER (WHERE e.variant_id='C') AS \"C_VWAP\",\n       MAX(e.state) FILTER (WHERE e.variant_id='J') AS \"J_VWAP_WICK\",\n       MAX(e.state) FILTER (WHERE e.variant_id='K') AS \"K_VWAP_TTL\"\nFROM research_me_entry_quality_prospective_oos.source_event s\nLEFT JOIN research_me_entry_quality_prospective_oos.event_state e\n  ON e.source_event_key=s.source_event_key\nWHERE $__timeFilter(s.captured_at)\nGROUP BY s.source_event_key, s.symbol\nORDER BY MIN(s.captured_at) DESC\nLIMIT 200",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -5655,7 +5657,7 @@
       "id": 610,
       "type": "table",
       "title": "Open positions",
-      "description": "SL/TP1/TP2/TP3 вычисляются от entry_price по замороженной лестнице (4.0% / 8.0% / 12.0% / 16.0%). Unrealized PnL = NULL, если нет подтверждённого mark_price.",
+      "description": "Open SHORT positions. Frozen protocol: SL=entry*1.10; TP1=entry*0.95; TP2=entry*0.93; TP3=entry*0.90. TP1 closes 50% original, TP2 closes 75% remaining, TP3 closes all remaining. Current price is a fresh MDV1 market quote. Unrealized gross PnL uses entry market price and remaining quantity.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -5682,7 +5684,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH \nlatest_mark AS (\n  SELECT DISTINCT ON (symbol) symbol, mark_price, observed_at\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n   WHERE mark_price IS NOT NULL\n   ORDER BY symbol, observed_at DESC\n)\n SELECT p.variant_id AS \"Variant\", p.symbol AS \"Symbol\", d.market_regime AS \"Market regime\", p.entered_at AS \"Entry time\", p.entry_price AS \"Entry price\", m.mark_price AS \"Current mark price\", f.signal_age_sec AS \"Signal age (s)\", f.vwap120_distance_pct AS \"VWAP120 distance %\", f.upper_wick_ratio AS \"Upper wick ratio\", p.entry_price * 0.96 AS \"SL\", p.entry_price * 1.08 AS \"TP1\", p.entry_price * 1.12 AS \"TP2\", p.entry_price * 1.16 AS \"TP3\", (SELECT count(*) FROM research_me_entry_quality_prospective_oos.close_leg_ledger l WHERE l.position_key = p.position_key) AS \"Executed TP stages\", p.remaining_size AS \"Remaining qty\", CASE WHEN m.mark_price IS NOT NULL THEN (m.mark_price - p.entry_price) * p.remaining_size * -1 ELSE NULL END AS \"Unrealized PnL\", COALESCE((SELECT sum(l.net_pnl) FROM research_me_entry_quality_prospective_oos.close_leg_ledger l WHERE l.position_key = p.position_key), 0) AS \"Realized partial PnL\", p.funding_paid AS \"Funding\", extract(epoch FROM (now() - p.entered_at)) / 3600 AS \"Holding (h)\", p.deadline_at AS \"Deadline\" FROM research_me_entry_quality_prospective_oos.position_ledger p LEFT JOIN latest_mark m ON m.symbol = p.symbol LEFT JOIN research_me_entry_quality_prospective_oos.feature_snapshot f ON f.source_event_key = p.source_event_key AND f.variant_id = p.variant_id LEFT JOIN research_me_entry_quality_prospective_oos.diagnostic_feature d ON d.source_event_key = p.source_event_key AND d.variant_id = p.variant_id WHERE p.status='OPEN' ORDER BY p.entered_at DESC",
+          "rawSql": "WITH latest_mark AS (\n    SELECT DISTINCT ON (symbol)\n        symbol,\n        observed_at,\n        CASE\n            WHEN source_coverage->>'quote_status' = 'SOURCE_OK'\n             AND observed_market_price > 0\n             AND observed_at >= NOW() - INTERVAL '3 minutes'\n             AND observed_at <= NOW()\n             AND received_at <= NOW()\n            THEN observed_market_price\n        END AS mark_price\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n      AND price_source = 'MDV1'\n      AND captured_at >= NOW() - INTERVAL '10 minutes'\n      AND captured_at <= NOW()\n    ORDER BY symbol, captured_at DESC, observation_id DESC\n)\nSELECT p.variant_id AS \"Variant\", p.symbol AS \"Symbol\", d.market_regime AS \"Market regime\", p.entered_at AS \"Entry time\", p.entry_price AS \"Entry price\", m.mark_price AS \"Current market quote (MDV1)\",\n    m.observed_at AS \"Quote observed at\",\n    CASE\n        WHEN m.mark_price IS NOT NULL THEN 'FRESH'\n        ELSE 'MISSING_OR_STALE'\n    END AS \"Quote status\"\n, f.signal_age_sec AS \"Signal age (s)\", f.vwap120_distance_pct AS \"VWAP120 distance %\", f.upper_wick_ratio AS \"Upper wick ratio\", p.entry_price * 1.10 AS \"SL\", p.entry_price * 0.95 AS \"TP1\", p.entry_price * 0.93 AS \"TP2\", p.entry_price * 0.90 AS \"TP3\", (SELECT count(*) FROM research_me_entry_quality_prospective_oos.close_leg_ledger l WHERE l.position_key = p.position_key) AS \"Executed TP stages\", p.remaining_size AS \"Remaining qty\", CASE WHEN m.mark_price IS NOT NULL THEN (p.entry_market_price - m.mark_price) * p.remaining_size ELSE NULL END AS \"Unrealized gross PnL\", COALESCE((SELECT sum(l.net_pnl) FROM research_me_entry_quality_prospective_oos.close_leg_ledger l WHERE l.position_key = p.position_key), 0) AS \"Realized partial PnL\", p.funding_paid AS \"Funding\", extract(epoch FROM (now() - p.entered_at)) / 3600 AS \"Holding (h)\", p.deadline_at AS \"Deadline\" FROM research_me_entry_quality_prospective_oos.position_ledger p LEFT JOIN latest_mark m ON m.symbol = p.symbol AND m.observed_at >= p.entered_at LEFT JOIN research_me_entry_quality_prospective_oos.feature_snapshot f ON f.source_event_key = p.source_event_key AND f.variant_id = p.variant_id LEFT JOIN research_me_entry_quality_prospective_oos.diagnostic_feature d ON d.source_event_key = p.source_event_key AND d.variant_id = p.variant_id WHERE p.status='OPEN' ORDER BY p.entered_at DESC",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -5822,7 +5824,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH le AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='J'), rj AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='A'), lp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='J' AND status='CLOSED'), rp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='A' AND status='CLOSED') SELECT 'J_VWAP_WICK vs A_CONTROL' AS \"Pair\", (SELECT count(*) FROM le) AS \"Common source events\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND rj.status='ENTERED') AS \"Accepted by both\", (SELECT count(*) FROM le LEFT JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND (rj.status IS NULL OR rj.status <> 'ENTERED')) AS \"Accepted only by J_VWAP_WICK\", (SELECT count(*) FROM rj LEFT JOIN le USING (source_event_key) WHERE rj.status='ENTERED' AND (le.status IS NULL OR le.status <> 'ENTERED')) AS \"Accepted only by A_CONTROL\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status <> 'ENTERED' AND rj.status <> 'ENTERED') AS \"Rejected by both\", (SELECT count(*) FROM lp JOIN rp USING (source_event_key)) AS \"Common completed outcomes\", (SELECT round(sum(lp.net_pnl - rp.net_pnl), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Net PnL difference\", (SELECT round(sum(lp.net_pnl/NULLIF(lp.risk_usdt,0) - rp.net_pnl/NULLIF(rp.risk_usdt,0)), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Total R difference\", (SELECT round(sum(lp.net_pnl - rp.net_pnl) / NULLIF(count(*),0), 4) FROM lp JOIN rp USING (source_event_key)) AS \"PnL per source event difference\"",
+          "rawSql": "WITH l AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='J'\n),\nr AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='A'\n),\nlp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='J' AND status='CLOSED'\n),\nrp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='A' AND status='CLOSED'\n),\nbase AS (\n    SELECT s.source_event_key,\n           l.state AS ls, r.state AS rs,\n           lp.net_pnl AS ln, rp.net_pnl AS rn,\n           lp.risk_usdt AS lr, rp.risk_usdt AS rr\n    FROM research_me_entry_quality_prospective_oos.source_event s\n    LEFT JOIN l USING(source_event_key)\n    LEFT JOIN r USING(source_event_key)\n    LEFT JOIN lp USING(source_event_key)\n    LEFT JOIN rp USING(source_event_key)\n)\nSELECT\n    'J_VWAP_WICK vs A_CONTROL' AS \"Pair\",\n    COUNT(*) FILTER (\n        WHERE ls IS NOT NULL AND rs IS NOT NULL\n    ) AS \"Common source events\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED' AND rs='TERMINAL_ENTERED'\n    ) AS \"Accepted by both\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED'\n          AND rs LIKE 'TERMINAL_%'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by J_VWAP_WICK\",\n    COUNT(*) FILTER (\n        WHERE rs='TERMINAL_ENTERED'\n          AND ls LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by A_CONTROL\",\n    COUNT(*) FILTER (\n        WHERE ls LIKE 'TERMINAL_%'\n          AND rs LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Rejected by both\",\n    COUNT(*) FILTER (\n        WHERE ln IS NOT NULL AND rn IS NOT NULL\n    ) AS \"Common completed outcomes\",\n    ROUND(SUM(ln-rn),4) AS \"Net PnL difference\",\n    ROUND(SUM(\n        ln/NULLIF(lr,0)-rn/NULLIF(rr,0)\n    ),4) AS \"Total R difference\",\n    ROUND(AVG(ln-rn),4) AS \"PnL per source event difference\"\nFROM base",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -5860,7 +5862,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH le AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='C'), rj AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='A'), lp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='C' AND status='CLOSED'), rp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='A' AND status='CLOSED') SELECT 'C_VWAP vs A_CONTROL' AS \"Pair\", (SELECT count(*) FROM le) AS \"Common source events\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND rj.status='ENTERED') AS \"Accepted by both\", (SELECT count(*) FROM le LEFT JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND (rj.status IS NULL OR rj.status <> 'ENTERED')) AS \"Accepted only by C_VWAP\", (SELECT count(*) FROM rj LEFT JOIN le USING (source_event_key) WHERE rj.status='ENTERED' AND (le.status IS NULL OR le.status <> 'ENTERED')) AS \"Accepted only by A_CONTROL\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status <> 'ENTERED' AND rj.status <> 'ENTERED') AS \"Rejected by both\", (SELECT count(*) FROM lp JOIN rp USING (source_event_key)) AS \"Common completed outcomes\", (SELECT round(sum(lp.net_pnl - rp.net_pnl), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Net PnL difference\", (SELECT round(sum(lp.net_pnl/NULLIF(lp.risk_usdt,0) - rp.net_pnl/NULLIF(rp.risk_usdt,0)), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Total R difference\", (SELECT round(sum(lp.net_pnl - rp.net_pnl) / NULLIF(count(*),0), 4) FROM lp JOIN rp USING (source_event_key)) AS \"PnL per source event difference\"",
+          "rawSql": "WITH l AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='C'\n),\nr AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='A'\n),\nlp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='C' AND status='CLOSED'\n),\nrp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='A' AND status='CLOSED'\n),\nbase AS (\n    SELECT s.source_event_key,\n           l.state AS ls, r.state AS rs,\n           lp.net_pnl AS ln, rp.net_pnl AS rn,\n           lp.risk_usdt AS lr, rp.risk_usdt AS rr\n    FROM research_me_entry_quality_prospective_oos.source_event s\n    LEFT JOIN l USING(source_event_key)\n    LEFT JOIN r USING(source_event_key)\n    LEFT JOIN lp USING(source_event_key)\n    LEFT JOIN rp USING(source_event_key)\n)\nSELECT\n    'C_VWAP vs A_CONTROL' AS \"Pair\",\n    COUNT(*) FILTER (\n        WHERE ls IS NOT NULL AND rs IS NOT NULL\n    ) AS \"Common source events\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED' AND rs='TERMINAL_ENTERED'\n    ) AS \"Accepted by both\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED'\n          AND rs LIKE 'TERMINAL_%'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by C_VWAP\",\n    COUNT(*) FILTER (\n        WHERE rs='TERMINAL_ENTERED'\n          AND ls LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by A_CONTROL\",\n    COUNT(*) FILTER (\n        WHERE ls LIKE 'TERMINAL_%'\n          AND rs LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Rejected by both\",\n    COUNT(*) FILTER (\n        WHERE ln IS NOT NULL AND rn IS NOT NULL\n    ) AS \"Common completed outcomes\",\n    ROUND(SUM(ln-rn),4) AS \"Net PnL difference\",\n    ROUND(SUM(\n        ln/NULLIF(lr,0)-rn/NULLIF(rr,0)\n    ),4) AS \"Total R difference\",\n    ROUND(AVG(ln-rn),4) AS \"PnL per source event difference\"\nFROM base",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -5898,7 +5900,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH le AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='J'), rj AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='C'), lp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='J' AND status='CLOSED'), rp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='C' AND status='CLOSED') SELECT 'J_VWAP_WICK vs C_VWAP' AS \"Pair\", (SELECT count(*) FROM le) AS \"Common source events\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND rj.status='ENTERED') AS \"Accepted by both\", (SELECT count(*) FROM le LEFT JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND (rj.status IS NULL OR rj.status <> 'ENTERED')) AS \"Accepted only by J_VWAP_WICK\", (SELECT count(*) FROM rj LEFT JOIN le USING (source_event_key) WHERE rj.status='ENTERED' AND (le.status IS NULL OR le.status <> 'ENTERED')) AS \"Accepted only by C_VWAP\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status <> 'ENTERED' AND rj.status <> 'ENTERED') AS \"Rejected by both\", (SELECT count(*) FROM lp JOIN rp USING (source_event_key)) AS \"Common completed outcomes\", (SELECT round(sum(lp.net_pnl - rp.net_pnl), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Net PnL difference\", (SELECT round(sum(lp.net_pnl/NULLIF(lp.risk_usdt,0) - rp.net_pnl/NULLIF(rp.risk_usdt,0)), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Total R difference\", (SELECT round(sum(lp.net_pnl - rp.net_pnl) / NULLIF(count(*),0), 4) FROM lp JOIN rp USING (source_event_key)) AS \"PnL per source event difference\"",
+          "rawSql": "WITH l AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='J'\n),\nr AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='C'\n),\nlp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='J' AND status='CLOSED'\n),\nrp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='C' AND status='CLOSED'\n),\nbase AS (\n    SELECT s.source_event_key,\n           l.state AS ls, r.state AS rs,\n           lp.net_pnl AS ln, rp.net_pnl AS rn,\n           lp.risk_usdt AS lr, rp.risk_usdt AS rr\n    FROM research_me_entry_quality_prospective_oos.source_event s\n    LEFT JOIN l USING(source_event_key)\n    LEFT JOIN r USING(source_event_key)\n    LEFT JOIN lp USING(source_event_key)\n    LEFT JOIN rp USING(source_event_key)\n)\nSELECT\n    'J_VWAP_WICK vs C_VWAP' AS \"Pair\",\n    COUNT(*) FILTER (\n        WHERE ls IS NOT NULL AND rs IS NOT NULL\n    ) AS \"Common source events\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED' AND rs='TERMINAL_ENTERED'\n    ) AS \"Accepted by both\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED'\n          AND rs LIKE 'TERMINAL_%'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by J_VWAP_WICK\",\n    COUNT(*) FILTER (\n        WHERE rs='TERMINAL_ENTERED'\n          AND ls LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by C_VWAP\",\n    COUNT(*) FILTER (\n        WHERE ls LIKE 'TERMINAL_%'\n          AND rs LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Rejected by both\",\n    COUNT(*) FILTER (\n        WHERE ln IS NOT NULL AND rn IS NOT NULL\n    ) AS \"Common completed outcomes\",\n    ROUND(SUM(ln-rn),4) AS \"Net PnL difference\",\n    ROUND(SUM(\n        ln/NULLIF(lr,0)-rn/NULLIF(rr,0)\n    ),4) AS \"Total R difference\",\n    ROUND(AVG(ln-rn),4) AS \"PnL per source event difference\"\nFROM base",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -5936,7 +5938,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "WITH le AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='K'), rj AS (SELECT source_event_key, status FROM research_me_entry_quality_prospective_oos.admission_decision WHERE variant_id='C'), lp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='K' AND status='CLOSED'), rp AS (SELECT source_event_key, net_pnl, risk_usdt FROM research_me_entry_quality_prospective_oos.position_ledger WHERE variant_id='C' AND status='CLOSED') SELECT 'K_VWAP_TTL vs C_VWAP' AS \"Pair\", (SELECT count(*) FROM le) AS \"Common source events\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND rj.status='ENTERED') AS \"Accepted by both\", (SELECT count(*) FROM le LEFT JOIN rj USING (source_event_key) WHERE le.status='ENTERED' AND (rj.status IS NULL OR rj.status <> 'ENTERED')) AS \"Accepted only by K_VWAP_TTL\", (SELECT count(*) FROM rj LEFT JOIN le USING (source_event_key) WHERE rj.status='ENTERED' AND (le.status IS NULL OR le.status <> 'ENTERED')) AS \"Accepted only by C_VWAP\", (SELECT count(*) FROM le JOIN rj USING (source_event_key) WHERE le.status <> 'ENTERED' AND rj.status <> 'ENTERED') AS \"Rejected by both\", (SELECT count(*) FROM lp JOIN rp USING (source_event_key)) AS \"Common completed outcomes\", (SELECT round(sum(lp.net_pnl - rp.net_pnl), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Net PnL difference\", (SELECT round(sum(lp.net_pnl/NULLIF(lp.risk_usdt,0) - rp.net_pnl/NULLIF(rp.risk_usdt,0)), 4) FROM lp JOIN rp USING (source_event_key)) AS \"Total R difference\", (SELECT round(sum(lp.net_pnl - rp.net_pnl) / NULLIF(count(*),0), 4) FROM lp JOIN rp USING (source_event_key)) AS \"PnL per source event difference\"",
+          "rawSql": "WITH l AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='K'\n),\nr AS (\n    SELECT source_event_key, state\n    FROM research_me_entry_quality_prospective_oos.event_state\n    WHERE variant_id='C'\n),\nlp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='K' AND status='CLOSED'\n),\nrp AS (\n    SELECT source_event_key, net_pnl, risk_usdt\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    WHERE variant_id='C' AND status='CLOSED'\n),\nbase AS (\n    SELECT s.source_event_key,\n           l.state AS ls, r.state AS rs,\n           lp.net_pnl AS ln, rp.net_pnl AS rn,\n           lp.risk_usdt AS lr, rp.risk_usdt AS rr\n    FROM research_me_entry_quality_prospective_oos.source_event s\n    LEFT JOIN l USING(source_event_key)\n    LEFT JOIN r USING(source_event_key)\n    LEFT JOIN lp USING(source_event_key)\n    LEFT JOIN rp USING(source_event_key)\n)\nSELECT\n    'K_VWAP_TTL vs C_VWAP' AS \"Pair\",\n    COUNT(*) FILTER (\n        WHERE ls IS NOT NULL AND rs IS NOT NULL\n    ) AS \"Common source events\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED' AND rs='TERMINAL_ENTERED'\n    ) AS \"Accepted by both\",\n    COUNT(*) FILTER (\n        WHERE ls='TERMINAL_ENTERED'\n          AND rs LIKE 'TERMINAL_%'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by K_VWAP_TTL\",\n    COUNT(*) FILTER (\n        WHERE rs='TERMINAL_ENTERED'\n          AND ls LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n    ) AS \"Accepted only by C_VWAP\",\n    COUNT(*) FILTER (\n        WHERE ls LIKE 'TERMINAL_%'\n          AND rs LIKE 'TERMINAL_%'\n          AND ls<>'TERMINAL_ENTERED'\n          AND rs<>'TERMINAL_ENTERED'\n    ) AS \"Rejected by both\",\n    COUNT(*) FILTER (\n        WHERE ln IS NOT NULL AND rn IS NOT NULL\n    ) AS \"Common completed outcomes\",\n    ROUND(SUM(ln-rn),4) AS \"Net PnL difference\",\n    ROUND(SUM(\n        ln/NULLIF(lr,0)-rn/NULLIF(rr,0)\n    ),4) AS \"Total R difference\",\n    ROUND(AVG(ln-rn),4) AS \"PnL per source event difference\"\nFROM base",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -6695,8 +6697,8 @@
     {
       "id": 940,
       "type": "table",
-      "title": "Reconciliation errors (must be empty)",
-      "description": "Инварианты ledger. Должны быть равны 0. Тот же набор, что в reconciliation.py и 10_monitoring_sql.md §8.",
+      "title": "Ledger integrity checks — zero violations",
+      "description": "Position and admission integrity, signed funding and full virtual balance reconstruction from entry costs, close-leg cash flows and funding.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -6723,7 +6725,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT 'closed with remaining_size <> 0' AS check_name, count(*) AS n FROM research_me_entry_quality_prospective_oos.position_ledger WHERE status='CLOSED' AND remaining_size <> 0 UNION ALL SELECT 'legs sum <> position_size', count(*) FROM (SELECT p.position_key FROM research_me_entry_quality_prospective_oos.position_ledger p JOIN research_me_entry_quality_prospective_oos.close_leg_ledger l ON l.position_key = p.position_key WHERE p.status='CLOSED' GROUP BY p.position_key, p.position_size HAVING sum(l.quantity) <> p.position_size) x UNION ALL SELECT 'more than one position per source_event_key', count(*) FROM (SELECT source_event_key FROM research_me_entry_quality_prospective_oos.position_ledger GROUP BY 1 HAVING count(*) > 1) y UNION ALL SELECT 'balance reconstruction mismatch', count(*) FROM (SELECT v.variant_id FROM research_me_entry_quality_prospective_oos.virtual_balance v JOIN research_me_entry_quality_prospective_oos.position_ledger p ON p.variant_id = v.variant_id AND p.status='CLOSED' GROUP BY v.variant_id, v.balance HAVING v.balance <> 10000.0 + sum(p.net_pnl)) z",
+          "rawSql": "WITH legs_cash AS (\n    SELECT\n        position_key,\n        SUM(\n            gross_pnl - exit_fee - exit_slippage\n        ) AS cash\n    FROM research_me_entry_quality_prospective_oos.close_leg_ledger\n    GROUP BY position_key\n),\nposition_cash AS (\n    SELECT\n        p.variant_id,\n        p.position_key,\n        p.status,\n        p.net_pnl,\n        COALESCE(l.cash, 0)\n          - p.entry_fee\n          - p.entry_slippage\n          - p.funding_paid AS contribution\n    FROM research_me_entry_quality_prospective_oos.position_ledger p\n    LEFT JOIN legs_cash l USING (position_key)\n),\nvariant_cash AS (\n    SELECT\n        variant_id,\n        SUM(contribution) AS total_cash,\n        COUNT(*) FILTER (\n            WHERE contribution IS NULL\n        ) AS invalid_cash\n    FROM position_cash\n    GROUP BY variant_id\n)\nSELECT 'closed with invalid remaining size' AS check_name,\n       COUNT(*) AS n\nFROM research_me_entry_quality_prospective_oos.position_ledger\nWHERE status='CLOSED'\n  AND (remaining_size IS NULL OR ABS(remaining_size)>0.00000001)\n\nUNION ALL\n\nSELECT 'closed leg quantity mismatch', COUNT(*)\nFROM (\n    SELECT p.position_key\n    FROM research_me_entry_quality_prospective_oos.position_ledger p\n    LEFT JOIN research_me_entry_quality_prospective_oos.close_leg_ledger l\n      ON l.position_key=p.position_key\n    WHERE p.status='CLOSED'\n    GROUP BY p.position_key,p.position_size\n    HAVING COUNT(l.position_key)=0\n       OR p.position_size IS NULL\n       OR ABS(COALESCE(SUM(l.quantity),0)-p.position_size)\n          > 0.00000001 * GREATEST(1,ABS(p.position_size))\n) q\n\nUNION ALL\n\nSELECT 'duplicate position within variant and source', COUNT(*)\nFROM (\n    SELECT variant_id, source_event_key\n    FROM research_me_entry_quality_prospective_oos.position_ledger\n    GROUP BY variant_id, source_event_key\n    HAVING COUNT(*)>1\n) q\n\nUNION ALL\n\nSELECT 'position without TERMINAL_ENTERED', COUNT(*)\nFROM research_me_entry_quality_prospective_oos.position_ledger p\nLEFT JOIN research_me_entry_quality_prospective_oos.event_state e\n  ON e.variant_id=p.variant_id\n AND e.source_event_key=p.source_event_key\nWHERE e.state IS DISTINCT FROM 'TERMINAL_ENTERED'\n\nUNION ALL\n\nSELECT 'TERMINAL_ENTERED without position', COUNT(*)\nFROM research_me_entry_quality_prospective_oos.event_state e\nLEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p\n  ON e.variant_id=p.variant_id\n AND e.source_event_key=p.source_event_key\nWHERE e.state='TERMINAL_ENTERED'\n  AND p.position_key IS NULL\n\nUNION ALL\n\nSELECT 'virtual balance reconstruction mismatch', COUNT(*)\nFROM research_me_entry_quality_prospective_oos.virtual_balance v\nFULL JOIN variant_cash c USING (variant_id)\nWHERE v.variant_id IS NULL\n   OR v.balance IS NULL\n   OR COALESCE(c.invalid_cash, 0) > 0\n   OR ABS(\n        v.balance - (10000 + COALESCE(c.total_cash, 0))\n   ) > 0.000001\n\nUNION ALL\n\nSELECT 'closed position net PnL mismatch', COUNT(*)\nFROM position_cash\nWHERE status = 'CLOSED'\n  AND (\n      net_pnl IS NULL\n      OR contribution IS NULL\n      OR ABS(net_pnl - contribution) > 0.000001\n  )",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -10840,8 +10842,8 @@
     {
       "id": 987,
       "type": "stat",
-      "title": "PIT rejection count",
-      "description": "Сколько наблюдений было PIT-отвергнуто (данные, полученные ПОСЛЕ запрошенного момента, не используются ретроспективно).",
+      "title": "PIT rejections (runtime counter)",
+      "description": "Latest cumulative runtime counter. Not summed across symbols or cycles.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -10995,7 +10997,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE(sum((o.source_coverage->'counters'->>'pit_rejections')::bigint), 0) FROM research_me_entry_quality_prospective_oos.execution_observation o WHERE o.source_coverage->>'kind' = 'MARKET_FEED_HEALTH' AND $__timeFilter(o.captured_at)",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT (l.source_coverage->'counters'->>'pit_rejections')::bigint\n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -11005,8 +11007,8 @@
     {
       "id": 988,
       "type": "stat",
-      "title": "API errors (cumulative)",
-      "description": "КУМУЛЯТИВНЫЕ ошибки API Bybit на пути market feed (fetch котировок / 1-мин свечей / funding). Диагностический счётчик: НИКОГДА не сбрасывается и НИКОГДА не участвует в автоматическом восстановлении статуса (DEGRADED->HEALTHY определяется только текущим циклом, панель 1010).",
+      "title": "API errors (runtime counter)",
+      "description": "Latest cumulative runtime counter. May reset when the runtime restarts.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -11160,7 +11162,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE(sum((o.source_coverage->'counters'->>'api_errors')::bigint), 0) FROM research_me_entry_quality_prospective_oos.execution_observation o WHERE o.source_coverage->>'kind' = 'MARKET_FEED_HEALTH' AND $__timeFilter(o.captured_at)",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT (l.source_coverage->'counters'->>'api_errors')::bigint\n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -11654,7 +11656,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT (SELECT COALESCE(max(v), 'HEALTHY') FROM ( SELECT CASE WHEN (SELECT count(*) FROM research_me_entry_quality_prospective_oos.source_event s WHERE s.captured_at >= now() - interval '10 minutes') = 0 THEN 'SOURCE_CAPTURE_FAILED' ELSE NULL END AS v UNION ALL SELECT CASE WHEN (SELECT count(*) FROM research_me_entry_quality_prospective_oos.execution_observation o WHERE o.source_coverage->>'kind' = 'MARKET_FEED_HEALTH' AND o.captured_at >= now() - interval '10 minutes' AND o.observed_market_price IS NOT NULL) = 0 THEN 'MARKET_FEED_OFFLINE' ELSE NULL END ) x) AS value",
+          "rawSql": "WITH flags AS (\n    SELECT\n        EXISTS (\n            SELECT 1\n            FROM dds.me_long_v2_inverse_short_oos2_v2_event u\n            WHERE u.capture_route='PRE_FILTER_SOURCE'\n              AND u.signal_time > (\n                  SELECT freeze_ts FROM research_me_entry_quality_prospective_oos.activation\n              )\n              AND u.captured_at < NOW()-INTERVAL '10 minutes'\n              AND NOT EXISTS (\n                  SELECT 1 FROM research_me_entry_quality_prospective_oos.source_event s\n                  WHERE s.source_identity=u.event_key\n              )\n        ) AS missing_source,\n        EXISTS (\n            SELECT 1 FROM research_me_entry_quality_prospective_oos.source_event\n            WHERE captured_at>=NOW()-INTERVAL '10 minutes'\n        ) AS recent_source,\n        EXISTS (\n            SELECT 1 FROM research_me_entry_quality_prospective_oos.execution_observation\n            WHERE source_coverage->>'kind'='MARKET_FEED_HEALTH'\n              AND captured_at>=NOW()-INTERVAL '10 minutes'\n              AND observed_market_price IS NOT NULL\n        ) AS recent_market\n)\nSELECT CASE\n    WHEN missing_source THEN 'SOURCE_DELIVERY_GAP'\n    WHEN NOT recent_market THEN 'NO_RECENT_MARKET_OBSERVATION'\n    WHEN NOT recent_source THEN 'NO_RECENT_SOURCE_EVENT'\n    ELSE 'HEALTHY'\nEND AS value\nFROM flags",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -11665,7 +11667,7 @@
       "id": 1010,
       "type": "stat",
       "title": "API errors (current cycle)",
-      "description": "Ошибки API ИМЕННО в текущем цикле. Статус DEGRADED автоматически снимается при нуле в новом успешном цикле, даже если кумулятивный счётчик (988) ненулевой. Скопировано из cumulative-счётчиков никогда не бывает.",
+      "description": "Global cycle counter from latest fresh observation.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -11819,7 +11821,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE((SELECT (o.source_coverage->>'current_cycle_errors')::int FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o), 0) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT (l.source_coverage->>'current_cycle_errors')::bigint\n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -11830,7 +11832,7 @@
       "id": 1011,
       "type": "stat",
       "title": "Consecutive successful feed cycles",
-      "description": "Сколько циклов подряд feed отработал без единой ошибки и без непокрытых окон. Обнуляется только текущей ошибкой; диагностические кумулятивные счётчики при этом не трогаются.",
+      "description": "Global runtime success counter.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -11984,7 +11986,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE((SELECT (o.source_coverage->>'consecutive_successful_cycles')::int FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o), 0) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT (l.source_coverage->>'consecutive_successful_cycles')::bigint\n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -11995,7 +11997,7 @@
       "id": 1012,
       "type": "stat",
       "title": "Unresolved exit data gaps",
-      "description": "Число позиций с НЕвосстановленным разрывом обязательных свечей в exit-walk (п.4.10: NONE/TEMPORARY/RECOVERED/UNRESOLVED). Пока разрыв не закрыт, ни SL/TP, ни TIMEOUT не формируются (никакой fallback-оценки).",
+      "description": "Latest global unresolved exit gap count.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -12149,7 +12151,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE((SELECT (o.source_coverage->>'unresolved_exit_gaps')::int FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o), 0) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT (l.source_coverage->>'unresolved_exit_gaps')::bigint\n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -12159,8 +12161,8 @@
     {
       "id": 1013,
       "type": "stat",
-      "title": "Stale required symbols",
-      "description": "Число ОБЯЗАТЕЛЬНЫХ символов с устаревшей котировкой. Свежесть проверяется по каждому символу отдельно: min(quote_age) запрещён — одна свежая котировка никогда не маскирует устаревшие (п.6).",
+      "title": "Required symbols not confirmed fresh",
+      "description": "Counts required symbols not confirmed fresh in the latest global snapshot.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -12314,7 +12316,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE((SELECT count(*) FROM jsonb_each(o.source_coverage->'required_symbol_freshness') e WHERE (e.value->>'fresh')::bool = FALSE) FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o), 0) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT \n        CASE\n            WHEN jsonb_typeof(\n                l.source_coverage->'required_symbol_freshness'\n            ) = 'object'\n            THEN (\n                SELECT COUNT(*)\n                FROM jsonb_each(\n                    l.source_coverage->'required_symbol_freshness'\n                ) AS e\n                WHERE e.value->>'fresh'\n                      IS DISTINCT FROM 'true'\n            )\n        END\n    \n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -12325,7 +12327,7 @@
       "id": 1014,
       "type": "stat",
       "title": "Required-symbol freshness (detail)",
-      "description": "Текущая свежесть котировок по каждому обязательному символу (age_s / fresh). Карта состояния для диагностики старения конкретного символа.",
+      "description": "One complete global freshness snapshot.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -12478,7 +12480,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT (SELECT COALESCE(o.source_coverage->'required_symbol_freshness', '{}'::jsonb)::text FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT \n        CASE\n            WHEN jsonb_typeof(\n                l.source_coverage->'required_symbol_freshness'\n            ) = 'object'\n            THEN (\n                l.source_coverage->'required_symbol_freshness'\n            )::text\n        END\n    \n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -12489,7 +12491,7 @@
       "id": 1015,
       "type": "stat",
       "title": "Last successful feed cycle",
-      "description": "Момент последнего полностью успешного цикла market feed (0 ошибок и 0 непокрытых окон) — восстанавливается автоматически при возврате к HEALTHY.",
+      "description": "Last successful cycle timestamp from latest snapshot.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -12642,7 +12644,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT to_char((SELECT (o.source_coverage->>'last_successful_cycle_at')::timestamptz FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT \n        to_char(\n            (\n                l.source_coverage->>'last_successful_cycle_at'\n            )::timestamptz AT TIME ZONE 'UTC',\n            'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'\n        )\n    \n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
@@ -12652,8 +12654,8 @@
     {
       "id": 1016,
       "type": "stat",
-      "title": "Unresolved window gaps (feed)",
-      "description": "Число символов с невосстановленными пропусками свечей в рабочем окне market feed (window-разрывы, не exit-walk). Любой ненулевой разрыв держит статус DEGRADED до восстановления данных через rate-limited API.",
+      "title": "Unresolved window gap entries",
+      "description": "Counts individual gap entries in per-symbol arrays from a single global snapshot.",
       "datasource": {
         "type": "postgres",
         "uid": "eg475l8387j0gd"
@@ -12807,7 +12809,7 @@
             "type": "postgres",
             "uid": "eg475l8387j0gd"
           },
-          "rawSql": "SELECT COALESCE((SELECT count(*) FROM jsonb_each(o.source_coverage->'unresolved_gaps') g WHERE (g.value->>'unresolved')::bool = TRUE) FROM (SELECT DISTINCT ON (symbol) * FROM research_me_entry_quality_prospective_oos.execution_observation WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH' ORDER BY symbol, captured_at DESC) o), 0) AS value",
+          "rawSql": "WITH latest AS (\n    SELECT source_coverage\n    FROM research_me_entry_quality_prospective_oos.execution_observation\n    WHERE captured_at >= NOW() - INTERVAL '10 minutes'\n      AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'\n    ORDER BY captured_at DESC, observation_id DESC\n    LIMIT 1\n)\n\nSELECT (\n    SELECT \n        CASE\n            WHEN jsonb_typeof(\n                l.source_coverage->'unresolved_gaps'\n            ) = 'object'\n            THEN (\n                SELECT CASE\n                    WHEN bool_and(\n                        jsonb_typeof(g.value) = 'array'\n                    ) IS FALSE\n                    THEN NULL\n                    ELSE COALESCE(SUM(\n                        CASE\n                            WHEN jsonb_typeof(g.value) = 'array'\n                            THEN jsonb_array_length(g.value)\n                        END\n                    ), 0)\n                END\n                FROM jsonb_each(\n                    l.source_coverage->'unresolved_gaps'\n                ) AS g\n            )\n        END\n    \n    FROM latest l\n) AS value",
           "format": "table",
           "refId": "A",
           "editorMode": "code"
