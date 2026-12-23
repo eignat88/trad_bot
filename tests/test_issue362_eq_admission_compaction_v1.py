@@ -2,6 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.research.me_entry_quality_prospective_oos_v1.decision_index import (
+    PersistedDecisionIndex,
+)
 from app.research.me_entry_quality_prospective_oos_v1.runtime import VariantState
 from app.research.me_entry_quality_prospective_oos_v1.runtime_service import RuntimeService
 from app.research.me_entry_quality_prospective_oos_v1.testing import at
@@ -230,3 +233,89 @@ def test_recovery_compacts_history_without_losing_counts():
         assert health["variants"]["A"]["decisions"] == 1500
         assert health["variants"]["A"]["retained_decisions"] == 1024
         assert health["variants"]["A"]["evicted_decisions"] == 476
+
+
+def test_compaction_many_distinct_events_bounded_attempts():
+    """IR-10: production-shape history (many events, bounded attempts).
+
+    Mirrors the PRODUCTION_SHAPE benchmark workload: 350 distinct source
+    events with 127 attempts each (44 450 decisions) instead of a single
+    event carrying thousands of attempts.  Verifies total counts, the
+    retained window, EXACT index membership for every identity (evicted
+    ones included) and terminal/attempt state preservation.
+    """
+    events = [f"event-{i:04d}" for i in range(350)]
+    attempts_per_event = 127
+    total = len(events) * attempts_per_event
+
+    service = RuntimeService.__new__(RuntimeService)
+    service.repository = object()
+    service._persisted_decisions = PersistedDecisionIndex()
+    service._evicted_decision_counts = {}
+
+    state = VariantState(variant_id="A")
+
+    records = []
+    for event in events:
+        for attempt in range(1, attempts_per_event + 1):
+            records.append(
+                SimpleNamespace(
+                    source_event_key=event,
+                    attempt_no=attempt,
+                    decided_at=at(1),
+                )
+            )
+            service._persisted_decisions.add(
+                ("A", event, attempt)
+            )
+
+    state.decisions = records
+    state.terminal = {event: "SYMBOL_REJECTED" for event in events}
+    state.attempts = {event: attempts_per_event for event in events}
+
+    snapshot = list(records)          # independent copy of the full history
+    rt = SimpleNamespace(
+        state=state,
+        spec=SimpleNamespace(variant_id="A"),
+    )
+
+    service._compact_committed_decisions(rt)
+
+    retained = rt.state.decisions
+    evicted = service._evicted_decision_counts["A"]
+
+    # total counts: retained + evicted == durable history
+    assert len(retained) == 1024
+    assert evicted == total - 1024
+    assert len(retained) + evicted == total
+
+    # retained window is exactly the tail of the full history, in order
+    assert retained == snapshot[-1024:]
+
+    # window boundary arithmetic (first retained decision's identity)
+    first_retained_ordinal = total - 1024 + 1
+    event_index = (first_retained_ordinal - 1) // attempts_per_event
+    attempt_in_event = ((first_retained_ordinal - 1)
+                        % attempts_per_event) + 1
+    assert retained[0].source_event_key == events[event_index]
+    assert retained[0].attempt_no == attempt_in_event
+    assert retained[-1].source_event_key == events[-1]
+    assert retained[-1].attempt_no == attempts_per_event
+
+    # exact membership: the index keeps EVERY identity, evicted or not
+    assert len(service._persisted_decisions) == total
+    assert service._persisted_decisions.range_count == len(events)
+    for event in events:
+        assert ("A", event, 1) in service._persisted_decisions
+        assert ("A", event, attempts_per_event) in service._persisted_decisions
+
+    # absent attempts, unknown events and other variants are not members
+    assert (
+        "A", events[0], attempts_per_event + 1
+    ) not in service._persisted_decisions
+    assert ("A", "event-9999", 1) not in service._persisted_decisions
+    assert ("B", events[0], 1) not in service._persisted_decisions
+
+    # terminal markers and attempt counters are untouched by compaction
+    assert state.terminal == {event: "SYMBOL_REJECTED" for event in events}
+    assert state.attempts == {event: attempts_per_event for event in events}

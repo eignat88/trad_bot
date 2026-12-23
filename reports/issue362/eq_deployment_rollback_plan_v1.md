@@ -88,7 +88,8 @@ Collect:
 Verify the production working directory.
 
 Verify existing source hashes against the approved
-baseline after CRLF-to-LF normalization.
+baseline (pinned canonical LF manifest: section 16)
+after CRLF-to-LF normalization.
 
 Unexpected source differences result in NO_GO.
 
@@ -154,7 +155,9 @@ Execute only after explicit GO.
 5. Install the three modified Python modules.
 6. Install the new decision_index.py module.
 7. Preserve required file permissions and ownership.
-8. Verify installed SHA256 hashes.
+8. Verify installed SHA256 hashes against the
+   canonical LF manifest (section 16). The installed
+   files must be canonical LF and hash-identical.
 9. Validate Python syntax and compatible imports.
 10. Start the target EQ service.
 11. Verify the new MainPID and start timestamp.
@@ -252,12 +255,23 @@ Record:
 - Host memory availability.
 - Runtime cycle continuity.
 - Database persistence activity.
+- PostgreSQL execution-observation relation
+  size and row growth.
 
 A low startup RSS alone is not evidence that
 the memory-growth problem has been resolved.
 
 Evaluate the memory trend against observed workload,
 uptime and the pre-deployment baseline.
+
+health.disk.estimated_bytes and
+health.disk.within_bound describe retained
+in-memory observations only. They are not
+durable PostgreSQL storage indicators and must
+not be used as evidence of database retention
+or disk safety. Production monitoring must
+measure the actual execution-observation
+relation size and row growth separately.
 
 ## 12. Rollback triggers
 
@@ -330,3 +344,47 @@ Remaining workstreams include:
 
 Do not close Issue #362 until all required
 workstreams are accepted or explicitly deferred.
+
+## 16. Reviewed artifact hash manifest (IR-01)
+
+Reviewed artifact reference (Git commit):
+
+319d8bfc04f0a9c377be2cd3f763cf1acd0bed6d
+
+Canonical artifact format: LF line endings.
+
+Expected hash source: the Git blob objects of the
+reviewed commit above. The deployment artifact,
+the working tree and the installed files are all
+verified against these hashes — never against a
+copy of the artifact being installed.
+
+| File (app/research/me_entry_quality_prospective_oos_v1/) | Canonical LF SHA256 |
+|---|---|
+| runtime_service.py | 3d57eace66ac8bf478beeb5428ef6cf341baeac404d525bc026f5e0240bfa03d |
+| observation_capture.py | d512846891d40037ae9ef6099d1de89a51dd5000b550f2cef919a43cca799c7f |
+| persistence.py | d218e7b42b64ebd51a6ba4da1438a93c4853e3e99fdb2820cdf64956be86ce22 |
+| decision_index.py | 2f9252bafd503c398dd52ff123d681f7489b2683f0ea7c81b61ddd505903e3c6 |
+
+Hashing rules:
+
+- Production baseline files may be normalized
+  CRLF-to-LF for source-parity comparison only.
+- Backup files retain their original raw bytes;
+  record the RAW SHA256 of each backed-up file so
+  the restore step can prove byte-exact recovery.
+- Installed canonical LF artifacts must pass exact
+  SHA256 verification against the table above
+  (raw bytes of the installed file, no normalization
+  tolerance on the target).
+- Any unexpected source difference — missing file,
+  hash mismatch, non-LF content, or an unexpected
+  extra module — results in NO_GO.
+
+Repeatable verification:
+
+    python scripts/issue362_eq_artifact_hash_verify_v1.py
+    python scripts/issue362_eq_artifact_hash_verify_v1.py \
+        --installed-dir <package directory on target>
+
+Exit code 0 = PASS, 2 = NO_GO.

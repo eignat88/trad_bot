@@ -186,3 +186,111 @@ def test_runtime_uses_compact_loader(monkeypatch):
         assert health["variants"]["A"]["decisions"] == 5000
         assert health["variants"]["A"]["retained_decisions"] == 1024
         assert health["variants"]["A"]["evicted_decisions"] == 3976
+
+
+def empty_rows():
+    """A genuinely empty durable history (no admissions, no event state)."""
+    return VariantRows(variant_id="A", admissions=[], event_states=[])
+
+
+@pytest.mark.parametrize(
+    "count,expected_retained,expected_evicted",
+    [
+        (0, 0, 0),          # empty history (fresh deployment)
+        (1024, 1024, 0),    # exactly the retention limit
+        (1025, 1024, 1),    # one decision past the limit
+    ],
+)
+def test_compact_loader_history_boundaries(
+    monkeypatch, count, expected_retained, expected_evicted
+):
+    """IR-12: compact-load behaviour at the retention boundary."""
+    rows = empty_rows() if count == 0 else make_rows(count=count)
+    repo = mock_repository(monkeypatch, rows)
+
+    index = PersistedDecisionIndex()
+
+    state, total = repo.load_variant_state_compact(
+        "A",
+        recent_limit=1024,
+        persisted_index=index,
+    )
+
+    # durable count and retained window
+    assert total == count
+    assert len(state.decisions) == expected_retained
+    assert expected_retained == min(count, 1024)
+    assert expected_evicted == max(0, count - 1024)
+
+    # exact index membership over the whole durable history
+    assert len(index) == count
+    assert index.range_count == (1 if count else 0)
+    for i in range(1, count + 1):
+        assert ("A", "test-recovery-event", i) in index
+    assert ("A", "test-recovery-event", count + 1) not in index
+    assert ("A", "unknown-event", 1) not in index
+
+    # recovery invariants vs the full (untruncated) build
+    full = build_variant_state(rows, authoritative=True)
+    if expected_retained:
+        assert state.decisions == full.decisions[-expected_retained:]
+    else:
+        assert state.decisions == []
+    assert state.terminal == full.terminal
+    assert state.attempts == full.attempts
+    assert state.balance == full.balance
+    assert state.pending == full.pending
+    assert state.positions == full.positions
+
+
+@pytest.mark.parametrize(
+    "count,expected_retained,expected_evicted",
+    [
+        (0, 0, 0),
+        (1024, 1024, 0),
+        (1025, 1024, 1),
+    ],
+)
+def test_recover_cumulative_counts_at_boundaries(
+    monkeypatch, count, expected_retained, expected_evicted
+):
+    """IR-12: RuntimeService.recover keeps cumulative counts exact."""
+    from tests.test_me_entry_quality_prospective_oos_v1_runtime_service import (
+        make_service,
+    )
+
+    service, repo, _ = make_service(
+        variant_ids=("A",),
+        active=False,
+    )
+
+    rows = empty_rows() if count == 0 else make_rows(count=count)
+    compact_repo = mock_repository(monkeypatch, rows)
+
+    monkeypatch.setattr(
+        repo,
+        "load_variant_state_compact",
+        compact_repo.load_variant_state_compact,
+        raising=False,
+    )
+
+    service.recover(at(2))
+
+    rt = service.runtimes["A"]
+
+    assert len(rt.state.decisions) == expected_retained
+    assert len(service._persisted_decisions) == count
+    assert service._evicted_decision_counts["A"] == expected_evicted
+
+    # every durable identity is reachable through the index
+    for i in range(1, count + 1):
+        assert ("A", "test-recovery-event", i) in service._persisted_decisions
+
+    health = service.health(at(2))
+
+    assert health["variants"]["A"]["decisions"] == count
+    assert health["variants"]["A"]["retained_decisions"] == expected_retained
+    assert health["variants"]["A"]["evicted_decisions"] == expected_evicted
+
+    # durable rows are never rewritten by recovery or compaction
+    assert len(repo.admission_rows) == 0
