@@ -1,0 +1,14 @@
+﻿
+MODE: BASELINE
+processed=  1000 retained=  1000 evicted=     0 current_mib=2.422 peak_mib=2.423
+processed= 10000 retained= 10000 evicted=     0 current_mib=24.196 peak_mib=24.197
+processed= 30000 retained= 30000 evicted=     0 current_mib=72.590 peak_mib=72.591
+
+MODE: PATCH_B
+processed=  1000 retained=  1000 evicted=     0 current_mib=2.421 peak_mib=2.422
+processed= 10000 retained=  1024 evicted=  8976 current_mib=2.483 peak_mib=2.495
+processed= 30000 retained=  1024 evicted= 28976 current_mib=2.479 peak_mib=2.496
+processed= 60000 retained=  1024 evicted= 58976 current_mib=2.479 peak_mib=2.496
+processed=100000 retained=  1024 evicted= 98976 current_mib=2.486 peak_mib=2.497
+
+BENCHMARK_COMPLETE

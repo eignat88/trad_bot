@@ -34,6 +34,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -49,6 +50,7 @@ from .constants import (
     STATUS_ENTERED,
     VARIANT_IDS,
 )
+from .decision_index import PersistedDecisionIndex
 from .diagnostics import Diagnostics
 from .features import FeatureSnapshot
 from .observation_capture import ExecutionObservation
@@ -941,7 +943,8 @@ def source_event_cursor(ev: SourceEvent) -> str:
 
 
 def build_variant_state(rows: VariantRows, *,
-                        authoritative: bool | None = None) -> VariantState:
+                        authoritative: bool | None = None,
+                        recent_decisions_limit: int | None = None) -> VariantState:
     """Rebuild a :class:`VariantState` from persisted rows — NO re-booking.
 
     * balance comes from ``virtual_balance`` (or the exact cash identity when
@@ -1067,8 +1070,8 @@ def build_variant_state(rows: VariantRows, *,
     if terminal_conflicts:
         state.recovery_state["terminal_conflicts"] = terminal_conflicts
 
-    # Decisions ledger, in frozen order.
-    state.decisions = [
+    # Validate all rows, but optionally retain only recent objects.
+    decision_records = (
         AdmissionRecord(
             source_event_key=str(r["source_event_key"]),
             variant_id=str(r["variant_id"]),
@@ -1081,7 +1084,13 @@ def build_variant_state(rows: VariantRows, *,
             feature_snapshot=None,
         )
         for r in rows.admissions
-    ]
+    )
+    if recent_decisions_limit is None:
+        state.decisions = list(decision_records)
+    else:
+        state.decisions = list(
+            deque(decision_records, maxlen=recent_decisions_limit)
+        )
 
     # Rule 7 — AUTHORITATIVE consistency: the position ledger, the durable
     # TERMINAL_ENTERED marker and the ENTERED admission ledger must agree.
@@ -1576,7 +1585,37 @@ class Repository:
             return {str(r["source_event_key"]) for r in cur.fetchall()}
 
     def load_variant_state(self, variant_id: str) -> VariantState:
-        """Full state reconstruction for restart recovery."""
+        return build_variant_state(
+            self._load_variant_rows(variant_id),
+            authoritative=True,
+        )
+
+    def load_variant_state_compact(
+        self,
+        variant_id: str,
+        *,
+        recent_limit: int,
+        persisted_index: PersistedDecisionIndex,
+    ) -> tuple[VariantState, int]:
+        rows = self._load_variant_rows(variant_id)
+
+        state = build_variant_state(
+            rows,
+            authoritative=True,
+            recent_decisions_limit=recent_limit,
+        )
+
+        for row in rows.admissions:
+            persisted_index.add((
+                variant_id,
+                str(row["source_event_key"]),
+                int(row["attempt_no"]),
+            ))
+
+        return state, len(rows.admissions)
+
+    def _load_variant_rows(self, variant_id: str) -> VariantRows:
+        """Load authoritative recovery rows."""
         if variant_id not in VARIANT_IDS:
             raise PersistenceError(f"unknown variant {variant_id!r}")
         positions = self._execute_read("select_positions", (variant_id,))
@@ -1605,6 +1644,4 @@ class Repository:
             source_events=source_events,
             funding_settlements=settlements,
         )
-        # recovery-grade load: rule-7 consistency must run even if a ledger
-        # came back empty (review D-3 — no silent skip on recovery).
-        return build_variant_state(rows, authoritative=True)
+        return rows

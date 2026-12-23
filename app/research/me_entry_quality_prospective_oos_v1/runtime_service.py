@@ -61,6 +61,7 @@ from .features import (
     SOURCE_MISSING,
     SOURCE_OK,
 )
+from .decision_index import PersistedDecisionIndex
 from .observation_capture import ObservationCapture
 from .persistence import (
     Repository,
@@ -283,6 +284,8 @@ def _accepts_now(fn: Any) -> bool:
 class RuntimeService:
     """Runnable research runtime: capture + admission + exits + persistence."""
 
+    RECENT_DECISIONS_LIMIT = 1024
+
     def __init__(self, *, adapter: UpstreamSourceAdapter,
                  market_feed: Any,
                  repository: Repository | None = None,
@@ -314,13 +317,18 @@ class RuntimeService:
 
         self.capture = SourceCaptureStore(prospective_start=prospective_start)
         self.features = FeatureEngine(self.candle_source)
-        self.observation_capture = ObservationCapture(self.fingerprint)
+        self.observation_capture = ObservationCapture(
+            self.fingerprint,
+            max_rows=1024,
+            max_failures=128,
+        )
         self.runtimes: dict[str, ProspectiveVariantRuntime] = {}
         self.pipeline = SourcePipeline(
             adapter=adapter, store=self.capture, runtimes=self.runtimes,
             repository=repository, prospective_start=prospective_start,
             freeze_ts=freeze_ts, variant_ids=self.variant_ids)
-        self._persisted_decisions: set[tuple[str, str, int]] = set()
+        self._persisted_decisions = PersistedDecisionIndex()
+        self._evicted_decision_counts: dict[str, int] = {}
         self._last_attempt_at: dict[tuple[str, str], dt.datetime] = {}
         #: Exit-evaluation cursor per position: the close_ms of the newest
         #: 1m bar already walked through the STOP_FIRST ladder (Issue #359 —
@@ -403,8 +411,24 @@ class RuntimeService:
                 vid, self.market_feed, self.features, as_of=now,
                 protocol_fingerprint=self.fingerprint,
                 max_open=self.max_open, cooldown_hours=self.cooldown_hours)
+            compact_total = None
+
             if self.repository is not None:
-                rt.state = self.repository.load_variant_state(vid)
+                compact_loader = getattr(
+                    self.repository,
+                    "load_variant_state_compact",
+                    None,
+                )
+
+                if compact_loader is not None:
+                    rt.state, compact_total = compact_loader(
+                        vid,
+                        recent_limit=self.RECENT_DECISIONS_LIMIT,
+                        persisted_index=self._persisted_decisions,
+                    )
+                else:
+                    rt.state = self.repository.load_variant_state(vid)
+
             self.runtimes[vid] = rt
             state = rt.state
             # RC3 repair (ME_ENTRY_QUALITY_ADMISSION_TERMINAL_STATE_REPAIR_V1):
@@ -416,6 +440,12 @@ class RuntimeService:
             for rec in state.decisions:
                 self._persisted_decisions.add(
                     (vid, rec.source_event_key, rec.attempt_no))
+            self._evicted_decision_counts[vid] = (
+                compact_total - len(state.decisions)
+                if compact_total is not None else 0
+            )
+            self._compact_committed_decisions(rt)
+
             summary[vid] = {
                 "balance": state.balance,
                 "positions": len(state.positions),
@@ -1084,6 +1114,35 @@ class RuntimeService:
             if ident not in self._persisted_decisions:
                 self._persist_decision(rt, rec, now)
 
+        self._compact_committed_decisions(rt)
+
+    def _compact_committed_decisions(
+        self, rt: ProspectiveVariantRuntime
+    ) -> None:
+        # Without a durable repository, preserve the complete history.
+        if self.repository is None:
+            return
+
+        decisions = rt.state.decisions
+        excess = len(decisions) - self.RECENT_DECISIONS_LIMIT
+
+        if excess <= 0:
+            return
+
+        vid = rt.spec.variant_id
+
+        # Do not discard any unconfirmed decision.
+        for rec in decisions[:excess]:
+            ident = (vid, rec.source_event_key, rec.attempt_no)
+            if ident not in self._persisted_decisions:
+                return
+
+        del decisions[:excess]
+
+        self._evicted_decision_counts[vid] = (
+            self._evicted_decision_counts.get(vid, 0) + excess
+        )
+
     # -- one service cycle -----------------------------------------------
     def cycle(self, now: dt.datetime | None = None) -> dict[str, Any]:
         pinned = now is not None
@@ -1166,8 +1225,13 @@ class RuntimeService:
     def run(self, *, interval_seconds: float = 1.0,
             max_cycles: int | None = None) -> list[dict[str, Any]]:
         """Service loop.  ``max_cycles=1`` is the ``--once`` mode."""
+        if max_cycles is None:
+            while True:
+                self.cycle()
+                time.sleep(interval_seconds)
+
         reports: list[dict[str, Any]] = []
-        while max_cycles is None or len(reports) < max_cycles:
+        while len(reports) < max_cycles:
             reports.append(self.cycle())
             if max_cycles is not None and len(reports) >= max_cycles:
                 break
@@ -1294,7 +1358,12 @@ class RuntimeService:
                     open_count / self.max_open if self.max_open else 0.0),
                 "capacity_limit": self.max_open,
                 "last_decision_at": last_decision,
-                "decisions": len(state.decisions),
+                "decisions": (
+                    len(state.decisions)
+                    + self._evicted_decision_counts.get(vid, 0)
+                ),
+                "retained_decisions": len(state.decisions),
+                "evicted_decisions": self._evicted_decision_counts.get(vid, 0),
                 "balance": state.balance,
                 "terminal_events": len(state.terminal),
             }
@@ -1340,6 +1409,7 @@ class RuntimeService:
             },
             "disk": {
                 "observation_retention": retention,
+                "estimated_bytes_scope": "in_memory",
                 "estimated_bytes": retention["estimated_bytes"],
                 "max_bytes": OBSERVATION_MAX_BYTES,
                 "within_bound": retention["within_bound"],

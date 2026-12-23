@@ -62,7 +62,20 @@ class ExecutionObservation:
 class ObservationCapture:
     """Append-only capture with an explicit bounded retention."""
 
-    def __init__(self, protocol_fingerprint: str, *, retention_days: int = OBSERVATION_RETENTION_DAYS):
+    def __init__(
+        self, protocol_fingerprint: str, *,
+        retention_days: int = OBSERVATION_RETENTION_DAYS,
+        max_rows: int | None = None,
+        max_failures: int | None = None,
+    ):
+        for limit in (max_rows, max_failures):
+            if limit is not None and limit < 0:
+                raise ValueError("Capture limits must be non-negative")
+        self.max_rows = max_rows
+        self.max_failures = max_failures
+        self.total_recorded = 0
+        self.capacity_evictions = 0
+        self.total_failures = 0
         self.fingerprint = protocol_fingerprint
         self.retention_days = retention_days
         self.rows: list[ExecutionObservation] = []
@@ -90,7 +103,13 @@ class ObservationCapture:
             variant_id=variant_id, protocol_fingerprint=self.fingerprint,
             captured_at=decision_at,
         )
+        self.total_recorded += 1
         self.rows.append(obs)
+        if self.max_rows is not None:
+            overflow = len(self.rows) - self.max_rows
+            if overflow > 0:
+                del self.rows[:overflow]
+                self.capacity_evictions += overflow
         return obs
 
     def record_periodic(self, *, execution_cycle_id: str, observed_at: dt.datetime,
@@ -114,13 +133,18 @@ class ObservationCapture:
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001
+            self.total_failures += 1
             self.failed.append(f"{type(exc).__name__}: {exc}")
+            if self.max_failures is not None:
+                overflow = len(self.failed) - self.max_failures
+                if overflow > 0:
+                    del self.failed[:overflow]
             return None
 
     # -- retention -------------------------------------------------------
     def retention_report(self, as_of: dt.datetime | None = None) -> dict[str, Any]:
-        cutoff = as_of or (dt.datetime.now(dt.timezone.utc)
-                           - dt.timedelta(days=self.retention_days))
+        cutoff = (as_of or dt.datetime.now(dt.timezone.utc)) \
+            - dt.timedelta(days=self.retention_days)
         kept = [r for r in self.rows if (r.decision_at or r.captured_at or cutoff) >= cutoff]
         dropped = len(self.rows) - len(kept)
         self.rows = kept
@@ -135,5 +159,10 @@ class ObservationCapture:
             "rows_per_day_cap": OBSERVATION_MAX_ROWS_PER_DAY,
             "avg_row_bytes": OBSERVATION_AVG_ROW_BYTES,
             "capture_interval_seconds": OBSERVATION_CAPTURE_INTERVAL_SECONDS,
-            "capture_failures": len(self.failed),
+            "capture_failures": self.total_failures,
+            "retained_failure_messages": len(self.failed),
+            "total_recorded": self.total_recorded,
+            "capacity_evictions": self.capacity_evictions,
+            "max_retained_rows": self.max_rows,
+            "retention_scope": "in_memory",
         }
