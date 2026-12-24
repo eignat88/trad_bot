@@ -725,15 +725,15 @@ def seed_funding_obs(db, *, cycle, observed, amount, periods,
 
 
 def seed_funding_durable(db, *, cycle, observed, amount, periods,
-                         position_key, variant, captured=None):
+                         position_key, variant, captured=None, rate=0.01):
     exec_(
         db,
         f"""INSERT INTO {S}.funding_settlement (
             position_key, variant_id, execution_cycle_id, observed_at,
             captured_at, amount, periods_charged, funding_rate
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, 0.01)""",
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
         [position_key, variant, cycle, observed, captured or observed,
-         amount, periods])
+         amount, periods, rate])
 
 
 # -- panel runners ----------------------------------------------------------
@@ -1922,11 +1922,13 @@ def test_f05_settlement_mapper_refuses_non_finite_values():
         with pytest.raises(persistence.PersistenceError,
                            match="periods"):
             persistence.funding_settlement_row(make(periods=bad_periods))
-    # the finite boundary passes with EXACT values
+    # the finite boundary passes with EXACT values (I01: the mapper now
+    # carries the exact Decimal through to SQL binding — compare via the
+    # numeric value, the type itself is part of the I01 contract)
     row = persistence.funding_settlement_row(make())
-    assert row["amount"] == 0.1
+    assert float(row["amount"]) == 0.1
     assert row["periods_charged"] == 1
-    assert row["funding_rate"] == 0.01
+    assert float(row["funding_rate"]) == 0.01
 
 
 def test_f05_non_finite_amount_and_rate_refused_by_the_database(db):
@@ -2916,6 +2918,10 @@ def _create_roles(db) -> list:
 
 def _drop_roles(db, created) -> None:
     """Tear down role grants defensively (objects may be rolled back)."""
+    # a FAILED multi-statement apply leaves this shared connection inside
+    # an aborted transaction — clear it first so teardown never masks the
+    # RED assertion that caused it (Round 5 / I02)
+    exec_(db, "ROLLBACK")
     exec_(db, "RESET ROLE")
     with db.cursor() as cur:
         for role in created:
@@ -3352,6 +3358,8 @@ def test_h03_preflight_is_read_only_and_branches_on_to_regclass(db):
                   "funding_periods_charged = 1 WHERE position_key = 'PF1'")
         with pytest.raises(psycopg2.Error) as ei:
             exec_(db, sql)
+        exec_(db, "ROLLBACK")   # clear the aborted tx (I03: the
+                                # preflight runs inside BEGIN/COMMIT)
         assert "ME_PQO_PREFLIGHT_LEDGER_MISMATCH" in str(ei.value)
         assert "archived evidence" in str(ei.value)
         assert "NEVER modify position_ledger" in str(ei.value)
@@ -3362,6 +3370,7 @@ def test_h03_preflight_is_read_only_and_branches_on_to_regclass(db):
                          captured=at(12), rate=0.01)
         with pytest.raises(psycopg2.Error) as ei:
             exec_(db, sql)
+        exec_(db, "ROLLBACK")
         assert "ME_PQO_PREFLIGHT_LEDGER_MISMATCH" in str(ei.value)
 
         # (4) reconciled history passes the first-apply branch
@@ -3393,12 +3402,538 @@ def test_h03_preflight_is_read_only_and_branches_on_to_regclass(db):
                   "0.01, '')", [at(12), at(12)])
         with pytest.raises(psycopg2.Error) as ei:
             exec_(db, sql)
+        exec_(db, "ROLLBACK")
         assert "ME_PQO_PREFLIGHT_DURABLE_MISMATCH" in str(ei.value)
         # and the append-only contract itself is intact (the corruption
         # could not have come from the writer path)
         with pytest.raises(psycopg2.Error) as ei:
             exec_(db, f"DELETE FROM {S}.funding_settlement "
                       "WHERE execution_cycle_id = 'ghost_dur'")
+        exec_(db, "ROLLBACK")
         assert "IMMUTABLE" in str(ei.value)
+    finally:
+        _drop_roles(db, created)
+
+
+# ===========================================================================
+# Round 5 — I01..I03 (technical review of HEAD 50565bcedf74396008da7595ce93ad82be170b90)
+# ===========================================================================
+
+def _settlement_obs(cycle, *, amount, periods=1, rate=None, captured=None,
+                    observed=None, position_key="P5", variant="A",
+                    symbol="BTCUSDT"):
+    """Full ExecutionObservation stand-in for mapper/Repository tests."""
+    from types import SimpleNamespace
+
+    observed = observed if observed is not None else at(12)
+    return SimpleNamespace(
+        position_key=position_key, variant_id=variant,
+        execution_cycle_id=cycle, observed_at=observed,
+        received_at=observed, decision_at=observed,
+        captured_at=captured, funding_rate=rate,
+        symbol=symbol, observed_market_price=None, mark_price=None,
+        price_source="FUNDING", funding_observed_at=None,
+        source_event_key=None,
+        source_coverage={"kind": "FUNDING_SETTLEMENT"},
+        protocol_fingerprint="fp",
+        ohlcv={"funding_amount": str(amount),
+               "funding_periods_charged": str(periods)})
+
+
+# -- I01: exact precision survives the mapper -> SQL binding ---------------
+
+def test_i01_mapper_preserves_exact_decimal_precision():
+    """I01: ``funding_settlement_row`` must hand the EXACT validated
+    Decimal to the comparator and to SQL binding.
+
+    Before the fix the mapper converted through ``float()`` first
+    (``amount = float(raw_amount)``), so ``'0.1'`` and
+    ``'0.10000000000000001'`` both became ``0.1`` and the downstream
+    ``Decimal(str(...))`` comparison could never see the divergence —
+    the reviewer reproduced exactly this with the HEAD AST.  Both
+    directions of precision divergence, equal values with different
+    scales, signed values and the PG numeric exponent range are pinned.
+    """
+    from decimal import Decimal
+
+    from app.research.me_entry_quality_prospective_oos_v1 import (
+        persistence,
+    )
+
+    # the raw digit string must survive to the row (RED: float() lost
+    # the trailing digits and returned 0.1)
+    row = persistence.funding_settlement_row(
+        _settlement_obs("i1", amount="0.10000000000000001"))
+    assert row["amount"] == Decimal("0.10000000000000001")
+    assert row["amount"] != Decimal("0.1")
+
+    existing = {"position_key": "P5", "variant_id": "A",
+                "amount": Decimal("0.1"), "periods_charged": 1,
+                "captured_at": at(12), "funding_rate": None}
+    # FORWARD divergence (the reviewer's reproduction): durable 0.1,
+    # incoming '0.10000000000000001' must be refused
+    with pytest.raises(persistence.PersistenceError, match="conflicts"):
+        persistence.Repository._ensure_funding_consistent(
+            existing,
+            persistence.funding_settlement_row(
+                _settlement_obs("i1", amount="0.10000000000000001")))
+    # REVERSE direction (durable 0.10000000000000001, incoming 0.1)
+    with pytest.raises(persistence.PersistenceError, match="conflicts"):
+        persistence.Repository._ensure_funding_consistent(
+            dict(existing, amount=Decimal("0.10000000000000001")),
+            persistence.funding_settlement_row(
+                _settlement_obs("i1", amount="0.1")))
+    # equal values with DIFFERENT scales are NOT a conflict
+    persistence.Repository._ensure_funding_consistent(
+        dict(existing, amount=Decimal("0.10")),
+        persistence.funding_settlement_row(_settlement_obs("i1", amount="0.1")))
+
+    # signed amount and rate keep sign and digits exactly
+    signed = persistence.funding_settlement_row(
+        _settlement_obs("i1s", amount="-0.05", rate="-0.0001"))
+    assert signed["amount"] == Decimal("-0.05")
+    assert signed["funding_rate"] == Decimal("-0.0001")
+
+    # the exact exponents PG rejects with 22003 (probe: 1e131071 OK,
+    # 1e131072 / 1e999999 / 1e-16384 / 1e-999999 all 22003) must be
+    # refused loudly by the mapper instead of reaching the driver —
+    # and the representable boundary still maps exactly
+    for bad in ("1e131072", "1e999999", "1e-16384", "1e-999999"):
+        with pytest.raises(persistence.PersistenceError, match="range"):
+            persistence.funding_settlement_row(
+                _settlement_obs("i1r", amount=bad))
+    boundary = persistence.funding_settlement_row(
+        _settlement_obs("i1b", amount="1e131071"))
+    assert boundary["amount"] == Decimal("1e131071")
+    under = persistence.funding_settlement_row(
+        _settlement_obs("i1u", amount="1e-16383"))
+    assert under["amount"] == Decimal("1e-16383")
+
+
+def test_i01_precision_end_to_end_under_runtime_role(db):
+    """I01 end-to-end on PostgreSQL under the RUNTIME role: one atomic
+    transaction writes observation + durable copy, the durable amount is
+    the EXACT input, the mapper row matches the SQL mirror row
+    (amount/rate/captured_at), a forward precision divergence raises, and
+    an equal value with a different scale stays idempotent."""
+    from decimal import Decimal
+
+    from app.research.me_entry_quality_prospective_oos_v1 import (
+        persistence,
+    )
+    from app.research.me_entry_quality_prospective_oos_v1.persistence import (
+        PersistenceError, Repository,
+    )
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        _grant_legacy_writer(db)
+        seed_position(db, key="P5", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+        obs = _settlement_obs("i1db", amount="0.10000000000000001",
+                              rate=-0.0001, position_key="P5")
+        with Repository(db.dsn) as repo:
+            repo.connect()
+            with repo._conn.cursor() as cur:
+                cur.execute("SET ROLE trad_bot_pqo_oos")
+            repo._conn.commit()
+            try:
+                # one atomic observation + durable write (mirror creates
+                # the durable row from the observation in this very tx)
+                with repo.transaction():
+                    repo.insert_execution_observation(obs)
+                    repo.insert_funding_settlement(obs)
+
+                dur = _fetch(
+                    db, f"SELECT amount, funding_rate, captured_at "
+                        f"FROM {S}.funding_settlement "
+                        "WHERE execution_cycle_id = 'i1db'")[0]
+                # durable keeps the EXACT input digits (SQL side) ...
+                assert dur["amount"] == Decimal("0.10000000000000001")
+                # ... and the mapper row matches the mirror row exactly
+                # (signed rate + timestamps included)
+                mrow = persistence.funding_settlement_row(obs)
+                assert mrow["amount"] == dur["amount"]
+                assert mrow["funding_rate"] == dur["funding_rate"]
+                assert mrow["funding_rate"] == Decimal("-0.0001")
+                assert mrow["captured_at"] == dur["captured_at"]
+
+                # a second, ordinary settlement: durable 0.1
+                obs_b = _settlement_obs("i1db_b", amount="0.1", rate=0.01,
+                                        position_key="P5")
+                with repo.transaction():
+                    repo.insert_execution_observation(obs_b)
+                    repo.insert_funding_settlement(obs_b)
+
+                # FORWARD divergence in the DB (the reviewer's case):
+                # durable 0.1 vs incoming 0.10000000000000001 must raise
+                with pytest.raises(PersistenceError, match="conflicts"):
+                    repo.insert_funding_settlement(
+                        _settlement_obs("i1db_b", amount="0.10000000000000001",
+                                        rate=0.01, position_key="P5"))
+                # equal value, different scale: idempotent, no raise
+                repo.insert_funding_settlement(
+                    _settlement_obs("i1db_b", amount="0.10", rate=0.01,
+                                    position_key="P5"))
+            finally:
+                with repo._conn.cursor() as cur:
+                    cur.execute("RESET ROLE")
+                repo._conn.commit()
+    finally:
+        _drop_roles(db, created)
+
+
+# -- I02: first ELIGIBLE evidence, one selection everywhere ----------------
+
+def _i02_triple(db, *, cycle="i2k", position_key="I2", variant="A"):
+    """The reviewer's exact counterexample on ONE natural key:
+    (1) amount='abc' captured 12, (2) 0.1 captured 13 rate .01,
+    (3) 0.1 captured 14 rate .02 — all with observed_at = 12:00."""
+    seed_funding_obs(db, cycle=cycle, observed=at(12), amount="abc",
+                     periods=1, position_key=position_key, variant=variant,
+                     captured=at(12))
+    seed_funding_obs(db, cycle=cycle, observed=at(12), amount=0.1,
+                     periods=1, position_key=position_key, variant=variant,
+                     captured=at(13), rate=0.01)
+    seed_funding_obs(db, cycle=cycle, observed=at(12), amount=0.1,
+                     periods=1, position_key=position_key, variant=variant,
+                     captured=at(14), rate=0.02)
+
+
+def test_i02_first_eligible_evidence_fresh_apply(db):
+    """I02 (fresh apply): a MALFORMED first delivery must not participate
+    in first-evidence ranking — the canonical row is the first ELIGIBLE
+    one (r2, captured 13 / rate .01), the malformed row is censused and
+    the metadata-divergent later row is CONFLICTING_PAYLOAD, and the
+    release applies without a BACKFILL_MISMATCH."""
+    import psycopg2  # noqa: F401  (kept for parity with sibling tests)
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)                      # true pre-102 state
+        seed_position(db, key="I2", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+        _i02_triple(db)
+
+        apply_sql_file(db, MIGRATION_102)    # RED: BACKFILL_MISMATCH abort
+        apply_sql_file(db, GRANTS_102)
+
+        rows = _fetch(db, f"SELECT captured_at, funding_rate, amount "
+                          f"FROM {S}.funding_settlement "
+                          "WHERE execution_cycle_id = 'i2k'")
+        assert len(rows) == 1
+        # the FIRST ELIGIBLE delivery (r2) is canonical — not the
+        # malformed r1, not the later metadata-divergent r3
+        assert rows[0]["captured_at"] == at(13)
+        assert float(rows[0]["funding_rate"]) == 0.01
+        assert float(rows[0]["amount"]) == 0.1
+        # census: malformed first row + metadata-divergent later row
+        assert sorted(_backfill_audit(db)) == [
+            ("i2k", "CONFLICTING_PAYLOAD"),
+            ("i2k", "MALFORMED_AMOUNT")]
+        # idempotent re-apply keeps the exact same state
+        apply_sql_file(db, MIGRATION_102)
+        assert len(_fetch(db, f"SELECT 1 FROM {S}.funding_settlement "
+                              "WHERE execution_cycle_id = 'i2k'")) == 1
+        assert sorted(_backfill_audit(db)) == [
+            ("i2k", "CONFLICTING_PAYLOAD"),
+            ("i2k", "MALFORMED_AMOUNT")]
+    finally:
+        _drop_roles(db, created)
+
+
+def test_i02_first_eligible_live_then_reapply(db):
+    """I02 (live mirror -> migration reapply): the mirror already chose
+    the first ELIGIBLE delivery (r2); the reapply must select the SAME
+    row instead of comparing both eligible metadata payloads against the
+    one durable row (the reviewer's migration abort)."""
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        _grant_legacy_writer(db)
+        seed_position(db, key="I2", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+        # live OLD writer delivers the triple; the mirror quarantines r1,
+        # persists r2 and alarms r3
+        exec_(db, "SET ROLE trad_bot_pqo_oos")
+        _i02_triple(db)
+        exec_(db, "RESET ROLE")
+
+        dur = _fetch(db, f"SELECT captured_at, funding_rate, amount "
+                         f"FROM {S}.funding_settlement "
+                         "WHERE execution_cycle_id = 'i2k'")
+        assert len(dur) == 1
+        assert dur[0]["captured_at"] == at(13)
+        assert float(dur[0]["funding_rate"]) == 0.01
+        assert sorted(_mirror_audit(db)) == [
+            ("i2k", "CONFLICTING_PAYLOAD"),
+            ("i2k", "MALFORMED_AMOUNT")]
+
+        # migration reapply: same canonical selection, no MISMATCH abort
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        dur = _fetch(db, f"SELECT captured_at, funding_rate, amount "
+                         f"FROM {S}.funding_settlement "
+                         "WHERE execution_cycle_id = 'i2k'")
+        assert len(dur) == 1
+        assert dur[0]["captured_at"] == at(13)
+        assert float(dur[0]["funding_rate"]) == 0.01
+        # the backfill censuses exactly the same two non-canonical rows
+        assert sorted(_backfill_audit(db)) == [
+            ("i2k", "CONFLICTING_PAYLOAD"),
+            ("i2k", "MALFORMED_AMOUNT")]
+    finally:
+        _drop_roles(db, created)
+
+
+def test_i02_preflight_durable_must_match_canonical_source(db):
+    """I02 (preflight): a durable row that matches ONLY the non-canonical
+    r3 source (captured 14 / rate .02) must HALT — the preflight compares
+    against the CHOSEN first eligible source, not any matching record."""
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        apply_sql_file(db, MIGRATION_102)    # empty schema first (the
+        apply_sql_file(db, GRANTS_102)       # durable table must exist)
+        _grant_legacy_writer(db)
+        seed_position(db, key="I2", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+        # durable evidence exists ONLY with r3's metadata (the reviewer's
+        # "durable row matching only row3") — planted directly
+        seed_funding_durable(db, cycle="i2k", observed=at(12), amount="0.1",
+                             periods=1, position_key="I2", variant="A",
+                             captured=at(14), rate=0.02)
+        # the live writer then delivers the triple; the mirror keeps the
+        # planted first row (financially identical, metadata divergent)
+        exec_(db, "SET ROLE trad_bot_pqo_oos")
+        _i02_triple(db)
+        exec_(db, "RESET ROLE")
+
+        sql = PREFLIGHT_102.read_text(encoding="utf-8")
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, sql)
+        exec_(db, "ROLLBACK")
+        assert "ME_PQO_PREFLIGHT_DURABLE_MISMATCH" in str(ei.value)
+    finally:
+        _drop_roles(db, created)
+
+
+def test_i02_preflight_typed_duplicate_comparisons(db):
+    """I02 (preflight comparisons): equal values with different decimal
+    scales ('0.1' vs '0.10', identical metadata) are NOT a financial
+    duplicate conflict — the bookkeeping compares typed numerics, never
+    ``amount::text``.  A REAL financial divergence still halts."""
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)
+        # scale-dup position: ledger 0.1 / period 1
+        seed_position(db, key="I2a", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+        # two identical-metadata deliveries, numerically equal amounts
+        seed_funding_obs(db, cycle="i2s", observed=at(12), amount="0.1",
+                         periods=1, position_key="I2a", variant="A",
+                         captured=at(13), rate=0.01)
+        seed_funding_obs(db, cycle="i2s", observed=at(12), amount="0.10",
+                         periods=1, position_key="I2a", variant="A",
+                         captured=at(13), rate=0.01)
+        sql = PREFLIGHT_102.read_text(encoding="utf-8")
+        # RED: string amount::text distinguished 0.1 from 0.10 and the
+        # preflight raised ME_PQO_PREFLIGHT_DUPLICATE_CONFLICT
+        exec_(db, sql)
+
+        # financial conflict control: a REAL divergence still halts
+        seed_position(db, key="I2b", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+        seed_funding_obs(db, cycle="i2c", observed=at(12), amount="0.1",
+                         periods=1, position_key="I2b", variant="A",
+                         captured=at(13), rate=0.01)
+        seed_funding_obs(db, cycle="i2c", observed=at(12), amount="0.2",
+                         periods=1, position_key="I2b", variant="A",
+                         captured=at(13), rate=0.01)
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, sql)
+        exec_(db, "ROLLBACK")
+        assert "ME_PQO_PREFLIGHT_DUPLICATE_CONFLICT" in str(ei.value)
+    finally:
+        _drop_roles(db, created)
+
+
+def test_i02_migration_duplicate_check_is_typed(db):
+    """I02 (migration check 1): the natural-key duplicate detector must
+    compare TYPED values — '0.1' and '0.10' with identical metadata are
+    the same financial record (equal decimal scales are not a conflict),
+    while a real financial divergence still fails the release."""
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)
+        seed_position(db, key="I2m", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+        # identical metadata, numerically equal amounts (different scales)
+        seed_funding_obs(db, cycle="i2e", observed=at(12), amount="0.1",
+                         periods=1, position_key="I2m", variant="A",
+                         captured=at(13), rate=0.01)
+        seed_funding_obs(db, cycle="i2e", observed=at(12), amount="0.10",
+                         periods=1, position_key="I2m", variant="A",
+                         captured=at(13), rate=0.01)
+        # RED: the string-concat HAVING raised
+        # ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT on equal decimals
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        rows = _fetch(db, f"SELECT amount FROM {S}.funding_settlement "
+                          "WHERE execution_cycle_id = 'i2e'")
+        assert len(rows) == 1
+        assert float(rows[0]["amount"]) == 0.1
+        assert _backfill_audit(db) == []      # no conflict censused
+
+        # financial conflict control: a real divergence still fails
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.1, "
+                  "funding_periods_charged = 1 WHERE position_key = 'I2m'")
+        seed_funding_obs(db, cycle="i2f", observed=at(12), amount="0.1",
+                         periods=1, position_key="I2m", variant="A",
+                         captured=at(13), rate=0.01)
+        seed_funding_obs(db, cycle="i2f", observed=at(12), amount="0.2",
+                         periods=1, position_key="I2m", variant="A",
+                         captured=at(13), rate=0.01)
+        with pytest.raises(psycopg2.Error) as ei:
+            apply_sql_file(db, MIGRATION_102)
+        exec_(db, "ROLLBACK")
+        assert "ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT" in str(ei.value)
+    finally:
+        _drop_roles(db, created)
+
+
+# -- I03: fail-closed psql invocation + real psql smoke ---------------------
+
+def _psql_binary():
+    """Locate a real psql (CI PATH or the local PostgreSQL 17 install)."""
+    import shutil
+
+    found = shutil.which("psql")
+    if found:
+        return found
+    for candidate in (
+            r"C:\Program Files\PostgreSQL\17\bin\psql.exe",
+            r"C:\Program Files\PostgreSQL\16\bin\psql.exe"):
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def test_i03_preflight_psql_fail_closed(db):
+    """I03: the documented preflight invocation must be fail-closed.
+
+    ``psql`` continues after SQL errors by default (documented script
+    error exit 3 needs ON_ERROR_STOP), so the plan and the preflight
+    header must ship ``-X -v ON_ERROR_STOP=1 -d <explicit db>`` inside a
+    bounded READ ONLY transaction with a nonzero exit check — and a real
+    psql run must exit 0 on a clean schema and 3 on an intentional
+    mismatch BEFORE any migration is applied (no production is touched)."""
+    import os
+    import subprocess
+
+    import psycopg2
+
+    text = PREFLIGHT_102.read_text(encoding="utf-8")
+    plan = (_ROOT / "reports"
+            / "issue371_pr371_round3_deployment_rollback_plan_v1.md"
+            ).read_text(encoding="utf-8")
+    # the preflight itself opens the bounded read-only session
+    for marker in ("BEGIN TRANSACTION READ ONLY", "SET LOCAL lock_timeout",
+                   "SET LOCAL statement_timeout", "ON_ERROR_STOP", "-X",
+                   "-d "):
+        assert marker in text, marker
+    # the plan documents the fail-closed psql invocation + exit check
+    for marker in ("ON_ERROR_STOP=1", "-X", "-d ", "|| exit",
+                   "READ ONLY"):
+        assert marker in plan, marker
+
+    psql = _psql_binary()
+    if psql is None:
+        pytest.skip("no psql binary on this machine (structural checks ran)")
+
+    seed_activation(db)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)
+        seed_position(db, key="PF3", variant="A",
+                      entered=at(11, 49, 58, 741648), size=1.0,
+                      remaining=0.0, status="CLOSED",
+                      closed_at=at(13, 49, 58, 741648),
+                      net_pnl=0.0, funding_paid=0.0, funding_periods=0)
+        params = db.get_dsn_parameters()
+        conninfo = (f"host={params['host']} port={params['port']} "
+                    f"dbname={params['dbname']} user={params['user']}")
+        env = dict(os.environ)
+
+        def run_psql() -> int:
+            proc = subprocess.run(
+                [psql, "-X", "-v", "ON_ERROR_STOP=1", "-d", conninfo,
+                 "-f", str(PREFLIGHT_102)],
+                capture_output=True, env=env,
+                encoding="utf-8", errors="replace")
+            return proc.returncode
+
+        # (1) clean pre-102 schema: real psql exits 0
+        assert run_psql() == 0
+
+        # (2) intentional mismatch (missing history): nonzero exit —
+        # the SQL RAISE is a reliable shell gate only with ON_ERROR_STOP
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.3, "
+                  "funding_periods_charged = 1 WHERE position_key = 'PF3'")
+        assert run_psql() == 3
+
+        # (3) reconciled history passes again
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.0, "
+                  "funding_periods_charged = 0 WHERE position_key = 'PF3'")
+        assert run_psql() == 0
+
+        # (4) post-102 branch also exits 0 (read-only reapply check)
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        assert run_psql() == 0
+
+        # (5) and the reapply branch still fail-closes on mismatch
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.3, "
+                  "funding_periods_charged = 1 WHERE position_key = 'PF3'")
+        assert run_psql() == 3
     finally:
         _drop_roles(db, created)

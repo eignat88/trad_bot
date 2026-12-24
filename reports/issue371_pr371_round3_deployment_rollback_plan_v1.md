@@ -44,19 +44,38 @@ apply. Step 0 is therefore the shipped, strictly read-only preflight
 file, which runs cleanly on **both** sides of the migration:
 
 ```bash
-psql -f sql/preflight/102_me_entry_quality_funding_settlement_preflight.sql
+psql -X -v ON_ERROR_STOP=1 \
+  -d "host=<db-host> dbname=trad_bot user=<owner>" \
+  -f sql/preflight/102_me_entry_quality_funding_settlement_preflight.sql \
+  || exit 1
 ```
+
+I03 (Round 5): this invocation is **fail-closed**. `psql` continues
+after SQL errors by default, so the SQL `RAISE` alone is not a reliable
+shell gate; `-v ON_ERROR_STOP=1` aborts the script with the documented
+script error exit 3 (https://www.postgresql.org/docs/17/app-psql.html),
+the explicit `|| exit 1` check stops the deploy on any nonzero exit,
+`-X` disables the startup file, and `-d` pins the **explicit target
+database**. The file itself opens its own `BEGIN TRANSACTION READ ONLY`
+with bounded `SET LOCAL lock_timeout='5s'` and
+`SET LOCAL statement_timeout='60s'`, so the preflight can never take an
+unbounded lock and needs no caller-side session setup. The real `psql`
+success (exit 0) and intentional-mismatch (exit 3) paths are
+smoke-tested on scratch schemas **before any migration is applied** by
+`test_i03_preflight_psql_fail_closed`, in addition to the H03
+read-only/branching assertions.
 
 The preflight branches on `to_regclass('…​.funding_settlement')`:
 
 * **pre-102 (first apply)** — the canonical classifier (same reason
   order, same safe numeric conversion limited to SQLSTATEs 22P02/22003,
-  same first-evidence rule as migration 102) runs over the legacy
-  `execution_observation` + `position_ledger` sources only, then
+  same first-ELIGIBLE-evidence rule as migration 102) runs over the
+  legacy `execution_observation` + `position_ledger` sources only, then
   reconciles every ledger claim against the eligible source evidence;
 * **post-102 (reapply)** — additionally proves every durable
-  `funding_settlement` row has an identical source record (identity,
-  financial value, knowledge time).
+  `funding_settlement` row matches the *chosen* first eligible source
+  record of its natural key (identity, TYPED financial value,
+  knowledge time).
 
 Any divergence halts with `ME_PQO_PREFLIGHT_LEDGER_MISMATCH`,
 `ME_PQO_PREFLIGHT_DUPLICATE_CONFLICT`, `ME_PQO_PREFLIGHT_TEMPORAL_MISMATCH`

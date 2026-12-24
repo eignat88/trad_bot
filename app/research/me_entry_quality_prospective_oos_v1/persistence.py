@@ -38,7 +38,7 @@ import math
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterator, Mapping, Sequence
 
 import psycopg2
@@ -501,6 +501,35 @@ def _canonical_decimal(value: Any) -> Decimal | None:
     return Decimal(str(value))
 
 
+def _exact_decimal(value: Any) -> Decimal:
+    """Exact Decimal straight from the evidence value (I01).
+
+    Never through ``float()``: a digit string from ohlcv is parsed
+    verbatim, a float is converted via its shortest round-trip repr —
+    the very same text psycopg2 binds — so the runtime row, the SQL
+    binding and the mirror row are one numeric value.
+    """
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def _require_pg_numeric_range(value: Decimal, field: str) -> None:
+    """Refuse exponents PostgreSQL rejects with SQLSTATE 22003 (I01).
+
+    Empirically probed on PostgreSQL 17.2: ``1e131071`` OK /
+    ``1e131072`` -> 22003 (integer side) and ``1e-16383`` OK /
+    ``1e-16384`` -> 22003 (fractional side).  The mapper must fail with
+    a clear ``PersistenceError`` instead of letting the driver raise a
+    raw database error mid-transaction.
+    """
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent > 131071 \
+            or exponent < -16383:
+        raise PersistenceError(
+            f"funding settlement with {field} out of range")
+
+
 def _fo(value: Any) -> float | None:
     if value is None:
         return None
@@ -733,6 +762,16 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     ``observed_at`` is refused as incoherent — knowledge time may never
     precede the economic event, so the point-in-time panels can never
     read a settlement before it was observable.
+
+    I01 (exact financial identity): the amount and the rate are handed
+    on as the EXACT validated ``Decimal`` — never converted through
+    ``float()`` first, which would discard digits before
+    ``_ensure_funding_consistent`` ever compares them (``'0.1'`` and
+    ``'0.10000000000000001'`` both became ``0.1``).  The same digits
+    reach SQL binding and therefore match the SQL mirror row exactly;
+    exponents PostgreSQL rejects with 22003 are refused here with a
+    clear ``PersistenceError`` (``out of range``) instead of a raw
+    driver error mid-transaction.
     """
     if obs.position_key is None or obs.variant_id is None:
         raise PersistenceError("funding settlement without position identity")
@@ -740,8 +779,8 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     if isinstance(raw_amount, bool):
         raise PersistenceError("funding settlement without amount/periods")
     try:
-        amount = float(raw_amount)
-    except (TypeError, ValueError, OverflowError) as exc:
+        amount = _exact_decimal(raw_amount)
+    except (InvalidOperation, ValueError, TypeError) as exc:
         raise PersistenceError(
             "funding settlement without amount/periods") from exc
     raw_periods = obs.ohlcv.get("funding_periods_charged")
@@ -764,12 +803,20 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     # R2-F05: neither NaN nor ±Infinity is evidence of a cash flow (the
     # table CHECK refuses them as well — defence in depth, and the mapper
     # fails with a clear PersistenceError instead of a SQL error).
-    if not math.isfinite(amount):
+    if not amount.is_finite():
         raise PersistenceError("funding settlement with non-finite amount")
-    rate = _fo(obs.funding_rate)
-    if rate is not None and not math.isfinite(rate):
-        raise PersistenceError(
-            "funding settlement with non-finite funding_rate")
+    _require_pg_numeric_range(amount, "amount")
+    rate = None
+    if obs.funding_rate is not None:
+        try:
+            rate = _exact_decimal(obs.funding_rate)
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise PersistenceError(
+                "funding settlement with non-finite funding_rate") from exc
+        if not rate.is_finite():
+            raise PersistenceError(
+                "funding settlement with non-finite funding_rate")
+        _require_pg_numeric_range(rate, "funding_rate")
     # G04: coherent timestamps — knowledge never precedes the event
     captured = obs.captured_at or obs.decision_at
     if captured is None or captured < obs.observed_at:
