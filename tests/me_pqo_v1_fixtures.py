@@ -65,6 +65,9 @@ MIGRATION_PATHS = (
     / "100_me_entry_quality_source_capture_accounting_v1.sql",
     REPO_ROOT / "sql" / "migrations"
     / "101_me_entry_quality_exit_path_integrity_v1.sql",
+    # PR #371 R1 — durable, retention-free funding settlement storage.
+    REPO_ROOT / "sql" / "migrations"
+    / "102_me_entry_quality_funding_settlement_durable_v1.sql",
 )
 
 PG_HOST = os.environ.get("ME_PQO_TEST_HOST", "127.0.0.1")
@@ -220,6 +223,7 @@ class InMemoryRepository:
         self.leg_rows: list[dict[str, Any]] = []
         self.balance_rows: dict[str, tuple[float, dt.datetime]] = {}
         self.observation_rows: list[dict[str, Any]] = []
+        self.funding_settlement_rows: list[dict[str, Any]] = []
         self.diagnostic_rows: list[dict[str, Any]] = []
         self.event_state_rows: dict[tuple[str, str], dict[str, Any]] = {}
         self.manifest_rows: dict[str, dict[str, Any]] = {}
@@ -255,6 +259,7 @@ class InMemoryRepository:
             "admission": self.admission_rows, "pos": self.position_rows,
             "legs": self.leg_rows, "bal": self.balance_rows,
             "obs": self.observation_rows, "diag": self.diagnostic_rows,
+            "funding": self.funding_settlement_rows,
             "state": self.event_state_rows, "man": self.manifest_rows,
             "disp": self.disposition_rows, "runs": self.runtime_run_rows,
             "cursors": self.cursors,
@@ -274,6 +279,7 @@ class InMemoryRepository:
             self.balance_rows = snapshot["bal"]
             self.observation_rows = snapshot["obs"]
             self.diagnostic_rows = snapshot["diag"]
+            self.funding_settlement_rows = snapshot["funding"]
             self.event_state_rows = snapshot["state"]
             self.manifest_rows = snapshot["man"]
             self.disposition_rows = snapshot["disp"]
@@ -332,6 +338,22 @@ class InMemoryRepository:
             execution_observation_row,
         )
         self.observation_rows.append(execution_observation_row(obs))
+
+    def insert_funding_settlement(self, obs: ExecutionObservation) -> None:
+        """Durable retention-free settlement copy (migration 102, R1).
+
+        Mirrors the SQL natural key (execution_cycle_id, observed_at): a
+        redelivered settlement is idempotent, never duplicated.
+        """
+        from app.research.me_entry_quality_prospective_oos_v1.persistence import (
+            funding_settlement_row,
+        )
+        row = funding_settlement_row(obs)
+        key = (row["execution_cycle_id"], row["observed_at"])
+        for existing in self.funding_settlement_rows:
+            if (existing["execution_cycle_id"], existing["observed_at"]) == key:
+                return
+        self.funding_settlement_rows.append(row)
 
     def insert_diagnostic(self, source_event_key: str, variant_id: str,
                           captured_at: dt.datetime, diag: Diagnostics) -> None:

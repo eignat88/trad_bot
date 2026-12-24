@@ -711,6 +711,10 @@ class RuntimeService:
                 self.repository.upsert_virtual_balance(
                     rt.spec.variant_id, rt.state.balance, now)
                 self.repository.insert_execution_observation(obs)
+                # Durable retention-free copy (migration 102, PR #371 R1):
+                # written atomically with the ledger advance, so funding
+                # history never depends on execution_observation retention.
+                self.repository.insert_funding_settlement(obs)
 
     # -- pending queue + TTL sweep ---------------------------------------
     def _process_pending(self, rt: ProspectiveVariantRuntime,

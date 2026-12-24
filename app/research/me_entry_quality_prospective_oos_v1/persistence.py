@@ -162,6 +162,21 @@ SQL_STATEMENTS: dict[str, str] = {
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
         )
     """,
+    # Durable, retention-free funding evidence (migration 102 / PR #371 R1).
+    # Written in the SAME transaction as insert_execution_observation so the
+    # lifetime funding history can never depend on the 90-day retention of
+    # execution_observation.  ON CONFLICT keeps a redelivered settlement
+    # idempotent (natural key = execution_cycle_id + observed_at).
+    "insert_funding_settlement": f"""
+        INSERT INTO {_S}.funding_settlement (
+            position_key, variant_id, execution_cycle_id, observed_at,
+            captured_at, amount, periods_charged, funding_rate,
+            protocol_fingerprint
+        ) VALUES (
+            %s, %s, %s, %s, %s, %s, %s, %s, %s
+        )
+        ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING
+    """,
     "insert_diagnostic": f"""
         INSERT INTO {_S}.diagnostic_feature (
             source_event_key, variant_id, captured_at, delta_ratio_5m,
@@ -674,6 +689,38 @@ def execution_observation_row(obs: ExecutionObservation) -> dict[str, Any]:
         "variant_id": obs.variant_id,
         "protocol_fingerprint": obs.protocol_fingerprint,
         "captured_at": obs.captured_at or obs.decision_at,
+    }
+
+
+def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
+    """Durable retention-free settlement row (migration 102 / PR #371 R1).
+
+    Derived from the very same immutable observation the runtime writes in
+    the same transaction, so the durable copy can never diverge from the
+    execution_observation evidence.  A settlement without an amount or a
+    period is not evidence and is refused loudly (the reconciliation in
+    panels 310/313/940 fails closed without it).
+    """
+    if obs.position_key is None or obs.variant_id is None:
+        raise PersistenceError("funding settlement without position identity")
+    try:
+        amount = float(obs.ohlcv["funding_amount"])
+        periods = int(obs.ohlcv["funding_periods_charged"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PersistenceError(
+            "funding settlement without amount/periods") from exc
+    if amount != amount:  # NaN is not evidence
+        raise PersistenceError("funding settlement with non-finite amount")
+    return {
+        "position_key": obs.position_key,
+        "variant_id": obs.variant_id,
+        "execution_cycle_id": obs.execution_cycle_id,
+        "observed_at": obs.observed_at,
+        "captured_at": obs.captured_at or obs.decision_at,
+        "amount": amount,
+        "periods_charged": periods,
+        "funding_rate": _fo(obs.funding_rate),
+        "protocol_fingerprint": obs.protocol_fingerprint,
     }
 
 
@@ -1411,6 +1458,21 @@ class Repository:
             row["funding_rate"], row["funding_observed_at"],
             row["source_coverage"], row["source_event_key"], row["position_key"],
             row["variant_id"], row["protocol_fingerprint"], row["captured_at"],
+        ))
+
+    def insert_funding_settlement(self, obs: ExecutionObservation) -> None:
+        """Persist the durable retention-free copy of one settlement (102).
+
+        Called in the SAME transaction as :meth:`insert_execution_observation`
+        so the lifetime funding history survives the execution_observation
+        retention purge (PR #371 R1).
+        """
+        row = funding_settlement_row(obs)
+        self._execute("insert_funding_settlement", (
+            row["position_key"], row["variant_id"], row["execution_cycle_id"],
+            row["observed_at"], row["captured_at"], row["amount"],
+            row["periods_charged"], row["funding_rate"],
+            row["protocol_fingerprint"],
         ))
 
     def insert_diagnostic(self, source_event_key: str, variant_id: str,
