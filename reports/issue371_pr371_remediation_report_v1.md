@@ -160,8 +160,17 @@ Routing note: this PR's changed paths match no governed scope, so
 frozen-trading fingerprints) — both reproduced green locally; the PR does
 not touch HTF/Phase-2 files, so the classification is `NO_PHASE2`.
 
-**CI runs:** *(filled in after the push — see the commit message / PR
-checks for the authoritative `main-pr-safety` conclusion.)*
+**CI runs** for remediation commit `0c267c7` on
+https://github.com/eignat88/trad_bot/pull/371:
+
+| Workflow | Result | Run |
+|---|---|---|
+| Main PR Safety (compileall, paper-safety, HTF scope routing, MDV1 scope routing, default-deny MDV1 regression gate, frozen-trading fingerprint guard) | ✅ **pass** (31 s) | [runs/51539073835](https://github.com/eignat88/trad_bot/actions/runs/51539073835) |
+| Inverse SHORT preflight and regression (offline) | ✅ **pass** (29 s) | [runs/51539073974](https://github.com/eignat88/trad_bot/actions/runs/51539073974) |
+| Bybit retry budget regression (offline) | ✅ **pass** (54 s) | [runs/51539073850](https://github.com/eignat88/trad_bot/actions/runs/51539073850) |
+
+PR state: **Draft**, `mergeable: MERGEABLE`, `mergeStateStatus: CLEAN`,
+no merge performed.
 
 ---
 
