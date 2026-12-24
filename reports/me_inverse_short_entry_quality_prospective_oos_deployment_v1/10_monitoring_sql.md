@@ -260,9 +260,15 @@ SELECT relname AS table_name,
  ORDER BY pg_total_relation_size(c.oid) DESC;
 
 -- 10.2 Строки наблюдений старше 90 дней (кандидаты на ретеншн-очистку)
+-- G05 (Round 3): канонический предикат — по captured_at (время доступа,
+-- НЕ observed_at), с исключением funding-истории и неизвестного kind:
+-- триггер защитит и строку с funding_amount, и строку с kind IS NULL,
+-- но задание должно использовать корректный предикат с первого запуска.
 SELECT count(*) AS rows_past_retention
   FROM research_me_entry_quality_prospective_oos.execution_observation
- WHERE observed_at < now() - interval '90 days';
+ WHERE captured_at < NOW() - INTERVAL '90 days'
+   AND source_coverage->>'kind' <> 'FUNDING_SETTLEMENT'
+   AND NOT (ohlcv ? 'funding_amount');
 
 -- 10.3 Общий размер схемы
 SELECT pg_size_pretty(SUM(pg_total_relation_size(c.oid)))

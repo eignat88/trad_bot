@@ -4,7 +4,8 @@
 -- Experiment: ME_INVERSE_SHORT_ENTRY_QUALITY_PROSPECTIVE_OOS_V1
 -- Target DB : trad_bot  (RESEARCH schema only; touches no dds.* table)
 -- Task      : PR #371 remediation R1 — durable Funding Settlement storage,
---             plus Round 2 findings R2-F02 / R2-F03 / R2-F05 / R2-F06.
+--             Round 2 findings R2-F02 / R2-F03 / R2-F05 / R2-F06 and
+--             Round 3 findings G01 / G02 / G04 (review of HEAD 34c32b6).
 --
 -- Problem
 -- -------
@@ -23,28 +24,44 @@
 --   * NEW append-only table funding_settlement — the durable, indexed,
 --     RETENTION-FREE source of funding evidence.  There is no purge path
 --     at all: UPDATE and DELETE are refused by trigger.
---   * R2-F03: the backfill is verified ROW BY ROW inside the same
+--   * R2-F03 + G02: the backfill is verified inside the same
 --     transaction — conflicting-duplicate refusal, per-record presence,
---     per-record identity/financial equality and per-position financial
---     totals.  Any mismatch RAISEs and the WHOLE transaction (CREATE
---     TABLE included) rolls back atomically.
---   * R2-F05: non-finite amounts/rates (NaN, ±Infinity) are never
+--     per-record identity/financial/timestamp equality, per-position
+--     financial totals, an EXTRA-row census (a durable row no source
+--     record accounts for) and a per-POSITION LEDGER reconciliation
+--     against position_ledger.funding_paid / funding_periods_charged.
+--     Every REJECTED source record (missing identity, missing payload,
+--     malformed or non-finite amount, malformed periods, unknown
+--     position) is persisted to funding_settlement_audit with an
+--     explicit reason — the rejected-source census the review demanded.
+--     Out-of-window settlements are DIFFERENT: they FAIL the release
+--     (ME_PQO_FUNDING_TEMPORAL_INCONSISTENT via the guard) instead of
+--     being censused, because temporal corruption must stop a deploy.
+--   * G01: the DB-side mirror now implements an EXPLICIT error contract
+--     — reject-vs-quarantine.  Every EXPECTED malformed field
+--     quarantines the durable copy into funding_settlement_audit with a
+--     reason while the observation, and the OLD writer's transaction,
+--     always survive (quarantine-and-audit, never a blanket swallow:
+--     only the cast statements are locally guarded, unexpected database
+--     errors propagate).  An exact redelivery of the same payload is a
+--     silent idempotent no-op; a CONFLICTING payload keeps the first
+--     durable row and PERSISTS an alarm (never accepted silently, never
+--     raised into the writer's transaction).
+--   * R2-F05 + G04: non-finite amounts/rates (NaN, ±Infinity) are never
 --     evidence (excluded from the backfill, refused by CHECK, refused by
---     the mapper), and every settlement must lie inside its position's
---     time window (no look-ahead: a settlement can neither predate the
---     entry nor outlive a closed position) — enforced by the guard
---     trigger for BOTH the backfill and the runtime write path.
+--     the mapper), every settlement must lie inside its position's time
+--     window (no look-ahead), and the capture time must be coherent:
+--     captured_at may never PRECEDE observed_at (guard refuses it; the
+--     mirror normalises an impossible capture to the observation time,
+--     which can only move availability LATER — fail-safe for the
+--     point-in-time panels).
 --   * R2-F02: a DB-side AFTER INSERT mirror copies every
 --     FUNDING_SETTLEMENT observation into funding_settlement in the SAME
 --     transaction, so no funding can be lost between runtime versions —
 --     the OLD runtime writes only the observation and the mirror keeps
 --     the durable table current.  SECURITY DEFINER: the mirror runs with
 --     owner rights, so applying this migration never requires widening
---     the writer's grants first.  The mirror SKIPS, never raises: an
---     observation that cannot be mirrored (unknown position, non-finite
---     amount, out-of-window time) stays observation-only and panels
---     310/313/940 fail closed on the resulting reconciliation gap —
---     observation ingestion is never broken by this migration.
+--     the writer's grants first.
 --   * FUNDING_SETTLEMENT rows in execution_observation become UNTOUCHABLE
 --     by the retention purge, and a row whose kind is UNKNOWN (NULL)
 --     cannot be proven non-funding either — both are fail-safe
@@ -52,13 +69,17 @@
 --     the documented 90-day window, so the bounded purge keeps working.
 --   * The runtime writes both rows in ONE transaction
 --     (app/research/me_entry_quality_prospective_oos_v1/persistence.py:
---      insert_execution_observation + insert_funding_settlement).
+--      insert_execution_observation + insert_funding_settlement), and
+--     since G02 its natural-key conflict is DETECTED: a redelivered
+--     settlement stays idempotent, a CONFLICTING durable payload raises
+--     PersistenceError and aborts the whole settlement transaction.
 --   * Monitoring panels 310/313 read funding from funding_settlement only
 --     and scope validity per variant and per affected period.
 --
 -- Safety
 -- ------
---   * ADDITIVE: one new table, one backfill, one guard trigger, one
+--   * ADDITIVE: one new table (funding_settlement), one audit table
+--     (funding_settlement_audit), one backfill, one guard trigger, one
 --     mirror trigger on execution_observation (AFTER INSERT only — the
 --     existing protect trigger's binding is untouched).  The only
 --     MODIFIED object is the execution_observation retention trigger
@@ -66,34 +87,33 @@
 --     no longer be purged; non-funding rows keep the documented 90-day
 --     window).
 --   * Atomic: a single BEGIN/COMMIT; any failure rolls the whole file
---     back, including CREATE TABLE and the backfill.
+--     back, including CREATE TABLE, the backfill and the census.
 --   * Idempotent: CREATE ... IF NOT EXISTS + ON CONFLICT DO NOTHING, so a
---     re-application never duplicates a settlement.
+--     re-application never duplicates a settlement or a census alarm.
 --   * Privileges: NOT granted here.  sql/grants/102_*_grants.sql applies
---     the least-privilege grants (table + sequence USAGE) explicitly
---     after this migration.
+--     the least-privilege grants (table + sequence USAGE + the
+--     dashboard's audit SELECT) explicitly after this migration.
 --   * No trading protocol (A/C/J/K), no financial formula, no OOS result
 --     and no quote is changed by this file.  Missing quotes are never
 --     replaced with zeros.
 --
--- Cutover plan (R2-F02) — no funding loss in ANY ordering:
---   0. read-only pre-flight (see reports/issue371_pr371_remediation_
---      report_v1.md §Cutover): detect non-finite amounts, out-of-window
---      settlements and conflicting duplicates BEFORE applying anything;
---   1. apply THIS file (atomic: backfill + row-by-row verification, or a
---      complete rollback on mismatch);
+-- Cutover plan (FORWARD ONLY — R2-F02 / G05): no funding loss in ANY
+-- ordering, but the ONLY sanctioned forward order is:
+--   0. read-only pre-flight (reports/issue371_pr371_round3_deployment_
+--      rollback_plan_v1.md): run the ledger/extra/conflict/duplicate
+--      queries BEFORE applying anything — a ledger mismatch is surfaced
+--      to the operator first, not mid-deploy;
+--   1. apply THIS file (atomic: backfill + row-by-row verification +      ledger reconciliation + census, or a complete rollback on
+--      mismatch);
 --   2. apply sql/grants/102_*_grants.sql (table privileges + sequence
 --      USAGE — required for the runtime's INSERT default);
 --   3. deploy the runtime (observation + durable row in ONE transaction);
 --      between 1 and 3 the mirror keeps the durable table current for the
---     OLD runtime, so the version window loses nothing;
+--      OLD runtime, so the version window loses nothing;
 --   4. deploy the Grafana dashboard JSON (reads funding_settlement —
 --      guaranteed to exist from step 1);
---   5. verify: counts, panels 310/313/940/991, retention drill.
--- Rollback: sql/rollback/102_me_entry_quality_funding_settlement_durable_
--- rollback.sql (ordered: mirror -> retention restore -> grants -> triggers
--- -> table) plus reverting the dashboard JSON; execution_observation is
--- preserved in every ordering (append-only, never purged as funding).
+--   5. verify: counts, census rows, panels 310/313/940/991, retention
+--      drill.  Full detail in the Deployment & Rollback Plan.
 --
 -- Corrected retention/purge predicate for execution_observation (098):
 --     DELETE FROM research_me_entry_quality_prospective_oos.execution_observation
@@ -108,10 +128,19 @@
 --
 -- ROLLBACK: sql/rollback/102_me_entry_quality_funding_settlement_durable_
 -- rollback.sql — the exact executable statements to undo this migration
--- AND sql/grants/102_*_grants.sql, in the only order that works
--- (the mirror trigger is dropped first and the grants are revoked while
--- the table still exists — dropping the table first would leave a broken
--- mirror on execution_observation and a REVOKE on a missing relation).
+-- AND sql/grants/102_*_grants.sql, in the only order that works (G05):
+--   * FIRST quiesce the NEW runtime writer (and revert it to the
+--     legacy-compatible build if it is live): after step 3 of the
+--     rollback file the funding_settlement table no longer exists, and
+--     the new runtime's settlement transaction INSERTs into it — a live
+--     writer would fail on its very next settlement;
+--   * then run the file: the mirror trigger is dropped first and the
+--     grants (incl. the audit SELECT) are revoked while the tables still
+--     exist — dropping the tables first would leave a broken mirror on
+--     execution_observation and a REVOKE on a missing relation;
+--   * then revert the dashboard JSON.  The full forward/reverse
+--     choreography, timeouts and maintenance window live in the
+--     Deployment & Rollback Plan.
 -- =====================================================================
 
 BEGIN;
@@ -191,13 +220,71 @@ IS 'Lineage to execution_observation.observation_id of the original '
 'corresponding observation carries NULL.';
 
 -- ---------------------------------------------------------------------------
+-- G01/G02: quarantine audit — the persisted reject-vs-conflict evidence.
+-- Append-only (protect_immutable), keyed so the same observation never
+-- spams duplicate alarms.  Two writers, one taxonomy:
+--   * source = 'MIRROR'   : the SECURITY DEFINER mirror quarantining an
+--     unmirrorable OLD-writer observation (its transaction always
+--     survives) or persisting a conflicting durable payload;
+--   * source = 'BACKFILL' : this migration's rejected-source census —
+--     every source record the release did NOT copy, with its reason.
+-- Dashboard-readable (grafana_reader SELECT) for the panel-940 alarm;
+-- NEVER granted to the runtime: it is evidence, not a write surface.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS research_me_entry_quality_prospective_oos.funding_settlement_audit (
+    funding_settlement_audit_id BIGSERIAL PRIMARY KEY,
+    source TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    observation_id BIGINT NOT NULL,
+    execution_cycle_id TEXT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    position_key TEXT,
+    variant_id TEXT,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT me_pqo_funding_audit_source_chk
+        CHECK (source IN ('MIRROR', 'BACKFILL')),
+
+    CONSTRAINT me_pqo_funding_audit_uniq
+        UNIQUE (source, reason, observation_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_me_pqo_funding_audit_reason
+    ON research_me_entry_quality_prospective_oos.funding_settlement_audit
+    (reason);
+
+COMMENT ON TABLE
+research_me_entry_quality_prospective_oos.funding_settlement_audit IS
+'QUARANTINE / CONFLICT / REJECTED-SOURCE census (PR #371 Round 3, G01/'
+'G02). Append-only. One row per (source, reason, observation): MIRROR = '
+'an observation the old writer''s mirror could not mirror (its '
+'transaction survived) or a conflicting durable payload; BACKFILL = a '
+'source record the migration 102 release did not copy. Never granted to '
+'the runtime; grafana_reader reads it for panel 940.';
+
+DROP TRIGGER IF EXISTS me_pqo_protect_funding_settlement_audit
+    ON research_me_entry_quality_prospective_oos.funding_settlement_audit;
+CREATE TRIGGER me_pqo_protect_funding_settlement_audit
+BEFORE UPDATE OR DELETE
+ON research_me_entry_quality_prospective_oos.funding_settlement_audit
+FOR EACH ROW
+EXECUTE FUNCTION
+research_me_entry_quality_prospective_oos.protect_immutable();
+
+-- ---------------------------------------------------------------------------
 -- Guard: the settlement must belong to the SAME variant as its position,
--- and must lie INSIDE the position's time window (R2-F05):
+-- must lie INSIDE the position's time window (R2-F05) and must carry a
+-- COHERENT capture time (G04):
 --   observed_at >= entered_at            (never before the entry)
 --   observed_at <= closed_at when closed (never after the close)
--- Both bounds are inclusive: a settlement exactly at entry/close is the
--- boundary case, not a violation.  The variant identity stays first so a
--- variant mismatch always reports ME_PQO_FUNDING_POSITION_MISMATCH.
+--   captured_at >= observed_at           (knowledge never precedes the
+--                                         economic event; the mirror
+--                                         normalises the impossible case
+--                                         LATER, never earlier)
+-- Window bounds are inclusive: a settlement exactly at entry/close is
+-- the boundary case, not a violation.  The variant identity stays first
+-- so a variant mismatch always reports ME_PQO_FUNDING_POSITION_MISMATCH.
 -- The backfill INSERT fires this trigger too: a temporally inconsistent
 -- legacy settlement aborts the WHOLE migration with a clear error
 -- (rollback verified by tests) instead of being copied silently.
@@ -225,6 +312,12 @@ BEGIN
             'ME_PQO_FUNDING_TEMPORAL_INCONSISTENT: observed_at % outside position window [% .. %]',
             NEW.observed_at, v_position.entered_at, v_position.closed_at;
     END IF;
+
+    IF NEW.captured_at < NEW.observed_at THEN
+        RAISE EXCEPTION
+            'ME_PQO_FUNDING_TIMESTAMP_INCOHERENT: captured_at % precedes observed_at %',
+            NEW.captured_at, NEW.observed_at;
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -249,14 +342,31 @@ EXECUTE FUNCTION
 research_me_entry_quality_prospective_oos.protect_immutable();
 
 -- ---------------------------------------------------------------------------
--- R2-F02: DB-side mirror.  Every FUNDING_SETTLEMENT observation becomes a
--- durable funding_settlement row in the SAME transaction as the
--- observation itself, so the version window (old runtime / new runtime,
--- migration applied before or after a runtime deploy) can never lose
--- funding.  SECURITY DEFINER with a pinned search_path: the mirror needs
--- no grants on the writer role and cannot be redirected.  It SKIPs, never
--- raises — an unmirrorable observation stays observation-only and the
--- reconciliation in panels 310/313/940 fails closed on it.
+-- R2-F02 + G01: DB-side mirror with an EXPLICIT error contract.  Every
+-- FUNDING_SETTLEMENT observation becomes a durable funding_settlement
+-- row in the SAME transaction as the observation itself, so the version
+-- window (old runtime / new runtime, migration applied before or after a
+-- runtime deploy) can never lose funding.  SECURITY DEFINER with a pinned
+-- search_path: the mirror needs no grants on the writer role and cannot
+-- be redirected.
+--
+-- REJECT-VS-QUARANTINE policy (never a blanket swallow):
+--   * every EXPECTED malformed condition — missing identity, missing
+--     payload, malformed amount, non-finite amount, malformed periods,
+--     unknown position/variant, out-of-window time — QUARANTINES the
+--     durable copy: an audit row with that explicit reason is persisted
+--     and the observation (and the OLD writer's transaction) survives
+--     untouched;
+--   * an exact redelivery of the same payload on the same natural key is
+--     a silent idempotent no-op (no duplicate, no alarm);
+--   * a CONFLICTING payload keeps the FIRST durable row and persists a
+--     CONFLICTING_PAYLOAD alarm — inconsistent data is never accepted
+--     silently and never raised into the writer's transaction;
+--   * only the cast statements are locally guarded (narrow exception
+--     handlers for the expected input errors); any UNEXPECTED database
+--     error propagates and rolls the writer's transaction back loudly.
+-- The reason taxonomy below is byte-identical to the backfill's
+-- classification view, so live quarantines and release censuses agree.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION
 research_me_entry_quality_prospective_oos.mirror_funding_observation()
@@ -267,31 +377,98 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_position research_me_entry_quality_prospective_oos.position_ledger%ROWTYPE;
+    v_amount_text TEXT;
+    v_amount      NUMERIC;
+    v_periods_text TEXT;
+    v_periods     INTEGER;
+    v_captured    TIMESTAMPTZ;
+    v_reason      TEXT;
+    v_detail      TEXT;
+    v_new_id      BIGINT;
+    v_existing    research_me_entry_quality_prospective_oos.funding_settlement%ROWTYPE;
 BEGIN
-    -- same eligibility as the backfill: identity, finite amount, periods
+    v_amount_text := NEW.ohlcv->>'funding_amount';
+    v_periods_text := NEW.ohlcv->>'funding_periods_charged';
+
+    -- ---- classifier: expected malformed input only, in exactly the ----
+    -- ---- order of me_pqo_funding_obs_classification (parity)      ----
     IF NEW.position_key IS NULL OR NEW.variant_id IS NULL THEN
+        v_reason := 'MISSING_POSITION_IDENTITY';
+        v_detail := 'observation without position_key/variant_id';
+    ELSIF v_amount_text IS NULL OR v_periods_text IS NULL THEN
+        v_reason := 'MISSING_PAYLOAD';
+        v_detail := 'ohlcv lacks funding_amount/funding_periods_charged';
+    ELSIF v_amount_text ~* '^(nan|[-+]?inf(inity)?)$' THEN
+        v_reason := 'NON_FINITE_AMOUNT';
+        v_detail := format('amount %s is not evidence', v_amount_text);
+    ELSIF v_amount_text !~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$' THEN
+        v_reason := 'MALFORMED_AMOUNT';
+        v_detail := format('amount %s is not numeric', v_amount_text);
+    ELSIF v_periods_text !~ '^[0-9]{1,9}$' THEN
+        v_reason := 'MALFORMED_PERIODS';
+        v_detail := format('periods %s is not a non-negative integer',
+                           v_periods_text);
+    ELSE
+        -- guarded casts: the regex above already proves the shape, these
+        -- handlers exist for the expected input errors ONLY — anything
+        -- else (disk, ACL, statement timeout) propagates on purpose
+        BEGIN
+            v_amount := v_amount_text::numeric;
+        EXCEPTION WHEN invalid_text_representation THEN
+            v_reason := 'MALFORMED_AMOUNT';
+            v_detail := format('amount %s rejected by numeric cast',
+                               v_amount_text);
+        END;
+        IF v_reason IS NULL THEN
+            BEGIN
+                v_periods := v_periods_text::integer;
+            EXCEPTION WHEN invalid_text_representation
+                       OR numeric_value_out_of_range THEN
+                v_reason := 'MALFORMED_PERIODS';
+                v_detail := format('periods %s rejected by integer cast',
+                                   v_periods_text);
+            END;
+        END IF;
+        IF v_reason IS NULL THEN
+            SELECT * INTO v_position
+            FROM research_me_entry_quality_prospective_oos.position_ledger p
+            WHERE p.position_key = NEW.position_key
+              AND p.variant_id = NEW.variant_id;
+            IF NOT FOUND THEN
+                v_reason := 'UNKNOWN_POSITION';
+                v_detail := format('no position_ledger row for %s / %s',
+                                   NEW.position_key, NEW.variant_id);
+            ELSIF NEW.observed_at < v_position.entered_at
+               OR (v_position.closed_at IS NOT NULL
+                   AND NEW.observed_at > v_position.closed_at) THEN
+                v_reason := 'OUT_OF_WINDOW';
+                v_detail := format(
+                    'observed_at %s outside position window [%s .. %s]',
+                    NEW.observed_at, v_position.entered_at,
+                    v_position.closed_at);
+            END IF;
+        END IF;
+    END IF;
+
+    IF v_reason IS NOT NULL THEN
+        -- quarantine-and-audit: the durable copy is withheld with an
+        -- explicit reason, the observation (and its transaction) lives on
+        INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement_audit (
+            source, reason, observation_id, execution_cycle_id, observed_at,
+            position_key, variant_id, detail
+        ) VALUES (
+            'MIRROR', v_reason, NEW.observation_id, NEW.execution_cycle_id,
+            NEW.observed_at, NEW.position_key, NEW.variant_id, v_detail
+        )
+        ON CONFLICT (source, reason, observation_id) DO NOTHING;
         RETURN NEW;
     END IF;
-    IF NEW.ohlcv->>'funding_amount' IS NULL
-       OR NEW.ohlcv->>'funding_periods_charged' IS NULL THEN
-        RETURN NEW;
-    END IF;
-    IF NEW.ohlcv->>'funding_amount'
-           ~* '^(nan|[-+]?inf(inity)?)$' THEN
-        RETURN NEW;              -- non-finite is not evidence (R2-F05)
-    END IF;
-    SELECT * INTO v_position
-    FROM research_me_entry_quality_prospective_oos.position_ledger p
-    WHERE p.position_key = NEW.position_key
-      AND p.variant_id = NEW.variant_id;
-    IF NOT FOUND THEN
-        RETURN NEW;              -- same exclusion as the backfill JOIN
-    END IF;
-    IF NEW.observed_at < v_position.entered_at
-       OR (v_position.closed_at IS NOT NULL
-           AND NEW.observed_at > v_position.closed_at) THEN
-        RETURN NEW;              -- out-of-window: never mirrored, never raised
-    END IF;
+
+    -- coherent capture time: an impossible (pre-observation) capture can
+    -- only move LATER to the observation time — availability never moves
+    -- earlier, which keeps the point-in-time panels fail-safe (G04)
+    v_captured := GREATEST(COALESCE(NEW.captured_at, NEW.observed_at),
+                           NEW.observed_at);
 
     INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement (
         position_key, variant_id, execution_cycle_id, observed_at,
@@ -299,9 +476,9 @@ BEGIN
         protocol_fingerprint, source_observation_id
     ) VALUES (
         NEW.position_key, NEW.variant_id, NEW.execution_cycle_id,
-        NEW.observed_at, COALESCE(NEW.captured_at, NEW.observed_at),
-        (NEW.ohlcv->>'funding_amount')::numeric,
-        (NEW.ohlcv->>'funding_periods_charged')::int,
+        NEW.observed_at, v_captured,
+        v_amount,
+        v_periods,
         CASE
             WHEN NEW.funding_rate IS NULL THEN NULL
             WHEN NEW.funding_rate::text
@@ -311,7 +488,38 @@ BEGIN
         COALESCE(NEW.protocol_fingerprint, ''),
         NEW.observation_id
     )
-    ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING;
+    ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING
+    RETURNING funding_settlement_id INTO v_new_id;
+
+    IF v_new_id IS NULL THEN
+        -- the natural key already exists: an EXACT redelivery is a
+        -- silent no-op; a CONFLICTING payload keeps the first row and
+        -- persists the alarm (financial identity = position, variant,
+        -- amount, periods — metadata such as rate may legitimately
+        -- differ between producers and is not a financial conflict)
+        SELECT * INTO v_existing
+        FROM research_me_entry_quality_prospective_oos.funding_settlement f
+        WHERE f.execution_cycle_id = NEW.execution_cycle_id
+          AND f.observed_at = NEW.observed_at;
+        IF FOUND AND (v_existing.position_key IS DISTINCT FROM NEW.position_key
+                   OR v_existing.variant_id IS DISTINCT FROM NEW.variant_id
+                   OR v_existing.amount IS DISTINCT FROM v_amount
+                   OR v_existing.periods_charged IS DISTINCT FROM v_periods) THEN
+            INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement_audit (
+                source, reason, observation_id, execution_cycle_id, observed_at,
+                position_key, variant_id, detail
+            ) VALUES (
+                'MIRROR', 'CONFLICTING_PAYLOAD', NEW.observation_id,
+                NEW.execution_cycle_id, NEW.observed_at, NEW.position_key,
+                NEW.variant_id,
+                format('durable %s / %s amount %s periods %s vs observation amount %s periods %s — first row kept',
+                       v_existing.position_key, v_existing.variant_id,
+                       v_existing.amount, v_existing.periods_charged,
+                       v_amount, v_periods)
+            )
+            ON CONFLICT (source, reason, observation_id) DO NOTHING;
+        END IF;
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -327,46 +535,110 @@ EXECUTE FUNCTION
 research_me_entry_quality_prospective_oos.mirror_funding_observation();
 
 -- ---------------------------------------------------------------------------
--- Backfill source (R2-F03): ONE definition, used by the INSERT and by the
--- row-by-row verification below, so the two can never drift apart.
--- Temporary view: created and dropped INSIDE this transaction — nothing
--- survives COMMIT or a rollback.
---   * variant_id comes from position_ledger (authoritative): an
+-- G02: source classification — ONE reason taxonomy shared by the
+-- rejected-source census and (by parity) the mirror's quarantine
+-- classifier above.  Temporary view: created and dropped INSIDE this
+-- transaction — nothing survives COMMIT or a rollback.
+--   * identity/variant comes from position_ledger (authoritative): an
 --     observation whose variant disagrees with the ledger is NOT copied
---     (it stays visible in execution_observation within retention and the
---     reconciliation fails closed on it);
---   * NULL / non-finite amounts are not evidence and are excluded
---     (R2-F05) — a malformed (non-numeric) amount still aborts the cast
---     and therefore the whole migration: corruption is never copied;
+--     and is censused as UNKNOWN_POSITION;
+--   * NULL / malformed / non-finite amounts and malformed periods are
+--     censused and excluded (G01 validation) — the cast columns below
+--     are regex-guarded, so this view can never raise on bad input;
+--   * OUT_OF_WINDOW rows keep an eligibility flag so the backfill INSERT
+--     still fires the guard: temporal corruption FAILS the release
+--     (R2-F05 policy) instead of being silently censused;
 --   * a non-finite funding_rate is copied as NULL (unknown metadata),
---     never as NaN/Infinity — the amount is the financial value.
+--     never as NaN/Infinity — the amount is the financial value;
+--   * captured_at is normalised with GREATEST(...) exactly like the
+--     mirror: availability may only move LATER (G04).
 -- ---------------------------------------------------------------------------
-DROP VIEW IF EXISTS pg_temp.me_pqo_funding_backfill_source;
-CREATE TEMP VIEW me_pqo_funding_backfill_source AS
+DROP VIEW IF EXISTS pg_temp.me_pqo_funding_obs_classification;
+CREATE TEMP VIEW me_pqo_funding_obs_classification AS
 SELECT
-    p.position_key,
-    p.variant_id,
+    o.observation_id,
     o.execution_cycle_id,
     o.observed_at,
-    COALESCE(o.captured_at, o.observed_at) AS captured_at,
-    (o.ohlcv->>'funding_amount')::numeric AS amount,
-    (o.ohlcv->>'funding_periods_charged')::int AS periods_charged,
+    GREATEST(COALESCE(o.captured_at, o.observed_at), o.observed_at)
+        AS captured_at,
+    o.protocol_fingerprint,
+    o.position_key AS obs_position_key,
+    o.variant_id AS obs_variant_id,
+    p.position_key,
+    p.variant_id AS ledger_variant,
+    p.entered_at,
+    p.closed_at,
+    CASE
+        WHEN o.position_key IS NULL OR o.variant_id IS NULL
+            THEN 'MISSING_POSITION_IDENTITY'
+        WHEN o.ohlcv->>'funding_amount' IS NULL
+          OR o.ohlcv->>'funding_periods_charged' IS NULL
+            THEN 'MISSING_PAYLOAD'
+        WHEN o.ohlcv->>'funding_amount'
+                 ~* '^(nan|[-+]?inf(inity)?)$'
+            THEN 'NON_FINITE_AMOUNT'
+        WHEN o.ohlcv->>'funding_amount'
+                 !~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+            THEN 'MALFORMED_AMOUNT'
+        WHEN o.ohlcv->>'funding_periods_charged' !~ '^[0-9]{1,9}$'
+            THEN 'MALFORMED_PERIODS'
+        WHEN p.position_key IS NULL
+            THEN 'UNKNOWN_POSITION'   -- unknown key OR variant mismatch
+        WHEN o.observed_at < p.entered_at
+          OR (p.closed_at IS NOT NULL AND o.observed_at > p.closed_at)
+            THEN 'OUT_OF_WINDOW'
+        ELSE NULL                     -- eligible
+    END AS reject_reason,
+    CASE
+        WHEN o.ohlcv->>'funding_amount' IS NULL THEN NULL
+        WHEN o.ohlcv->>'funding_amount' !~* '^(nan|[-+]?inf(inity)?)$'
+         AND o.ohlcv->>'funding_amount'
+                ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+            THEN (o.ohlcv->>'funding_amount')::numeric
+        ELSE NULL
+    END AS amount,
+    CASE
+        WHEN o.ohlcv->>'funding_periods_charged' ~ '^[0-9]{1,9}$'
+            THEN (o.ohlcv->>'funding_periods_charged')::integer
+        ELSE NULL
+    END AS periods_charged,
     CASE
         WHEN o.funding_rate IS NULL THEN NULL
         WHEN o.funding_rate::text IN ('NaN', 'Infinity', '-Infinity')
             THEN NULL
         ELSE o.funding_rate
-    END AS funding_rate,
-    o.protocol_fingerprint,
-    o.observation_id
+    END AS funding_rate
 FROM research_me_entry_quality_prospective_oos.execution_observation o
-JOIN research_me_entry_quality_prospective_oos.position_ledger p
+LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p
   ON p.position_key = o.position_key
  AND p.variant_id = o.variant_id
-WHERE o.source_coverage->>'kind' = 'FUNDING_SETTLEMENT'
-  AND o.ohlcv->>'funding_amount' IS NOT NULL
-  AND o.ohlcv->>'funding_amount' !~* '^(nan|[-+]?inf(inity)?)$'
-  AND o.ohlcv->>'funding_periods_charged' IS NOT NULL;
+WHERE o.source_coverage->>'kind' = 'FUNDING_SETTLEMENT';
+
+-- ---------------------------------------------------------------------------
+-- Backfill source (R2-F03): ONE definition, used by the INSERT and by the
+-- row-by-row verification below, so the two can never drift apart.
+-- Temporary view: created and dropped INSIDE this transaction.
+-- Eligible = no rejection reason, PLUS the out-of-window rows (their
+-- INSERT fires the guard and fails the release — see classification).
+-- ---------------------------------------------------------------------------
+DROP VIEW IF EXISTS pg_temp.me_pqo_funding_backfill_source;
+CREATE TEMP VIEW me_pqo_funding_backfill_source AS
+SELECT
+    c.position_key,
+    c.ledger_variant AS variant_id,
+    c.execution_cycle_id,
+    c.observed_at,
+    c.captured_at,
+    c.amount,
+    c.periods_charged,
+    c.funding_rate,
+    c.protocol_fingerprint,
+    c.observation_id
+FROM me_pqo_funding_obs_classification c
+WHERE (c.reject_reason IS NULL OR c.reject_reason = 'OUT_OF_WINDOW')
+  AND c.position_key IS NOT NULL
+  AND c.amount IS NOT NULL
+  AND c.periods_charged IS NOT NULL;
 
 -- ON CONFLICT makes the backfill idempotent (re-application = no-op).
 INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement (
@@ -382,17 +654,45 @@ FROM me_pqo_funding_backfill_source s
 ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING;
 
 -- ---------------------------------------------------------------------------
--- R2-F03: row-by-row reconciliation — every eligible source record must
--- exist with IDENTICAL identity and financial values, the natural key may
--- not carry conflicting duplicates, and the per-position financial totals
--- must agree.  Any mismatch RAISEs: the whole transaction (CREATE TABLE,
--- backfill, mirror trigger) rolls back atomically — verified by tests.
+-- G02: rejected-source census — every source record this release did NOT
+-- copy is persisted with its explicit reason (out-of-window rows are
+-- excluded: they fail the release above and never reach a committed
+-- census).  ON CONFLICT keeps re-application idempotent.
+-- ---------------------------------------------------------------------------
+INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement_audit (
+    source, reason, observation_id, execution_cycle_id, observed_at,
+    position_key, variant_id, detail
+)
+SELECT
+    'BACKFILL', c.reject_reason, c.observation_id, c.execution_cycle_id,
+    c.observed_at, c.obs_position_key, c.obs_variant_id,
+    format('rejected by migration 102: %s (position %s variant %s)',
+           c.reject_reason, c.obs_position_key, c.obs_variant_id)
+FROM me_pqo_funding_obs_classification c
+WHERE c.reject_reason IS NOT NULL
+  AND c.reject_reason <> 'OUT_OF_WINDOW'
+ON CONFLICT (source, reason, observation_id) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- R2-F03 + G02: reconciliation inside the same transaction — every
+-- eligible source record must exist with IDENTICAL identity, financial
+-- values and timestamps, the natural key may not carry conflicting
+-- duplicates, the per-position financial totals must agree, no durable
+-- row may exist without source evidence, and every position's durable
+-- sum/periods must reconcile with position_ledger (the LIFETIME totals
+-- the runtime maintains).  Any mismatch RAISEs: the whole transaction
+-- (CREATE TABLE, backfill, census, mirror trigger) rolls back atomically
+-- — verified by tests.  Documented operator path on LEDGER mismatch:
+-- reconcile position_ledger with the surviving evidence, then re-apply.
 -- ---------------------------------------------------------------------------
 DO $$
 DECLARE
     v_conflicts BIGINT := 0;
     v_missing   BIGINT := 0;
     v_mismatch  BIGINT := 0;
+    v_extra     BIGINT := 0;
+    v_ledger_bad BIGINT := 0;
+    v_bad_keys  TEXT := '';
     v_src_total NUMERIC;
     v_dst_total NUMERIC;
 BEGIN
@@ -428,7 +728,8 @@ BEGIN
             v_missing;
     END IF;
 
-    -- (3) per-record identity AND financial values.
+    -- (3) per-record identity, financial values AND required timestamps
+    --     (captured_at = knowledge time, funding_rate = metadata).
     SELECT COUNT(*) INTO v_mismatch
     FROM me_pqo_funding_backfill_source s
     JOIN research_me_entry_quality_prospective_oos.funding_settlement f
@@ -437,10 +738,12 @@ BEGIN
     WHERE f.position_key IS DISTINCT FROM s.position_key
        OR f.variant_id IS DISTINCT FROM s.variant_id
        OR f.amount IS DISTINCT FROM s.amount
-       OR f.periods_charged IS DISTINCT FROM s.periods_charged;
+       OR f.periods_charged IS DISTINCT FROM s.periods_charged
+       OR f.captured_at IS DISTINCT FROM s.captured_at
+       OR f.funding_rate IS DISTINCT FROM s.funding_rate;
     IF v_mismatch > 0 THEN
         RAISE EXCEPTION
-            'ME_PQO_FUNDING_BACKFILL_MISMATCH: % record(s) disagree with their durable row (identity or financial value)',
+            'ME_PQO_FUNDING_BACKFILL_MISMATCH: % record(s) disagree with their durable row (identity, financial value or timestamp)',
             v_mismatch;
     END IF;
 
@@ -463,11 +766,53 @@ BEGIN
             'ME_PQO_FUNDING_BACKFILL_TOTAL_MISMATCH: source % vs durable %',
             v_src_total, v_dst_total;
     END IF;
+
+    -- (5) EXTRA durable rows without source evidence (G02): a row this
+    --     release cannot account for means source and durable disagree —
+    --     refuse instead of silently accepting it.
+    SELECT COUNT(*) INTO v_extra
+    FROM research_me_entry_quality_prospective_oos.funding_settlement f
+    WHERE NOT EXISTS (
+        SELECT 1 FROM me_pqo_funding_backfill_source s
+        WHERE s.execution_cycle_id = f.execution_cycle_id
+          AND s.observed_at = f.observed_at
+    );
+    IF v_extra > 0 THEN
+        RAISE EXCEPTION
+            'ME_PQO_FUNDING_BACKFILL_EXTRA: % durable row(s) without source evidence',
+            v_extra;
+    END IF;
+
+    -- (6) per-POSITION ledger reconciliation (G02): position_ledger keeps
+    --     the LIFETIME signed totals the runtime maintains; every
+    --     position's durable sum and period count must agree with them,
+    --     otherwise the release is REFUSED (never reported as success
+    --     over missing financial history — the review's counterexample).
+    SELECT COUNT(*),
+           COALESCE(STRING_AGG(q.position_key, ', ' ORDER BY q.position_key),
+                    '')
+      INTO v_ledger_bad, v_bad_keys
+    FROM (
+        SELECT p.position_key
+        FROM research_me_entry_quality_prospective_oos.position_ledger p
+        LEFT JOIN research_me_entry_quality_prospective_oos.funding_settlement f
+          ON f.position_key = p.position_key
+        GROUP BY p.position_key, p.funding_paid, p.funding_periods_charged
+        HAVING ABS(p.funding_paid - COALESCE(SUM(f.amount), 0)) > 0.000001
+            OR p.funding_periods_charged
+               <> COALESCE(MAX(f.periods_charged), 0)
+    ) q;
+    IF v_ledger_bad > 0 THEN
+        RAISE EXCEPTION
+            'ME_PQO_FUNDING_LEDGER_MISMATCH: % position(s) where position_ledger disagrees with funding_settlement [%]',
+            v_ledger_bad, LEFT(v_bad_keys, 300);
+    END IF;
 END;
 $$;
 
--- The verification source exists only inside this transaction.
+-- The verification sources exist only inside this transaction.
 DROP VIEW IF EXISTS pg_temp.me_pqo_funding_backfill_source;
+DROP VIEW IF EXISTS pg_temp.me_pqo_funding_obs_classification;
 
 -- ---------------------------------------------------------------------------
 -- Retention hardening (R2-F02: retention/purge incl. NULL kind):
@@ -506,9 +851,21 @@ $$;
 COMMIT;
 
 -- ---------------------------------------------------------------------------
--- ROLLBACK — executable sequence (R2-F06):
+-- ROLLBACK — executable sequence (R2-F06 + G05):
 --     psql -f sql/rollback/102_me_entry_quality_funding_settlement_durable_rollback.sql
+-- G05: the NEW runtime's settlement transaction INSERTs into
+-- funding_settlement — QUIESCE it (and revert it to the
+-- legacy-compatible build if it is live) BEFORE running this file, and
+-- only restore the writer after the rollback has been verified; the
+-- dashboard JSON is reverted in the same window.  The full forward/
+-- reverse choreography, lock/statement timeouts and the maintenance
+-- window are specified in
+-- reports/issue371_pr371_round3_deployment_rollback_plan_v1.md.
 -- The ONLY order that works, and why:
+--   0. quiesce the new runtime writer (in-flight settlement
+--      transactions drained), archive funding_settlement AND
+--      funding_settlement_audit if the history must be preserved
+--      (COPY ... TO), run the plan's reconciliation snapshot;
 --   1. drop the mirror trigger + function FIRST — it writes INTO
 --      funding_settlement and lives on execution_observation; dropping
 --      the table first would leave a broken mirror that fails every
@@ -517,7 +874,7 @@ COMMIT;
 --      trigger: CREATE OR REPLACE FUNCTION ...protect_execution_observation()
 --      with the 098 body (ME_PQO_ROW_IMMUTABLE / ME_PQO_EXEC_OBS_WITHIN_
 --      RETENTION only);
---   3. revoke the grants WHILE THE TABLE STILL EXISTS — a REVOKE after
+--   3. revoke the grants WHILE THE TABLES STILL EXIST — a REVOKE after
 --      DROP TABLE fails with "relation does not exist":
 --          REVOKE SELECT, INSERT ON research_...​.funding_settlement
 --              FROM trad_bot_pqo_oos;
@@ -525,15 +882,21 @@ COMMIT;
 --              FROM trad_bot_pqo_oos;
 --          REVOKE SELECT ON research_...​.funding_settlement
 --              FROM grafana_reader;
+--          REVOKE SELECT ON research_...​.funding_settlement_audit
+--              FROM grafana_reader;
 --   4. drop the 102 triggers and the guard function;
 --   5. DROP TABLE IF EXISTS research_...​.funding_settlement;
+--      DROP TABLE IF EXISTS research_...​.funding_settlement_audit;
 --      (archive first — COPY ... TO — if the history must be preserved).
--- Everything 102 creates lives in ONE table (plus its triggers, indexes,
--- the guard/mirror functions), so these statements are a complete undo.
--- Nothing outside research_me_entry_quality_prospective_oos is touched,
--- no other experiment's activation is affected, and no trading table is
--- modified.  NOTE: dropping funding_settlement DURABLY deletes the
--- backfilled funding history — archive first if it must be preserved.
+-- Everything 102 creates lives in TWO tables (plus their triggers,
+-- indexes, the guard/mirror functions), so these statements are a
+-- complete undo.  Nothing outside research_me_entry_quality_prospective_oos
+-- is touched, no other experiment's activation is affected, and no
+-- trading table is modified.  NOTE: dropping funding_settlement DURABLY
+-- deletes the backfilled funding history — archive first if it must be
+-- preserved; after the rollback the LEGACY observation-only writer keeps
+-- working unchanged, while the NEW runtime must stay quiesced until it
+-- is reverted or the migration is re-applied.
 -- The rollback of sql/grants/102_*_grants.sql is step 3 above (that file
 -- contains no other statement).
 -- ---------------------------------------------------------------------------

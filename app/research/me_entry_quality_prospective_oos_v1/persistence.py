@@ -167,7 +167,10 @@ SQL_STATEMENTS: dict[str, str] = {
     # Written in the SAME transaction as insert_execution_observation so the
     # lifetime funding history can never depend on the 90-day retention of
     # execution_observation.  ON CONFLICT keeps a redelivered settlement
-    # idempotent (natural key = execution_cycle_id + observed_at).
+    # idempotent (natural key = execution_cycle_id + observed_at) and the
+    # RETURNING clause turns a conflicting payload into a DETECTED no-op:
+    # insert_funding_settlement compares it against select_funding_settlement
+    # and raises instead of silently dropping a different settlement (G02).
     "insert_funding_settlement": f"""
         INSERT INTO {_S}.funding_settlement (
             position_key, variant_id, execution_cycle_id, observed_at,
@@ -177,6 +180,13 @@ SQL_STATEMENTS: dict[str, str] = {
             %s, %s, %s, %s, %s, %s, %s, %s, %s
         )
         ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING
+        RETURNING funding_settlement_id
+    """,
+    "select_funding_settlement": f"""
+        SELECT position_key, variant_id, amount, periods_charged,
+               captured_at, funding_rate
+          FROM {_S}.funding_settlement
+         WHERE execution_cycle_id = %s AND observed_at = %s
     """,
     "insert_diagnostic": f"""
         INSERT INTO {_S}.diagnostic_feature (
@@ -701,15 +711,42 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     execution_observation evidence.  A settlement without an amount or a
     period is not evidence and is refused loudly (the reconciliation in
     panels 310/313/940 fails closed without it).
+
+    G01 (new-writer policy = REJECT, never quarantine): fractional,
+    negative and overflow ``funding_periods_charged`` values are refused
+    with an explicit ``PersistenceError`` (``int()`` would otherwise
+    truncate a fraction silently), and a ``captured_at`` that PRECEDES
+    ``observed_at`` is refused as incoherent — knowledge time may never
+    precede the economic event, so the point-in-time panels can never
+    read a settlement before it was observable.
     """
     if obs.position_key is None or obs.variant_id is None:
         raise PersistenceError("funding settlement without position identity")
+    raw_amount = obs.ohlcv.get("funding_amount")
+    if isinstance(raw_amount, bool):
+        raise PersistenceError("funding settlement without amount/periods")
     try:
-        amount = float(obs.ohlcv["funding_amount"])
-        periods = int(obs.ohlcv["funding_periods_charged"])
-    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        amount = float(raw_amount)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise PersistenceError(
             "funding settlement without amount/periods") from exc
+    raw_periods = obs.ohlcv.get("funding_periods_charged")
+    if isinstance(raw_periods, bool):
+        raise PersistenceError("funding settlement with invalid periods")
+    if isinstance(raw_periods, float):
+        # int() would silently truncate 1.5 -> 1: refuse the fraction
+        if not math.isfinite(raw_periods) or not raw_periods.is_integer():
+            raise PersistenceError(
+                "funding settlement with invalid periods")
+        periods = int(raw_periods)
+    else:
+        try:
+            periods = int(raw_periods)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise PersistenceError(
+                "funding settlement without amount/periods") from exc
+    if periods < 0 or periods > 2147483647:
+        raise PersistenceError("funding settlement with invalid periods")
     # R2-F05: neither NaN nor ±Infinity is evidence of a cash flow (the
     # table CHECK refuses them as well — defence in depth, and the mapper
     # fails with a clear PersistenceError instead of a SQL error).
@@ -719,12 +756,17 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     if rate is not None and not math.isfinite(rate):
         raise PersistenceError(
             "funding settlement with non-finite funding_rate")
+    # G04: coherent timestamps — knowledge never precedes the event
+    captured = obs.captured_at or obs.decision_at
+    if captured is None or captured < obs.observed_at:
+        raise PersistenceError(
+            "funding settlement with incoherent captured_at")
     return {
         "position_key": obs.position_key,
         "variant_id": obs.variant_id,
         "execution_cycle_id": obs.execution_cycle_id,
         "observed_at": obs.observed_at,
-        "captured_at": obs.captured_at or obs.decision_at,
+        "captured_at": captured,
         "amount": amount,
         "periods_charged": periods,
         "funding_rate": rate,
@@ -1474,14 +1516,48 @@ class Repository:
         Called in the SAME transaction as :meth:`insert_execution_observation`
         so the lifetime funding history survives the execution_observation
         retention purge (PR #371 R1).
+
+        G02 conflict contract (new-writer policy = REJECT, never
+        quarantine): an EXACT redelivery of the same payload is idempotent;
+        a CONFLICTING durable payload on the same natural key raises
+        ``PersistenceError`` and aborts the whole settlement transaction —
+        ``ON CONFLICT DO NOTHING`` may never silently drop a different
+        settlement.  The pre-SELECT keeps the common case cheap; the
+        ``RETURNING`` re-read closes the race with a concurrent writer.
         """
         row = funding_settlement_row(obs)
-        self._execute("insert_funding_settlement", (
+        params = (
             row["position_key"], row["variant_id"], row["execution_cycle_id"],
             row["observed_at"], row["captured_at"], row["amount"],
             row["periods_charged"], row["funding_rate"],
             row["protocol_fingerprint"],
-        ))
+        )
+        existing = self._execute(
+            "select_funding_settlement",
+            (row["execution_cycle_id"], row["observed_at"]))
+        if existing:
+            self._ensure_funding_consistent(existing[0], row)
+            return
+        inserted = self._execute("insert_funding_settlement", params)
+        if not inserted:
+            # a concurrent writer won the natural key between the SELECT
+            # and the INSERT — re-read and compare, never accept blindly
+            existing = self._execute(
+                "select_funding_settlement",
+                (row["execution_cycle_id"], row["observed_at"]))
+            if existing:
+                self._ensure_funding_consistent(existing[0], row)
+
+    @staticmethod
+    def _ensure_funding_consistent(existing: dict[str, Any],
+                                   row: dict[str, Any]) -> None:
+        """Financial identity of an existing durable settlement row (G02)."""
+        if (existing["position_key"] != row["position_key"]
+                or existing["variant_id"] != row["variant_id"]
+                or float(existing["amount"]) != float(row["amount"])
+                or int(existing["periods_charged"]) != row["periods_charged"]):
+            raise PersistenceError(
+                "funding settlement conflicts with an existing durable row")
 
     def insert_diagnostic(self, source_event_key: str, variant_id: str,
                           captured_at: dt.datetime, diag: Diagnostics) -> None:

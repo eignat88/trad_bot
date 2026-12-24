@@ -113,9 +113,21 @@ Compatibility matrix (why no ordering loses funding):
 | | migration before runtime | migration after runtime |
 |---|---|---|
 | **old runtime** (observation only) | mirror copies every funding observation as it arrives | observations accumulate in `execution_observation`; migration 102 backfills them (with lineage) and starts mirroring |
-| **new runtime** (observation + durable, one txn) | mirror no-ops on conflict, values identical | runtime writes both; migration backfills pre-deploy observations only |
+| **new runtime** (observation + durable, one txn) | mirror no-ops on conflict, values identical | **the table does not exist yet**: the runtime's settlement `INSERT` fails with `UndefinedTable` until migration 102 + grants land — the writer must be quiesced across the window. (Round 3 / G05 correction: the earlier claim "runtime writes both" was wrong for this cell.) |
 
-Rollback: `sql/rollback/102_…_rollback.sql` (§F06) + revert the dashboard JSON. `execution_observation` is preserved in every ordering (append-only; funding rows are never purged), so re-applying migration 102 restores the full state — proven by the round-trip test.
+Rollback (Round 3 / G05 correction — the earlier text omitted the writer):
+`sql/rollback/102_…_rollback.sql` (§F06) **after quiescing the new
+runtime writer** (its settlement transaction INSERTs into
+`funding_settlement`, which the rollback drops — a live writer would fail
+on its next settlement), **reverting both code artefacts** (runtime →
+legacy-compatible build, dashboard JSON → previous revision), then
+running the file, then restoring the writer; see
+`reports/issue371_pr371_round3_deployment_rollback_plan_v1.md` for the
+exact forward/reverse choreography, lock/statement timeouts and the
+maintenance window. `execution_observation` is preserved in every
+ordering (append-only; funding rows are never purged), so re-applying
+migration 102 restores the full state — proven by the round-trip test
+(including the ledger-reconcile path required since G02).
 
 ## 6. Retention / purge policy after this round
 

@@ -340,18 +340,30 @@ class InMemoryRepository:
         self.observation_rows.append(execution_observation_row(obs))
 
     def insert_funding_settlement(self, obs: ExecutionObservation) -> None:
-        """Durable retention-free settlement copy (migration 102, R1).
+        """Durable retention-free settlement copy (migration 102, R1/G02).
 
         Mirrors the SQL natural key (execution_cycle_id, observed_at): a
-        redelivered settlement is idempotent, never duplicated.
+        redelivered settlement with the SAME payload is idempotent, never
+        duplicated; a CONFLICTING payload on the same key raises
+        PersistenceError exactly like the real Repository (ON CONFLICT
+        DO NOTHING may never silently drop a different settlement).
         """
         from app.research.me_entry_quality_prospective_oos_v1.persistence import (
+            PersistenceError,
             funding_settlement_row,
         )
         row = funding_settlement_row(obs)
         key = (row["execution_cycle_id"], row["observed_at"])
         for existing in self.funding_settlement_rows:
             if (existing["execution_cycle_id"], existing["observed_at"]) == key:
+                if (existing["position_key"] != row["position_key"]
+                        or existing["variant_id"] != row["variant_id"]
+                        or float(existing["amount"]) != float(row["amount"])
+                        or int(existing["periods_charged"])
+                        != row["periods_charged"]):
+                    raise PersistenceError(
+                        "funding settlement conflicts with an existing "
+                        "durable row")
                 return
         self.funding_settlement_rows.append(row)
 

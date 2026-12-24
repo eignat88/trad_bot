@@ -36,6 +36,8 @@ QUOTE_ELIGIBILITY = """\
       AND o.price_source = 'MDV1'
       AND o.source_coverage->>'quote_status' = 'SOURCE_OK'
       AND o.observed_market_price > 0
+      AND o.observed_market_price::text
+            NOT IN ('NaN', 'Infinity', '-Infinity')
       AND o.observed_at <= {asof}
       AND o.observed_at >= {asof} - INTERVAL '3 minutes'
       AND o.observed_at >= {entered}
@@ -84,6 +86,11 @@ funding AS MATERIALIZED (
         f.variant_id,
         f.execution_cycle_id,
         f.observed_at,
+        -- G04 strict point-in-time knowledge time: a settlement becomes
+        -- visible at max(captured_at, observed_at) — never before its
+        -- capture, so a late-arriving settlement can never rewrite an
+        -- earlier grid point.  availability never precedes the event.
+        f.captured_at AS available_at,
         f.amount,
         f.periods_charged AS period
     FROM {s}.funding_settlement f
@@ -142,6 +149,7 @@ cash_events AS MATERIALIZED (
     SELECT
         variant_id,
         entered_at AS event_time,
+        entered_at AS available_at,
         -(entry_fee + entry_slippage) AS delta
     FROM {s}.position_ledger
     WHERE entered_at <= (SELECT range_to FROM bounds)
@@ -151,6 +159,7 @@ cash_events AS MATERIALIZED (
     SELECT
         p.variant_id,
         l.executed_at,
+        l.executed_at,
         l.gross_pnl - l.exit_fee - l.exit_slippage
     FROM {s}.close_leg_ledger l
     JOIN {s}.position_ledger p USING (position_key)
@@ -158,9 +167,13 @@ cash_events AS MATERIALIZED (
 
     UNION ALL
 
+    -- G04 knowledge time: the funding event carries its AVAILABILITY
+    -- (capture) alongside the economic event time — a settlement is only
+    -- counted from the moment its evidence could be observed.
     SELECT
         variant_id,
         observed_at,
+        available_at,
         -amount
     FROM funding
     WHERE observed_at <= (SELECT range_to FROM bounds)
@@ -210,6 +223,7 @@ cash_curve AS (
         FROM cash_events e
         WHERE e.variant_id = v.variant_id
           AND e.event_time <= t.time
+          AND e.available_at <= t.time
     ) e ON TRUE
 )""".format(s=S, experiment=EXPERIMENT_ID)
 
@@ -550,7 +564,36 @@ FROM (
       ON l.position_key = p.position_key
     GROUP BY p.position_key
     HAVING COUNT(*) <> COALESCE(MAX(l.leg_seq), 0)
-) q""".format(s=S)
+) q
+
+UNION ALL
+
+-- G02: the persisted funding discrepancy alarm — position_ledger's
+-- LIFETIME totals (funding_paid / funding_periods_charged) must
+-- reconcile with the durable funding_settlement evidence, position by
+-- position (sum AND period count).  Non-zero = the ledger claims
+-- history the durable table does not hold (or vice versa).
+SELECT 'funding ledger vs durable settlement mismatch', COUNT(*)
+FROM (
+    SELECT p.position_key
+    FROM {s}.position_ledger p
+    LEFT JOIN {s}.funding_settlement f
+      ON f.position_key = p.position_key
+    GROUP BY p.position_key, p.funding_paid, p.funding_periods_charged
+    HAVING ABS(p.funding_paid - COALESCE(SUM(f.amount), 0)) > 0.000001
+        OR p.funding_periods_charged
+           <> COALESCE(MAX(f.periods_charged), 0)
+) q
+
+UNION ALL
+
+-- G02: quarantine/conflict/rejected-source census — non-zero whenever
+-- the mirror withheld a settlement (quarantined), a durable payload
+-- conflicted, or the migration censused a rejected source record.
+-- Explicit evidence for the operator; grafana_reader reads it, the
+-- runtime never writes it.
+SELECT 'funding mirror quarantine/conflict audit rows', COUNT(*)
+FROM {s}.funding_settlement_audit""".format(s=S)
 
 # --------------------------------------------------------------------------
 # R3 - panel 991: explicit health semantics.
@@ -574,14 +617,19 @@ PANEL_991 = """WITH flags AS (
         EXISTS (
             SELECT 1 FROM {s}.source_event
             WHERE captured_at>=NOW()-INTERVAL '10 minutes'
+              AND captured_at <= NOW()
+              AND signal_time <= NOW()
         ) AS recent_source,
         -- a snapshot counts only with non-future timestamps on BOTH ends
+        -- (G03: receipt included — a row only received in the future is
+        -- not knowledge yet)
         EXISTS (
             SELECT 1 FROM {s}.execution_observation o
             WHERE o.source_coverage->>'kind'='MARKET_FEED_HEALTH'
               AND o.captured_at>=NOW()-INTERVAL '10 minutes'
               AND o.captured_at<=NOW()
               AND o.observed_at<=NOW()
+              AND o.received_at<=NOW()
         ) AS recent_market,
         -- R2-F04: no ACTIVE activation with a freeze timestamp -> nothing
         -- on this dashboard may read HEALTHY
@@ -599,6 +647,7 @@ feed AS (
       AND o.captured_at>=NOW()-INTERVAL '10 minutes'
       AND o.captured_at<=NOW()
       AND o.observed_at<=NOW()
+      AND o.received_at<=NOW()
     ORDER BY o.captured_at DESC, o.observation_id DESC
     LIMIT 1
 ),
@@ -609,18 +658,32 @@ snapshot AS (
     FROM feed f
 ),
 required AS (
-    -- R2-F04: the AUTHORITATIVE required-instrument list (the feed's own
-    -- `required_symbols` diagnostics), cross-checked against the
-    -- per-symbol freshness map: a symbol the feed failed to report has
-    -- declared_fresh = NULL and can never count as confirmed.
+    -- R2-F04 + G03: the required set is the UNION of the AUTHORITATIVE
+    -- feed list (required_symbols) and every symbol with an OPEN
+    -- position as of NOW — a symbol omitted from BOTH feed fields can
+    -- never pass while its position is open.  declared_fresh comes only
+    -- from the freshness map, so a position-only symbol is never
+    -- "declared fresh" and fails closed.  (The runtime's in-memory
+    -- pending-entry queue is process-local and not readable here; the
+    -- persisted authoritative list + the OPEN positions are the
+    -- reconcilable sets — documented in the Round-3 report.)
     SELECT
-        sym AS symbol,
-        s.fresh_map -> sym ->> 'fresh' AS declared_fresh
-    FROM snapshot s
-    CROSS JOIN LATERAL jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(s.auth_list) = 'array'
-             THEN s.auth_list ELSE '[]'::jsonb END
-    ) AS sym
+        u.symbol,
+        s.fresh_map -> u.symbol ->> 'fresh' AS declared_fresh
+    FROM (
+        SELECT DISTINCT sym AS symbol
+        FROM snapshot s2
+        CROSS JOIN LATERAL jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof(s2.auth_list) = 'array'
+                 THEN s2.auth_list ELSE '[]'::jsonb END
+        ) AS sym
+        UNION
+        SELECT p.symbol
+        FROM {s}.position_ledger p
+        WHERE p.status = 'OPEN'
+          AND p.entered_at <= NOW()
+    ) u
+    CROSS JOIN snapshot s
 ),
 quote_gap AS (
     SELECT r.symbol
@@ -634,6 +697,8 @@ quote_gap AS (
               AND o.price_source='MDV1'
               AND o.source_coverage->>'quote_status'='SOURCE_OK'
               AND o.observed_market_price > 0
+              AND o.observed_market_price::text
+                    NOT IN ('NaN', 'Infinity', '-Infinity')
               AND o.observed_at >= NOW() - INTERVAL '3 minutes'
               AND o.observed_at <= NOW()
               AND o.captured_at <= NOW()
@@ -669,6 +734,8 @@ PATCHES: dict[int, dict[str, str]] = {
             "quote_status=SOURCE_OK, price>0, observed_at at/after the "
             "position entry and within the 3-minute freshness bound, captured "
             "within 10 minutes and never captured/received in the future. "
+            "Prices must also be FINITE: NaN/±Infinity quotes are never "
+            "eligible (G04) and never value anything. "
             "There is deliberately no fallback to an older-than-entry quote; "
             "positions entered after the evaluation instant are excluded."
         ),
@@ -686,7 +753,10 @@ PATCHES: dict[int, dict[str, str]] = {
             "times stay intact. The hourly grid and the endpoint are bounded "
             "by the experiment freeze (experiment-scoped, R6): no data before "
             "the freeze is ever shown. Includes current snapshot. Funding "
-            "evidence must reconcile with the position ledger."
+            "evidence must reconcile with the position ledger. Funding is "
+            "point-in-time (G04): a settlement is counted from max(captured_at, "
+            "observed_at) — a late-arriving capture never rewrites an earlier "
+            "grid point."
         ),
     },
     313: {
@@ -695,11 +765,13 @@ PATCHES: dict[int, dict[str, str]] = {
             "Hourly reconstructed equity: cash balance plus unrealized gross "
             "PnL on remaining quantities. Uses point-in-time MDV1 market "
             "quotes with the same POSITION-AWARE eligibility as panels 204 "
-            "and 610 (R2): newest SOURCE_OK quote, price>0, observed at/after "
+            "and 610 (R2): newest SOURCE_OK quote, price>0 and finite "
+            "(NaN/±Infinity excluded, G04), observed at/after "
             "entry and within 3 minutes, never captured/received after the "
             "point in time. Missing or stale quotes produce NULL gaps - "
             "never zeros. Funding comes from the durable funding_settlement "
-            "table with variant/time-scoped validity (R1); the selected "
+            "table with variant/time-scoped validity (R1) and strict "
+            "knowledge-time availability (G04); the selected "
             "Grafana range restricts the grid BEFORE any position/quote "
             "reconstruction (R7), and nothing before the activation freeze "
             "is shown (R6)."
@@ -713,7 +785,8 @@ PATCHES: dict[int, dict[str, str]] = {
             "original, TP2 closes 75% remaining, TP3 closes all remaining. "
             "Current price uses the SAME position-aware quote eligibility "
             "contract as panels 204 and 313 (R2): the newest eligible MDV1 "
-            "quote (SOURCE_OK, positive, observed at/after entry and within "
+            "quote (SOURCE_OK, positive and finite — NaN/±Infinity "
+            "excluded, G04 — observed at/after entry and within "
             "3 minutes, captured within 10 minutes, no future capture or "
             "receipt). MISSING_OR_STALE means no eligible quote exists - "
             "never an older-than-entry fallback. Positions entered after "
@@ -730,7 +803,12 @@ PATCHES: dict[int, dict[str, str]] = {
             "including partially closed ones (R4): remaining_size + sum of "
             "close-leg quantity must equal position_size within bounds, every "
             "close leg must belong to a position and fall inside its time "
-            "window with the contiguous leg_seq 1..N sequence."
+            "window with the contiguous leg_seq 1..N sequence. Funding "
+            "(G02): position_ledger lifetime totals must reconcile with "
+            "the durable funding_settlement evidence (sum and period count "
+            "per position), and the quarantine/conflict/rejected-source "
+            "census in funding_settlement_audit is surfaced as a persisted "
+            "discrepancy alarm (non-zero = evidence exists for review)."
         ),
     },
     991: {
@@ -751,7 +829,13 @@ PATCHES: dict[int, dict[str, str]] = {
             "символа — SOURCE_OK наблюдение с положительной ценой, "
             "observed_at в пределах 3 минут (политика equity), "
             "observed/captured/received не в будущем и declared fresh. "
-            "Устаревшая, некорректная, частично отсутствующая котировка или "
+            "G03: обязательный набор — объединение авторитетного списка "
+            "required_symbols и символов ОТКРЫТЫХ позиций на момент NOW "
+            "(символ, опущенный фидом при открытой позиции, не может "
+            "пройти); source event ограничен по обоим концам "
+            "(captured_at и signal_time не в будущем), receipt снапшота "
+            "тоже не в будущем. Устаревшая, некорректная, частично "
+            "отсутствующая котировка, NaN/±Infinity цена или "
             "отсутствующая активация НИКОГДА не даёт HEALTHY."
         ),
     },

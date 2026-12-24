@@ -41,6 +41,15 @@ GRANT SELECT ON
     research_me_entry_quality_prospective_oos.funding_settlement
     TO grafana_reader;
 
+-- G02: the quarantine/conflict census is dashboard-readable EVIDENCE for
+-- panel 940's persisted discrepancy alarm.  Read-only, dashboard role
+-- only — the SECURITY DEFINER mirror and the migration owner are the
+-- only writers, and the runtime never gets a privilege here (the audit
+-- is evidence, not a write surface).
+GRANT SELECT ON
+    research_me_entry_quality_prospective_oos.funding_settlement_audit
+    TO grafana_reader;
+
 COMMIT;
 
 -- ROLLBACK of THIS file (also embedded, in order, in
@@ -54,11 +63,17 @@ COMMIT;
 --   REVOKE SELECT ON
 --       research_me_entry_quality_prospective_oos.funding_settlement
 --       FROM grafana_reader;
+--   REVOKE SELECT ON
+--       research_me_entry_quality_prospective_oos.funding_settlement_audit
+--       FROM grafana_reader;
 
 -- Intentionally NOT granted (do not widen):
 --  * UPDATE / DELETE / TRUNCATE on funding_settlement — the table is
 --    append-only with NO retention by design (migration 102 triggers);
 --  * SELECT / UPDATE on the funding sequence (USAGE alone is the minimum
 --    for the INSERT default; nobody reads or drives the sequence);
+--  * ANY privilege on funding_settlement_audit for the runtime role —
+--    the quarantine census is written by the definer mirror / migration
+--    owner and read only by the dashboard role (G02);
 --  * any privilege on other schemas / tables / sequences;
 --  * DEFAULT PRIVILEGES — future tables stay ungranted by design.
