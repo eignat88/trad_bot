@@ -487,6 +487,20 @@ def _f(value: Any) -> float:
     return float(value)
 
 
+def _canonical_decimal(value: Any) -> Decimal | None:
+    """Exact decimal from the canonical string form (H02).
+
+    ``Decimal(str(v))`` never performs float arithmetic: ``0.1`` and
+    ``Decimal('0.10')`` normalise to the same numeric value, while a
+    genuine divergence like ``Decimal('0.10000000000000001')`` vs
+    ``0.1`` stays distinct even though IEEE-754 float equality calls
+    them equal (both round to the same double).
+    """
+    if value is None:
+        return None
+    return Decimal(str(value))
+
+
 def _fo(value: Any) -> float | None:
     if value is None:
         return None
@@ -1551,11 +1565,25 @@ class Repository:
     @staticmethod
     def _ensure_funding_consistent(existing: dict[str, Any],
                                    row: dict[str, Any]) -> None:
-        """Financial identity of an existing durable settlement row (G02)."""
+        """Canonical payload of an existing durable settlement (G02 + H02).
+
+        First-evidence policy (H02, identical to the mirror and the
+        backfill): the FIRST persisted row is canonical — its
+        ``captured_at`` (the point-in-time availability) and its
+        ``funding_rate`` are never rewritten by a later delivery, and
+        any divergence raises instead of being accepted silently.
+        Amounts and rates compare EXACTLY through their canonical
+        decimal string form (:func:`_canonical_decimal`) — never through
+        lossy IEEE-754 float equality.
+        """
         if (existing["position_key"] != row["position_key"]
                 or existing["variant_id"] != row["variant_id"]
-                or float(existing["amount"]) != float(row["amount"])
-                or int(existing["periods_charged"]) != row["periods_charged"]):
+                or _canonical_decimal(existing["amount"])
+                != _canonical_decimal(row["amount"])
+                or int(existing["periods_charged"]) != row["periods_charged"]
+                or existing["captured_at"] != row["captured_at"]
+                or _canonical_decimal(existing["funding_rate"])
+                != _canonical_decimal(row["funding_rate"])):
             raise PersistenceError(
                 "funding settlement conflicts with an existing durable row")
 

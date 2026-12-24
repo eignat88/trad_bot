@@ -37,11 +37,16 @@ BEGIN;
 --    trigger ON execution_observation that writes INTO funding_settlement.
 --    Dropping the table first would leave a broken mirror whose function
 --    references a missing relation — every subsequent funding observation
---    insert would fail.  Order: trigger, then its function.
+--    insert would fail.  Order: trigger, then its function.  The shared
+--    H01 conversion helper goes with it (nothing references it outside
+--    this migration: the classification view lived inside the migration
+--    transaction and is already gone).
 DROP TRIGGER IF EXISTS me_pqo_mirror_funding_observation
     ON research_me_entry_quality_prospective_oos.execution_observation;
 DROP FUNCTION IF EXISTS
     research_me_entry_quality_prospective_oos.mirror_funding_observation();
+DROP FUNCTION IF EXISTS
+    research_me_entry_quality_prospective_oos.me_pqo_safe_numeric(TEXT);
 
 -- 2. Restore the migration 098 retention semantics of the protect
 --    trigger FUNCTION.  The trigger itself (me_pqo_protect_execobs) stays

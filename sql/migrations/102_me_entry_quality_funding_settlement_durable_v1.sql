@@ -4,8 +4,9 @@
 -- Experiment: ME_INVERSE_SHORT_ENTRY_QUALITY_PROSPECTIVE_OOS_V1
 -- Target DB : trad_bot  (RESEARCH schema only; touches no dds.* table)
 -- Task      : PR #371 remediation R1 — durable Funding Settlement storage,
---             Round 2 findings R2-F02 / R2-F03 / R2-F05 / R2-F06 and
---             Round 3 findings G01 / G02 / G04 (review of HEAD 34c32b6).
+--             Round 2 findings R2-F02 / R2-F03 / R2-F05 / R2-F06,
+--             Round 3 findings G01 / G02 / G04 (review of HEAD 34c32b6)
+--             and Round 4 findings H01 / H02 (review of HEAD 2208084).
 --
 -- Problem
 -- -------
@@ -47,6 +48,29 @@
 --     silent idempotent no-op; a CONFLICTING payload keeps the first
 --     durable row and PERSISTS an alarm (never accepted silently, never
 --     raised into the writer's transaction).
+--   * H01: the shape regex accepts ANY exponent, but PostgreSQL's
+--     numeric range is bounded ('1e999999' and '1e-999999' raise
+--     SQLSTATE 22003 on cast; the largest representable exponent is
+--     10^131071).  Mirror and backfill classifier now share ONE safe
+--     conversion policy — me_pqo_safe_numeric(), which handles exactly
+--     the two EXPECTED input SQLSTATEs (22P02 invalid_text_representation
+--     and 22003 numeric_value_out_of_range) and returns NULL, so an
+--     exponent-overflow payload is CLASSIFIED as MALFORMED_AMOUNT
+--     (quarantine + census) instead of aborting the writer's transaction
+--     or the release.  Every other SQLSTATE propagates on purpose.
+--   * H02: ONE canonical first-evidence policy for the metadata, equal
+--     on every path.  For a given natural key the FIRST persisted
+--     evidence is canonical: its captured_at (the point-in-time
+--     availability) and its funding_rate are never rewritten by a later
+--     delivery.  A diverging delivery is never accepted silently —
+--     the mirror keeps the first row and PERSISTS a CONFLICTING_PAYLOAD
+--     alarm, the new runtime REFUSES it (PersistenceError, exact
+--     numeric comparison), and the backfill classifies the diverging
+--     source record as CONFLICTING_PAYLOAD (census + excluded from the
+--     eligible set, earliest observation wins).  FINANCIAL divergence
+--     (position/variant/amount/periods) remains a hard conflict on every
+--     path: mirror alarm, runtime rejection, migration
+--     ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT — never suppressed.
 --   * R2-F05 + G04: non-finite amounts/rates (NaN, ±Infinity) are never
 --     evidence (excluded from the backfill, refused by CHECK, refused by
 --     the mapper), every settlement must lie inside its position's time
@@ -365,6 +389,32 @@ research_me_entry_quality_prospective_oos.protect_immutable();
 --   * only the cast statements are locally guarded (narrow exception
 --     handlers for the expected input errors); any UNEXPECTED database
 --     error propagates and rolls the writer's transaction back loudly.
+-- ---------------------------------------------------------------------------
+-- H01: ONE safe conversion policy, shared byte-for-byte by the mirror
+-- below and by the backfill classification view.  The shape regex
+-- accepts any exponent, but PostgreSQL's numeric representation is
+-- bounded (10^131071 is the largest representable exponent): casting
+-- '1e999999' / '1e-999999' raises SQLSTATE 22003.  Exactly the two
+-- EXPECTED input SQLSTATEs are handled (the value becomes NULL and the
+-- caller classifies it as MALFORMED_AMOUNT); every other error
+-- (disk, ACL, statement timeout, ...) propagates on purpose — there is
+-- no blanket swallow anywhere in this migration.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION
+research_me_entry_quality_prospective_oos.me_pqo_safe_numeric(p_text TEXT)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+IMMUTABLE
+AS $safe_numeric$
+BEGIN
+    RETURN p_text::numeric;
+EXCEPTION
+    WHEN invalid_text_representation OR numeric_value_out_of_range THEN
+        RETURN NULL;
+END;
+$safe_numeric$;
+
+-- ---------------------------------------------------------------------------
 -- The reason taxonomy below is byte-identical to the backfill's
 -- classification view, so live quarantines and release censuses agree.
 -- ---------------------------------------------------------------------------
@@ -382,6 +432,7 @@ DECLARE
     v_periods_text TEXT;
     v_periods     INTEGER;
     v_captured    TIMESTAMPTZ;
+    v_rate        NUMERIC;
     v_reason      TEXT;
     v_detail      TEXT;
     v_new_id      BIGINT;
@@ -409,16 +460,19 @@ BEGIN
         v_detail := format('periods %s is not a non-negative integer',
                            v_periods_text);
     ELSE
-        -- guarded casts: the regex above already proves the shape, these
-        -- handlers exist for the expected input errors ONLY — anything
-        -- else (disk, ACL, statement timeout) propagates on purpose
-        BEGIN
-            v_amount := v_amount_text::numeric;
-        EXCEPTION WHEN invalid_text_representation THEN
+        -- H01: the shared safe conversion — the shape regex above proves
+        -- the format, me_pqo_safe_numeric bounds the VALUE to
+        -- PostgreSQL's representable numeric range (22003/22P02 -> NULL
+        -- -> MALFORMED_AMOUNT quarantine).  Only expected input errors
+        -- are handled; anything else (disk, ACL, statement timeout)
+        -- propagates on purpose
+        v_amount := research_me_entry_quality_prospective_oos
+                    .me_pqo_safe_numeric(v_amount_text);
+        IF v_amount IS NULL THEN
             v_reason := 'MALFORMED_AMOUNT';
             v_detail := format('amount %s rejected by numeric cast',
                                v_amount_text);
-        END;
+        END IF;
         IF v_reason IS NULL THEN
             BEGIN
                 v_periods := v_periods_text::integer;
@@ -466,9 +520,21 @@ BEGIN
 
     -- coherent capture time: an impossible (pre-observation) capture can
     -- only move LATER to the observation time — availability never moves
-    -- earlier, which keeps the point-in-time panels fail-safe (G04)
-    v_captured := GREATEST(COALESCE(NEW.captured_at, NEW.observed_at),
-                           NEW.observed_at);
+    -- earlier, which keeps the point-in-time panels fail-safe (G04).
+    -- H02: the SAME canonical formula as the backfill classifier and the
+    -- runtime mapper (COALESCE captured -> decision -> observed, floored
+    -- at observed), so all three paths compute one availability.
+    v_captured := GREATEST(
+        COALESCE(NEW.captured_at, NEW.decision_at, NEW.observed_at),
+        NEW.observed_at);
+    -- H02: the canonical metadata — a non-finite rate is unknown (NULL),
+    -- never NaN/Infinity; the amount is the financial value
+    v_rate := CASE
+        WHEN NEW.funding_rate IS NULL THEN NULL
+        WHEN NEW.funding_rate::text
+                 IN ('NaN', 'Infinity', '-Infinity') THEN NULL
+        ELSE NEW.funding_rate
+    END;
 
     INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement (
         position_key, variant_id, execution_cycle_id, observed_at,
@@ -479,12 +545,7 @@ BEGIN
         NEW.observed_at, v_captured,
         v_amount,
         v_periods,
-        CASE
-            WHEN NEW.funding_rate IS NULL THEN NULL
-            WHEN NEW.funding_rate::text
-                     IN ('NaN', 'Infinity', '-Infinity') THEN NULL
-            ELSE NEW.funding_rate
-        END,
+        v_rate,
         COALESCE(NEW.protocol_fingerprint, ''),
         NEW.observation_id
     )
@@ -492,11 +553,14 @@ BEGIN
     RETURNING funding_settlement_id INTO v_new_id;
 
     IF v_new_id IS NULL THEN
-        -- the natural key already exists: an EXACT redelivery is a
-        -- silent no-op; a CONFLICTING payload keeps the first row and
-        -- persists the alarm (financial identity = position, variant,
-        -- amount, periods — metadata such as rate may legitimately
-        -- differ between producers and is not a financial conflict)
+        -- H02 canonical first-evidence policy: the natural key already
+        -- exists — an EXACT redelivery is a silent no-op; ANY divergence
+        -- (financial identity position/variant/amount/periods OR the
+        -- metadata captured_at = PIT availability / funding_rate) keeps
+        -- the FIRST row and PERSISTS the alarm.  The live path can never
+        -- abort the old writer, so divergence is quarantined-and-audited
+        -- here, refused by the new runtime, and classified as
+        -- CONFLICTING_PAYLOAD by the backfill — one policy, three paths.
         SELECT * INTO v_existing
         FROM research_me_entry_quality_prospective_oos.funding_settlement f
         WHERE f.execution_cycle_id = NEW.execution_cycle_id
@@ -504,7 +568,9 @@ BEGIN
         IF FOUND AND (v_existing.position_key IS DISTINCT FROM NEW.position_key
                    OR v_existing.variant_id IS DISTINCT FROM NEW.variant_id
                    OR v_existing.amount IS DISTINCT FROM v_amount
-                   OR v_existing.periods_charged IS DISTINCT FROM v_periods) THEN
+                   OR v_existing.periods_charged IS DISTINCT FROM v_periods
+                   OR v_existing.captured_at IS DISTINCT FROM v_captured
+                   OR v_existing.funding_rate IS DISTINCT FROM v_rate) THEN
             INSERT INTO research_me_entry_quality_prospective_oos.funding_settlement_audit (
                 source, reason, observation_id, execution_cycle_id, observed_at,
                 position_key, variant_id, detail
@@ -512,10 +578,11 @@ BEGIN
                 'MIRROR', 'CONFLICTING_PAYLOAD', NEW.observation_id,
                 NEW.execution_cycle_id, NEW.observed_at, NEW.position_key,
                 NEW.variant_id,
-                format('durable %s / %s amount %s periods %s vs observation amount %s periods %s — first row kept',
+                format('durable %s / %s amount %s periods %s captured %s rate %s vs observation amount %s periods %s captured %s rate %s — first row kept',
                        v_existing.position_key, v_existing.variant_id,
                        v_existing.amount, v_existing.periods_charged,
-                       v_amount, v_periods)
+                       v_existing.captured_at, v_existing.funding_rate,
+                       v_amount, v_periods, v_captured, v_rate)
             )
             ON CONFLICT (source, reason, observation_id) DO NOTHING;
         END IF;
@@ -544,75 +611,160 @@ research_me_entry_quality_prospective_oos.mirror_funding_observation();
 --     and is censused as UNKNOWN_POSITION;
 --   * NULL / malformed / non-finite amounts and malformed periods are
 --     censused and excluded (G01 validation) — the cast columns below
---     are regex-guarded, so this view can never raise on bad input;
+--     use the SHARED safe conversion (H01: me_pqo_safe_numeric bounds
+--     the value to PostgreSQL's numeric range, so '1e999999' classifies
+--     as MALFORMED_AMOUNT instead of aborting the view scan);
 --   * OUT_OF_WINDOW rows keep an eligibility flag so the backfill INSERT
 --     still fires the guard: temporal corruption FAILS the release
 --     (R2-F05 policy) instead of being silently censused;
+--   * H02 first-evidence rule: the EARLIEST observation of a natural
+--     key is canonical; a LATER record with the same financial identity
+--     but diverging metadata (captured_at / funding_rate) is classified
+--     CONFLICTING_PAYLOAD (census + excluded — identical to the mirror's
+--     persisted alarm).  Financial divergence is NOT absorbed here: it
+--     stays eligible and fails the release as
+--     ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT (never suppressed);
 --   * a non-finite funding_rate is copied as NULL (unknown metadata),
 --     never as NaN/Infinity — the amount is the financial value;
 --   * captured_at is normalised with GREATEST(...) exactly like the
---     mirror: availability may only move LATER (G04).
+--     mirror and the runtime mapper: availability may only move LATER
+--     (G04 / H02).
 -- ---------------------------------------------------------------------------
 DROP VIEW IF EXISTS pg_temp.me_pqo_funding_obs_classification;
 CREATE TEMP VIEW me_pqo_funding_obs_classification AS
 SELECT
-    o.observation_id,
-    o.execution_cycle_id,
-    o.observed_at,
-    GREATEST(COALESCE(o.captured_at, o.observed_at), o.observed_at)
-        AS captured_at,
-    o.protocol_fingerprint,
-    o.position_key AS obs_position_key,
-    o.variant_id AS obs_variant_id,
-    p.position_key,
-    p.variant_id AS ledger_variant,
-    p.entered_at,
-    p.closed_at,
+    b.observation_id,
+    b.execution_cycle_id,
+    b.observed_at,
+    b.captured_at,
+    b.protocol_fingerprint,
+    b.obs_position_key,
+    b.obs_variant_id,
+    b.position_key,
+    b.ledger_variant,
+    b.entered_at,
+    b.closed_at,
     CASE
-        WHEN o.position_key IS NULL OR o.variant_id IS NULL
-            THEN 'MISSING_POSITION_IDENTITY'
-        WHEN o.ohlcv->>'funding_amount' IS NULL
-          OR o.ohlcv->>'funding_periods_charged' IS NULL
-            THEN 'MISSING_PAYLOAD'
-        WHEN o.ohlcv->>'funding_amount'
-                 ~* '^(nan|[-+]?inf(inity)?)$'
-            THEN 'NON_FINITE_AMOUNT'
-        WHEN o.ohlcv->>'funding_amount'
-                 !~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
-            THEN 'MALFORMED_AMOUNT'
-        WHEN o.ohlcv->>'funding_periods_charged' !~ '^[0-9]{1,9}$'
-            THEN 'MALFORMED_PERIODS'
-        WHEN p.position_key IS NULL
-            THEN 'UNKNOWN_POSITION'   -- unknown key OR variant mismatch
-        WHEN o.observed_at < p.entered_at
-          OR (p.closed_at IS NOT NULL AND o.observed_at > p.closed_at)
-            THEN 'OUT_OF_WINDOW'
+        WHEN b.base_reason IS NOT NULL THEN b.base_reason
+        -- H02: same financial identity, diverging metadata on a LATER
+        -- delivery of the natural key -> explicit conflict classification
+        -- (first evidence — including its PIT availability — wins)
+        WHEN b.conflict_rank > 1
+         AND b.obs_position_key IS NOT DISTINCT FROM b.first_position_key
+         AND b.obs_variant_id IS NOT DISTINCT FROM b.first_variant_id
+         AND b.amount IS NOT DISTINCT FROM b.first_amount
+         AND b.periods_charged IS NOT DISTINCT FROM b.first_periods
+         AND (b.captured_at IS DISTINCT FROM b.first_captured
+           OR b.funding_rate IS DISTINCT FROM b.first_rate)
+            THEN 'CONFLICTING_PAYLOAD'
         ELSE NULL                     -- eligible
     END AS reject_reason,
-    CASE
-        WHEN o.ohlcv->>'funding_amount' IS NULL THEN NULL
-        WHEN o.ohlcv->>'funding_amount' !~* '^(nan|[-+]?inf(inity)?)$'
-         AND o.ohlcv->>'funding_amount'
-                ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
-            THEN (o.ohlcv->>'funding_amount')::numeric
-        ELSE NULL
-    END AS amount,
-    CASE
-        WHEN o.ohlcv->>'funding_periods_charged' ~ '^[0-9]{1,9}$'
-            THEN (o.ohlcv->>'funding_periods_charged')::integer
-        ELSE NULL
-    END AS periods_charged,
-    CASE
-        WHEN o.funding_rate IS NULL THEN NULL
-        WHEN o.funding_rate::text IN ('NaN', 'Infinity', '-Infinity')
-            THEN NULL
-        ELSE o.funding_rate
-    END AS funding_rate
-FROM research_me_entry_quality_prospective_oos.execution_observation o
-LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p
-  ON p.position_key = o.position_key
- AND p.variant_id = o.variant_id
-WHERE o.source_coverage->>'kind' = 'FUNDING_SETTLEMENT';
+    b.amount,
+    b.periods_charged,
+    b.funding_rate
+FROM (
+    SELECT
+        o.observation_id,
+        o.execution_cycle_id,
+        o.observed_at,
+        GREATEST(COALESCE(o.captured_at, o.decision_at, o.observed_at),
+                 o.observed_at) AS captured_at,
+        o.protocol_fingerprint,
+        o.position_key AS obs_position_key,
+        o.variant_id AS obs_variant_id,
+        p.position_key,
+        p.variant_id AS ledger_variant,
+        p.entered_at,
+        p.closed_at,
+        CASE
+            WHEN o.ohlcv->>'funding_amount' IS NULL THEN NULL
+            WHEN o.ohlcv->>'funding_amount' !~* '^(nan|[-+]?inf(inity)?)$'
+             AND o.ohlcv->>'funding_amount'
+                    ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+                THEN research_me_entry_quality_prospective_oos
+                     .me_pqo_safe_numeric(o.ohlcv->>'funding_amount')
+            ELSE NULL
+        END AS amount,
+        CASE
+            WHEN o.ohlcv->>'funding_periods_charged' ~ '^[0-9]{1,9}$'
+                THEN (o.ohlcv->>'funding_periods_charged')::integer
+            ELSE NULL
+        END AS periods_charged,
+        CASE
+            WHEN o.funding_rate IS NULL THEN NULL
+            WHEN o.funding_rate::text IN ('NaN', 'Infinity', '-Infinity')
+                THEN NULL
+            ELSE o.funding_rate
+        END AS funding_rate,
+        -- base reason chain: byte-parity with the mirror's classifier
+        -- (payload first, then position, then window — the H02 conflict
+        -- rule above only applies to records that pass this chain)
+        CASE
+            WHEN o.position_key IS NULL OR o.variant_id IS NULL
+                THEN 'MISSING_POSITION_IDENTITY'
+            WHEN o.ohlcv->>'funding_amount' IS NULL
+              OR o.ohlcv->>'funding_periods_charged' IS NULL
+                THEN 'MISSING_PAYLOAD'
+            WHEN o.ohlcv->>'funding_amount'
+                     ~* '^(nan|[-+]?inf(inity)?)$'
+                THEN 'NON_FINITE_AMOUNT'
+            WHEN o.ohlcv->>'funding_amount'
+                     !~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+                THEN 'MALFORMED_AMOUNT'
+            WHEN research_me_entry_quality_prospective_oos
+                 .me_pqo_safe_numeric(o.ohlcv->>'funding_amount') IS NULL
+                THEN 'MALFORMED_AMOUNT'   -- H01: exponent out of range
+            WHEN o.ohlcv->>'funding_periods_charged' !~ '^[0-9]{1,9}$'
+                THEN 'MALFORMED_PERIODS'
+            WHEN p.position_key IS NULL
+                THEN 'UNKNOWN_POSITION'   -- unknown key OR variant mismatch
+            WHEN o.observed_at < p.entered_at
+              OR (p.closed_at IS NOT NULL AND o.observed_at > p.closed_at)
+                THEN 'OUT_OF_WINDOW'
+            ELSE NULL                     -- eligible
+        END AS base_reason,
+        -- H02: the earliest observation_id of the natural key is the
+        -- canonical first evidence (the same "first writer wins" rule the
+        -- mirror applies against the durable table)
+        ROW_NUMBER() OVER w AS conflict_rank,
+        FIRST_VALUE(o.position_key) OVER w AS first_position_key,
+        FIRST_VALUE(o.variant_id) OVER w AS first_variant_id,
+        FIRST_VALUE(
+            CASE
+                WHEN o.ohlcv->>'funding_amount' IS NULL THEN NULL
+                WHEN o.ohlcv->>'funding_amount'
+                         !~* '^(nan|[-+]?inf(inity)?)$'
+                 AND o.ohlcv->>'funding_amount'
+                        ~ '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$'
+                    THEN research_me_entry_quality_prospective_oos
+                         .me_pqo_safe_numeric(o.ohlcv->>'funding_amount')
+                ELSE NULL
+            END) OVER w AS first_amount,
+        FIRST_VALUE(
+            CASE
+                WHEN o.ohlcv->>'funding_periods_charged' ~ '^[0-9]{1,9}$'
+                    THEN (o.ohlcv->>'funding_periods_charged')::integer
+                ELSE NULL
+            END) OVER w AS first_periods,
+        FIRST_VALUE(GREATEST(COALESCE(o.captured_at, o.decision_at,
+                                      o.observed_at), o.observed_at))
+            OVER w AS first_captured,
+        FIRST_VALUE(
+            CASE
+                WHEN o.funding_rate IS NULL THEN NULL
+                WHEN o.funding_rate::text
+                         IN ('NaN', 'Infinity', '-Infinity') THEN NULL
+                ELSE o.funding_rate
+            END) OVER w AS first_rate
+    FROM research_me_entry_quality_prospective_oos.execution_observation o
+    LEFT JOIN research_me_entry_quality_prospective_oos.position_ledger p
+      ON p.position_key = o.position_key
+     AND p.variant_id = o.variant_id
+    WHERE o.source_coverage->>'kind' = 'FUNDING_SETTLEMENT'
+    WINDOW w AS (PARTITION BY o.execution_cycle_id, o.observed_at
+                 ORDER BY o.observation_id
+                 ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+) b;
 
 -- ---------------------------------------------------------------------------
 -- Backfill source (R2-F03): ONE definition, used by the INSERT and by the

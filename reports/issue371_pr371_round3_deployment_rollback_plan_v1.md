@@ -35,27 +35,39 @@ table.
 Run as the migration owner (`postgres`). Each step is verified before the
 next one starts.
 
-**Step 0 — read-only pre-flight (no writes).** Run the reconciliation
-queries from the migration's verification block *by hand* first, so a
-ledger mismatch is surfaced to the operator BEFORE anything is applied:
+**Step 0 — executable read-only pre-flight (no writes).** H03 (Round 4):
+the Round-3 inline queries in this step referenced `funding_settlement`
+and the migration's TEMP views *before either exists* — on a fresh
+pre-102 production schema they failed with `UndefinedTable: relation
+"...​.funding_settlement" does not exist` instead of guiding the first
+apply. Step 0 is therefore the shipped, strictly read-only preflight
+file, which runs cleanly on **both** sides of the migration:
 
-```sql
--- (a) per-position ledger vs durable evidence (must return 0 rows)
-SELECT p.position_key, p.funding_paid, p.funding_periods_charged,
-       COALESCE(SUM(f.amount), 0) AS durable_sum,
-       COALESCE(MAX(f.periods_charged), 0) AS durable_periods
-FROM research_me_entry_quality_prospective_oos.position_ledger p
-LEFT JOIN research_me_entry_quality_prospective_oos.funding_settlement f
-  ON f.position_key = p.position_key
-GROUP BY p.position_key, p.funding_paid, p.funding_periods_charged
-HAVING ABS(p.funding_paid - COALESCE(SUM(f.amount), 0)) > 0.000001
-    OR p.funding_periods_charged <> COALESCE(MAX(f.periods_charged), 0);
+```bash
+psql -f sql/preflight/102_me_entry_quality_funding_settlement_preflight.sql
 ```
 
-plus the duplicate/extra/conflict queries of the migration's DO block.
-If (a) returns rows, reconcile `position_ledger` with the surviving
-evidence first (documented operator path of `ME_PQO_FUNDING_LEDGER_MISMATCH`)
-— never edit `funding_settlement`.
+The preflight branches on `to_regclass('…​.funding_settlement')`:
+
+* **pre-102 (first apply)** — the canonical classifier (same reason
+  order, same safe numeric conversion limited to SQLSTATEs 22P02/22003,
+  same first-evidence rule as migration 102) runs over the legacy
+  `execution_observation` + `position_ledger` sources only, then
+  reconciles every ledger claim against the eligible source evidence;
+* **post-102 (reapply)** — additionally proves every durable
+  `funding_settlement` row has an identical source record (identity,
+  financial value, knowledge time).
+
+Any divergence halts with `ME_PQO_PREFLIGHT_LEDGER_MISMATCH`,
+`ME_PQO_PREFLIGHT_DUPLICATE_CONFLICT`, `ME_PQO_PREFLIGHT_TEMPORAL_MISMATCH`
+or `ME_PQO_PREFLIGHT_DURABLE_MISMATCH`: **halt and reconcile from
+authoritative archived evidence — NEVER modify `position_ledger` to make
+a surviving subset match, and never edit `funding_settlement`.** The
+preflight performs zero persistent changes (SELECT/RAISE/NOTICE only);
+it is smoke-tested on pre-102 and post-102 scratch schemas by
+`test_h03_preflight_is_read_only_and_branches_on_to_regclass`. Missing
+history (a ledger claim with no surviving source) is a hard halt, not a
+warning.
 
 **Step 1 — apply the migration** (atomic BEGIN/COMMIT; either everything
 commits — table, audit, backfill, census, verification — or nothing does):

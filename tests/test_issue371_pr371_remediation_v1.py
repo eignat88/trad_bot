@@ -530,6 +530,10 @@ def pg():
 def reset(db) -> None:
     """Wipe the research schema (and the dds stub) between scenarios."""
     with db.cursor() as cur:
+        # a previously FAILED multi-statement apply can leave the shared
+        # connection inside an aborted transaction — clear it first so one
+        # red test can never poison the next scenario (Round 4 / H01)
+        cur.execute("ROLLBACK")
         cur.execute("SELECT tablename FROM pg_tables WHERE schemaname = %s",
                     [S])
         tables = [row[0] for row in cur.fetchall()]
@@ -699,7 +703,8 @@ def seed_quote(db, *, observed, price=99.0, status="SOURCE_OK",
 
 
 def seed_funding_obs(db, *, cycle, observed, amount, periods,
-                     position_key, variant, captured=None, symbol=SYMBOL):
+                     position_key, variant, captured=None, symbol=SYMBOL,
+                     rate=None):
     import json as _json
 
     coverage = {"kind": "FUNDING_SETTLEMENT"}
@@ -711,11 +716,12 @@ def seed_funding_obs(db, *, cycle, observed, amount, periods,
         f"""INSERT INTO {S}.execution_observation (
             execution_cycle_id, observed_at, received_at, decision_at,
             symbol, price_source, ohlcv, source_coverage, captured_at,
-            position_key, variant_id
+            position_key, variant_id, funding_rate
         ) VALUES (%s, %s, %s, %s, %s, 'FUNDING', %s::jsonb, %s::jsonb,
-                  %s, %s, %s)""",
+                  %s, %s, %s, %s)""",
         [cycle, observed, observed, observed, symbol, _json.dumps(ohlcv),
-         _json.dumps(coverage), captured or observed, position_key, variant])
+         _json.dumps(coverage), captured or observed, position_key, variant,
+         rate])
 
 
 def seed_funding_durable(db, *, cycle, observed, amount, periods,
@@ -2879,3 +2885,520 @@ def test_g05_deployment_rollback_plan_shipped():
              / "10_monitoring_sql.md").read_text(encoding="utf-8")
     assert "NOT (ohlcv ? 'funding_amount')" in doc10
     assert "captured_at < NOW() - INTERVAL '90 days'" in doc10
+
+
+# ===========================================================================
+# Round 4 — H01..H03 (technical review of HEAD 220808457f8d0d0e5a11240cc4c195658174c199)
+# ===========================================================================
+
+PREFLIGHT_102 = (_ROOT / "sql" / "preflight"
+                 / "102_me_entry_quality_funding_settlement_preflight.sql")
+
+# Empirically verified on PostgreSQL 17.2 (scratch DB): BOTH raise
+# SQLSTATE 22003 (numeric_value_out_of_range) — '1e131071' is the
+# largest representable exponent, '1e131072' and beyond overflow, and
+# the extreme negative exponent underflows the fractional-digit limit.
+H01_OVERFLOW = "1e999999"
+H01_UNDERFLOW = "1e-999999"
+
+
+def _create_roles(db) -> list:
+    """Roles the migration/grants/rollback files reference (F06 pattern)."""
+    created = []
+    with db.cursor() as cur:
+        for role in ("trad_bot_pqo_oos", "grafana_reader"):
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role])
+            if not cur.fetchone():
+                cur.execute(f"CREATE ROLE {role} NOLOGIN")
+                created.append(role)
+    return created
+
+
+def _drop_roles(db, created) -> None:
+    """Tear down role grants defensively (objects may be rolled back)."""
+    exec_(db, "RESET ROLE")
+    with db.cursor() as cur:
+        for role in created:
+            for obj in (f"{S}.funding_settlement_audit",
+                        f"{S}.funding_settlement",
+                        f"{S}.execution_observation",
+                        f"{S}.position_ledger"):
+                cur.execute("SELECT to_regclass(%s)", [obj])
+                if cur.fetchone()[0] is not None:
+                    cur.execute(f"REVOKE ALL ON {obj} FROM {role}")
+            for seq in (f"{S}.execution_observation_observation_id_seq",
+                        f"{S}.funding_settlement_funding_settlement_id_seq"):
+                cur.execute("SELECT to_regclass(%s)", [seq])
+                if cur.fetchone()[0] is not None:
+                    cur.execute(f"REVOKE ALL ON SEQUENCE {seq} FROM {role}")
+            cur.execute(f"REVOKE ALL ON SCHEMA {S} FROM {role}")
+            cur.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+def _grant_legacy_writer(db) -> None:
+    """Production-shaped baseline grants for the observation write path."""
+    with db.cursor() as cur:
+        cur.execute(f"GRANT USAGE ON SCHEMA {S} TO trad_bot_pqo_oos")
+        cur.execute(f"GRANT SELECT, INSERT ON {S}.execution_observation "
+                    "TO trad_bot_pqo_oos")
+        cur.execute(f"GRANT USAGE, SELECT ON SEQUENCE "
+                    f"{S}.execution_observation_observation_id_seq "
+                    "TO trad_bot_pqo_oos")
+        cur.execute(f"GRANT SELECT ON {S}.position_ledger "
+                    "TO trad_bot_pqo_oos")
+
+
+def _to_pre_102(db) -> None:
+    """True pre-102 schema state: apply, then run the executable rollback."""
+    apply_sql_file(db, MIGRATION_102)
+    apply_sql_file(db, GRANTS_102)
+    apply_sql_file(db, ROLLBACK_102)
+    assert exec_(db, "SELECT to_regclass(%s)",
+                 [f"{S}.funding_settlement"])[0][0] is None
+
+
+def _mirror_audit(db) -> list:
+    return [(r["execution_cycle_id"], r["reason"]) for r in _fetch(
+        db, f"SELECT execution_cycle_id, reason FROM {S}.funding_settlement_audit "
+            "WHERE source = 'MIRROR'")]
+
+
+def _backfill_audit(db) -> list:
+    return [(r["execution_cycle_id"], r["reason"]) for r in _fetch(
+        db, f"SELECT execution_cycle_id, reason FROM {S}.funding_settlement_audit "
+            "WHERE source = 'BACKFILL'")]
+
+
+# -- H01: exponent overflow (mirror + fresh first apply) --------------------
+
+def test_h01_mirror_quarantines_exponent_overflow(db):
+    """H01: an amount whose EXPONENT exceeds the numeric range is an
+    EXPECTED malformed payload — quarantined with an audit row, the old
+    writer's observation and transaction survive, never an abort.
+
+    Reproduction: '1e999999' matches the accepted amount regex but
+    raises SQLSTATE 22003 on ``::numeric`` (PG 17 verified); the Round-3
+    mirror caught only invalid_text_representation for the amount cast,
+    so this payload aborted the transaction instead of quarantining.
+    """
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        # first apply on the EMPTY schema (the ledger claim is seeded
+        # below, together with its evidence — never before the apply)
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        _grant_legacy_writer(db)
+        seed_position(db, key="OV1", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.07, funding_periods=1)
+
+        exec_(db, "SET ROLE trad_bot_pqo_oos")
+        # the reviewer's payloads: exponent beyond / below the numeric range
+        seed_funding_obs(db, cycle="ovf_up", observed=at(12),
+                         amount=H01_OVERFLOW, periods=1,
+                         position_key="OV1", variant="A")
+        seed_funding_obs(db, cycle="ovf_dn", observed=at(12, 10),
+                         amount=H01_UNDERFLOW, periods=1,
+                         position_key="OV1", variant="A")
+        # a valid settlement in the same writer flow mirrors normally
+        seed_funding_obs(db, cycle="ovf_ok", observed=at(12, 20),
+                         amount=0.07, periods=1,
+                         position_key="OV1", variant="A")
+        exec_(db, "RESET ROLE")
+
+        # every observation persisted — the old writer never aborted
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation "
+                         "WHERE source_coverage->>'kind' = "
+                         "'FUNDING_SETTLEMENT'")[0][0] == 3
+        # no durable row for either overflow payload
+        durable = {r["execution_cycle_id"]: float(r["amount"]) for r in _fetch(
+            db, f"SELECT execution_cycle_id, amount FROM {S}.funding_settlement")}
+        assert durable == {"ovf_ok": 0.07}
+        # ...and both are quarantined with the EXACT persisted reason
+        assert sorted(_mirror_audit(db)) == [
+            ("ovf_dn", "MALFORMED_AMOUNT"),
+            ("ovf_up", "MALFORMED_AMOUNT")]
+        # atomicity flavour: a genuine writer failure still rolls the
+        # observation back together with everything else (no swallow)
+        db.autocommit = False
+        try:
+            seed_funding_obs(db, cycle="ovf_txn", observed=at(12, 30),
+                             amount=0.03, periods=1,
+                             position_key="OV1", variant="A")
+            with pytest.raises(psycopg2.Error):
+                exec_(db, "SELECT 1/0")
+            db.rollback()
+        finally:
+            db.autocommit = True
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation "
+                         "WHERE execution_cycle_id = 'ovf_txn'")[0][0] == 0
+
+        # H01: ONE shared conversion policy (mirror == backfill
+        # classifier), narrow handlers for the two EXPECTED input
+        # SQLSTATEs only — no blanket swallowing of unexpected errors
+        text = MIGRATION_102.read_text(encoding="utf-8")
+        assert "me_pqo_safe_numeric" in text
+        assert ("WHEN invalid_text_representation "
+                "OR numeric_value_out_of_range") in text
+        assert "WHEN OTHERS" not in text
+    finally:
+        _drop_roles(db, created)
+
+
+def test_h01_fresh_backfill_classifies_exponent_overflow(db):
+    """H01: a true FIRST apply (pre-102 schema, no mirror at all) over
+    malformed history SUCCEEDS: both overflow payloads are censused as
+    MALFORMED_AMOUNT, only the valid row is durable, re-apply is
+    idempotent — the classifier never aborts the release (G01 contract
+    for the backfill path)."""
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)                      # true pre-102 state
+        seed_position(db, key="OV2", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.05, funding_periods=1)
+
+        # legacy writer: observations only — NO mirror in sight
+        exec_(db, "SET ROLE trad_bot_pqo_oos")
+        seed_funding_obs(db, cycle="fb_ovf_up", observed=at(12),
+                         amount=H01_OVERFLOW, periods=1,
+                         position_key="OV2", variant="A")
+        seed_funding_obs(db, cycle="fb_ovf_dn", observed=at(12, 10),
+                         amount=H01_UNDERFLOW, periods=1,
+                         position_key="OV2", variant="A")
+        seed_funding_obs(db, cycle="fb_ok", observed=at(12, 20),
+                         amount=0.05, periods=1,
+                         position_key="OV2", variant="A")
+        exec_(db, "RESET ROLE")
+
+        # FIRST apply over malformed history: succeeds (no 22003 abort)
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        durable = {r["execution_cycle_id"]: float(r["amount"]) for r in _fetch(
+            db, f"SELECT execution_cycle_id, amount FROM {S}.funding_settlement")}
+        assert durable == {"fb_ok": 0.05}
+        # census: both overflow payloads classified, never silently dropped
+        assert sorted(_backfill_audit(db)) == [
+            ("fb_ovf_dn", "MALFORMED_AMOUNT"),
+            ("fb_ovf_up", "MALFORMED_AMOUNT")]
+        # idempotent re-apply keeps the exact same state
+        apply_sql_file(db, MIGRATION_102)
+        assert sorted(_backfill_audit(db)) == [
+            ("fb_ovf_dn", "MALFORMED_AMOUNT"),
+            ("fb_ovf_up", "MALFORMED_AMOUNT")]
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement"
+                    )[0][0] == 1
+    finally:
+        _drop_roles(db, created)
+
+
+# -- H02: ONE canonical first-evidence policy for metadata ------------------
+
+def test_h02_mirror_metadata_divergence_is_a_persisted_conflict(db):
+    """H02 (live OLD writer): two observations with the same natural key
+    and identical financial identity but different captured_at/rate —
+    the FIRST evidence (and its PIT availability) is canonical, the
+    diverging delivery is a PERSISTED CONFLICTING_PAYLOAD alarm, never a
+    silent accept.  Exact redelivery stays a silent no-op."""
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        # apply first (empty ledger), then seed the position with its
+        # evidence — the LEDGER check must never see an unsupported claim
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        seed_position(db, key="H2M", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+        # first delivery: captured 12:00, rate 0.01
+        seed_funding_obs(db, cycle="h2m", observed=at(12), amount=0.1,
+                         periods=1, position_key="H2M", variant="A",
+                         captured=at(12), rate=0.01)
+        # metadata redelivery: SAME key and financial identity, captured
+        # 12:03, rate 0.02 (the reviewer's exact example)
+        seed_funding_obs(db, cycle="h2m", observed=at(12), amount=0.1,
+                         periods=1, position_key="H2M", variant="A",
+                         captured=at(12, 3), rate=0.02)
+
+        row = _fetch(db, f"SELECT captured_at, funding_rate, amount "
+                         f"FROM {S}.funding_settlement "
+                         "WHERE execution_cycle_id = 'h2m'")[0]
+        # first evidence is canonical — availability NEVER rewritten
+        assert row["captured_at"] == at(12)
+        assert float(row["funding_rate"]) == 0.01
+        # ...and the diverging delivery is a persisted alarm, not silence
+        assert ("h2m", "CONFLICTING_PAYLOAD") in _mirror_audit(db)
+
+        # an EXACT redelivery adds no alarm (still idempotent)
+        seed_funding_obs(db, cycle="h2m", observed=at(12), amount=0.1,
+                         periods=1, position_key="H2M", variant="A",
+                         captured=at(12), rate=0.01)
+        assert _mirror_audit(db).count(("h2m", "CONFLICTING_PAYLOAD")) == 1
+
+        # structural: the mirror's conflict compare covers the metadata
+        text = MIGRATION_102.read_text(encoding="utf-8")
+        assert "v_existing.captured_at IS DISTINCT FROM v_captured" in text
+        assert "v_existing.funding_rate IS DISTINCT FROM v_rate" in text
+        # the backfill classifier carries the same reason for the same
+        # divergence (ONE policy, both paths)
+        assert "CONFLICTING_PAYLOAD" in text
+    finally:
+        _drop_roles(db, created)
+
+
+def test_h02_runtime_metadata_divergence_is_refused_exactly(db):
+    """H02 (live NEW writer): the same canonical policy = REJECT.
+
+    captured_at (PIT availability) and funding_rate divergence raises
+    PersistenceError instead of being accepted silently, amounts compare
+    EXACTLY through their canonical decimal form — IEEE-754 float
+    equality would accept ``0.10000000000000001`` == ``0.1`` (verified:
+    both round to the same double), so a lossy compare would silently
+    drop a real divergence."""
+    from types import SimpleNamespace
+
+    from app.research.me_entry_quality_prospective_oos_v1.persistence import (
+        PersistenceError, Repository,
+    )
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        seed_position(db, key="H2R", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+        def settlement(cycle, captured, rate, amount="0.1"):
+            return SimpleNamespace(
+                position_key="H2R", variant_id="A", execution_cycle_id=cycle,
+                observed_at=at(12), captured_at=captured, decision_at=at(12),
+                funding_rate=rate, protocol_fingerprint="fp",
+                ohlcv={"funding_amount": str(amount),
+                       "funding_periods_charged": "1"})
+
+        # durable evidence: captured 12:00, rate 0.01, amount 0.1
+        seed_funding_durable(db, cycle="h2r", observed=at(12), amount="0.1",
+                             periods=1, position_key="H2R", variant="A")
+
+        with Repository(db.dsn) as repo:
+            # EXACT redelivery: idempotent, no error, no duplicate row
+            repo.insert_funding_settlement(
+                settlement("h2r", at(12), 0.01))
+            # captured_at divergence (the PIT availability) — refused
+            with pytest.raises(PersistenceError, match="conflicts"):
+                repo.insert_funding_settlement(
+                    settlement("h2r", at(12, 3), 0.01))
+            # funding_rate divergence — refused
+            with pytest.raises(PersistenceError, match="conflicts"):
+                repo.insert_funding_settlement(
+                    settlement("h2r", at(12), 0.02))
+
+        # exact numeric comparison (no lossy float equality)
+        seed_funding_durable(db, cycle="h2f", observed=at(12),
+                             amount="0.10000000000000001", periods=1,
+                             position_key="H2R", variant="A")
+        with Repository(db.dsn) as repo:
+            with pytest.raises(PersistenceError, match="conflicts"):
+                repo.insert_funding_settlement(
+                    settlement("h2f", at(12), 0.01, amount="0.1"))
+        # control: the identical decimal value stays idempotent (no
+        # false-positive conflicts for ordinary redeliveries)
+        seed_funding_durable(db, cycle="h2c", observed=at(12), amount="0.1",
+                             periods=1, position_key="H2R", variant="A")
+        with Repository(db.dsn) as repo:
+            repo.insert_funding_settlement(
+                settlement("h2c", at(12), 0.01, amount="0.1"))
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement "
+                         "WHERE execution_cycle_id = 'h2c'")[0][0] == 1
+    finally:
+        _drop_roles(db, created)
+
+
+def test_h02_backfill_first_evidence_policy_and_pit_invariance(db):
+    """H02 (migration reapply): the SAME canonical policy as the live
+    mirror — over metadata-divergent source rows the first evidence is
+    kept, the diverging row is censused as CONFLICTING_PAYLOAD, the
+    release does NOT abort (no BACKFILL_MISMATCH), and PIT availability
+    is never rewritten by the later delivery."""
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)                      # true pre-102 state
+        seed_position(db, key="H2B", variant="A", entered=entered, size=1.0,
+                      remaining=0.0, status="CLOSED", closed_at=closed,
+                      net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+        # first evidence: captured 12:00, rate 0.01
+        seed_funding_obs(db, cycle="h2b", observed=at(12), amount=0.1,
+                         periods=1, position_key="H2B", variant="A",
+                         captured=at(12), rate=0.01)
+        # metadata divergence: captured 12:03, rate 0.02 (same key)
+        seed_funding_obs(db, cycle="h2b", observed=at(12), amount=0.1,
+                         periods=1, position_key="H2B", variant="A",
+                         captured=at(12, 3), rate=0.02)
+
+        # first apply over the divergent pair: succeeds (no MISMATCH)
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+
+        rows = _fetch(db, f"SELECT captured_at, funding_rate, amount, "
+                          f"periods_charged FROM {S}.funding_settlement "
+                          "WHERE execution_cycle_id = 'h2b'")
+        assert len(rows) == 1
+        assert rows[0]["captured_at"] == at(12)      # FIRST evidence kept
+        assert float(rows[0]["funding_rate"]) == 0.01
+        assert float(rows[0]["amount"]) == 0.1
+        # the diverging record is an explicit census row (never silent)
+        assert _backfill_audit(db) == [("h2b", "CONFLICTING_PAYLOAD")]
+
+        # PIT invariance: knowledge time = first evidence, so the
+        # settlement is already available one minute after the capture —
+        # and would NOT be if availability had been rewritten to 12:03
+        available = exec_(
+            db,
+            "SELECT GREATEST(captured_at, observed_at) <= %s "
+            f"FROM {S}.funding_settlement "
+            "WHERE execution_cycle_id = 'h2b'",
+            [at(12, 1)])[0][0]
+        assert available is True
+
+        # idempotent re-apply: same state, same census, no new alarms
+        apply_sql_file(db, MIGRATION_102)
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement"
+                    )[0][0] == 1
+        assert _backfill_audit(db) == [("h2b", "CONFLICTING_PAYLOAD")]
+    finally:
+        _drop_roles(db, created)
+
+
+# -- H03: executable read-only first-apply preflight ------------------------
+
+def test_h03_preflight_is_read_only_and_branches_on_to_regclass(db):
+    """H03: the plan's Step 0 must be an EXECUTABLE read-only preflight.
+
+    On a pre-102 schema the old inline Step-0 queries fail with
+    UndefinedTable (they reference funding_settlement and the migration's
+    TEMP views before either exists).  The shipped preflight works on
+    BOTH sides of the migration (branching on to_regclass), classifies
+    with the same canonical rules over the legacy sources only, HALTS on
+    missing/divergent history with the documented operator instruction,
+    and performs no persistent changes whatsoever."""
+    import re
+
+    import psycopg2
+
+    assert PREFLIGHT_102.exists(), (
+        "the read-only first-apply preflight must ship (H03)")
+    text = PREFLIGHT_102.read_text(encoding="utf-8")
+    # strictly read-only: no DML/DDL anywhere outside comments
+    body = "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("--"))
+    for dml in ("INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER",
+                "TRUNCATE", "GRANT", "REVOKE"):
+        assert not re.search(rf"\b{dml}\b", body, re.I), dml
+    # branches on to_regclass: first apply vs already-applied reapply
+    assert "to_regclass" in text
+    # the plan's Step 0 points at the executable file (not inline queries
+    # against objects that do not exist yet)
+    plan = (_ROOT / "reports"
+            / "issue371_pr371_round3_deployment_rollback_plan_v1.md"
+            ).read_text(encoding="utf-8")
+    assert PREFLIGHT_102.name in plan
+    assert "to_regclass" in plan
+    assert "UndefinedTable" in plan or "undefinedtable" in plan.lower()
+
+    seed_activation(db)
+    created = _create_roles(db)
+    try:
+        _grant_legacy_writer(db)
+        _to_pre_102(db)                      # true pre-102 state
+        seed_position(db, key="PF1", variant="A",
+                      entered=at(11, 49, 58, 741648), size=1.0,
+                      remaining=0.0, status="CLOSED",
+                      closed_at=at(13, 49, 58, 741648),
+                      net_pnl=0.0, funding_paid=0.0, funding_periods=0)
+        sql = text
+
+        # (1) pre-102 clean schema: passes, zero persistent changes
+        obs0 = exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0]
+        led0 = exec_(db, f"SELECT COUNT(*) FROM {S}.position_ledger")[0][0]
+        exec_(db, sql)
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation"
+                    )[0][0] == obs0
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.position_ledger"
+                    )[0][0] == led0
+
+        # (2) missing history HALTS with the documented instruction
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.3, "
+                  "funding_periods_charged = 1 WHERE position_key = 'PF1'")
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, sql)
+        assert "ME_PQO_PREFLIGHT_LEDGER_MISMATCH" in str(ei.value)
+        assert "archived evidence" in str(ei.value)
+        assert "NEVER modify position_ledger" in str(ei.value)
+
+        # (3) partial evidence (the F06 counterexample, pre-102) halts too
+        seed_funding_obs(db, cycle="pf_ok", observed=at(12), amount=0.1,
+                         periods=1, position_key="PF1", variant="A",
+                         captured=at(12), rate=0.01)
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, sql)
+        assert "ME_PQO_PREFLIGHT_LEDGER_MISMATCH" in str(ei.value)
+
+        # (4) reconciled history passes the first-apply branch
+        exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.1, "
+                  "funding_periods_charged = 1 WHERE position_key = 'PF1'")
+        exec_(db, sql)
+
+        # (5) post-102 (reapply branch): still read-only, still green
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        dur0 = exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement")[0][0]
+        aud0 = exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement_audit")[0][0]
+        exec_(db, sql)
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement"
+                    )[0][0] == dur0
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement_audit"
+                    )[0][0] == aud0
+
+        # (6) unsourced durable evidence halts the reapply branch — the
+        # table is append-only (UPDATE/DELETE are refused by the protect
+        # trigger, by design), so the corruption is an EXTRA durable row
+        # with no source record at all; the preflight stops on it just
+        # as it stops on a corrupted row
+        exec_(db, f"INSERT INTO {S}.funding_settlement ("
+                  "position_key, variant_id, execution_cycle_id, "
+                  "observed_at, captured_at, amount, periods_charged, "
+                  "funding_rate, protocol_fingerprint) "
+                  "VALUES ('PF1', 'A', 'ghost_dur', %s, %s, 0.9, 1, "
+                  "0.01, '')", [at(12), at(12)])
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, sql)
+        assert "ME_PQO_PREFLIGHT_DURABLE_MISMATCH" in str(ei.value)
+        # and the append-only contract itself is intact (the corruption
+        # could not have come from the writer path)
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, f"DELETE FROM {S}.funding_settlement "
+                      "WHERE execution_cycle_id = 'ghost_dur'")
+        assert "IMMUTABLE" in str(ei.value)
+    finally:
+        _drop_roles(db, created)

@@ -344,26 +344,22 @@ class InMemoryRepository:
 
         Mirrors the SQL natural key (execution_cycle_id, observed_at): a
         redelivered settlement with the SAME payload is idempotent, never
-        duplicated; a CONFLICTING payload on the same key raises
-        PersistenceError exactly like the real Repository (ON CONFLICT
-        DO NOTHING may never silently drop a different settlement).
+        duplicated; ANY diverging payload on the same key (financial
+        identity OR the H02 metadata captured_at/funding_rate, compared
+        exactly) raises PersistenceError — the fake uses the REAL
+        Repository's ``_ensure_funding_consistent`` so the policy is
+        byte-identical on every path (ON CONFLICT DO NOTHING may never
+        silently drop a different settlement).
         """
         from app.research.me_entry_quality_prospective_oos_v1.persistence import (
-            PersistenceError,
+            Repository,
             funding_settlement_row,
         )
         row = funding_settlement_row(obs)
         key = (row["execution_cycle_id"], row["observed_at"])
         for existing in self.funding_settlement_rows:
             if (existing["execution_cycle_id"], existing["observed_at"]) == key:
-                if (existing["position_key"] != row["position_key"]
-                        or existing["variant_id"] != row["variant_id"]
-                        or float(existing["amount"]) != float(row["amount"])
-                        or int(existing["periods_charged"])
-                        != row["periods_charged"]):
-                    raise PersistenceError(
-                        "funding settlement conflicts with an existing "
-                        "durable row")
+                Repository._ensure_funding_consistent(existing, row)
                 return
         self.funding_settlement_rows.append(row)
 
