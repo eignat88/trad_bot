@@ -562,7 +562,8 @@ PANEL_991 = """WITH flags AS (
             FROM dds.me_long_v2_inverse_short_oos2_v2_event u
             WHERE u.capture_route='PRE_FILTER_SOURCE'
               AND u.signal_time > (
-                  SELECT freeze_ts FROM {s}.activation
+                  SELECT a.freeze_ts FROM {s}.activation a
+                  WHERE a.experiment_id = '{experiment}'
               )
               AND u.captured_at < NOW()-INTERVAL '10 minutes'
               AND NOT EXISTS (
@@ -574,12 +575,22 @@ PANEL_991 = """WITH flags AS (
             SELECT 1 FROM {s}.source_event
             WHERE captured_at>=NOW()-INTERVAL '10 minutes'
         ) AS recent_source,
+        -- a snapshot counts only with non-future timestamps on BOTH ends
         EXISTS (
-            SELECT 1 FROM {s}.execution_observation
-            WHERE source_coverage->>'kind'='MARKET_FEED_HEALTH'
-              AND captured_at>=NOW()-INTERVAL '10 minutes'
-              AND captured_at<=NOW()
-        ) AS recent_market
+            SELECT 1 FROM {s}.execution_observation o
+            WHERE o.source_coverage->>'kind'='MARKET_FEED_HEALTH'
+              AND o.captured_at>=NOW()-INTERVAL '10 minutes'
+              AND o.captured_at<=NOW()
+              AND o.observed_at<=NOW()
+        ) AS recent_market,
+        -- R2-F04: no ACTIVE activation with a freeze timestamp -> nothing
+        -- on this dashboard may read HEALTHY
+        EXISTS (
+            SELECT 1 FROM {s}.activation a
+            WHERE a.experiment_id='{experiment}'
+              AND a.status='ACTIVE'
+              AND a.freeze_ts IS NOT NULL
+        ) AS activation_ok
 ),
 feed AS (
     SELECT o.source_coverage
@@ -587,21 +598,29 @@ feed AS (
     WHERE o.source_coverage->>'kind'='MARKET_FEED_HEALTH'
       AND o.captured_at>=NOW()-INTERVAL '10 minutes'
       AND o.captured_at<=NOW()
+      AND o.observed_at<=NOW()
     ORDER BY o.captured_at DESC, o.observation_id DESC
     LIMIT 1
 ),
-required AS (
+snapshot AS (
     SELECT
-        e.key AS symbol,
-        e.value->>'fresh' AS declared_fresh
+        f.source_coverage->'required_symbols' AS auth_list,
+        f.source_coverage->'required_symbol_freshness' AS fresh_map
     FROM feed f
-    CROSS JOIN LATERAL (
-        SELECT f.source_coverage->'required_symbol_freshness' AS snap
-        WHERE jsonb_typeof(
-            f.source_coverage->'required_symbol_freshness'
-        ) = 'object'
-    ) s
-    CROSS JOIN LATERAL jsonb_each(s.snap) e
+),
+required AS (
+    -- R2-F04: the AUTHORITATIVE required-instrument list (the feed's own
+    -- `required_symbols` diagnostics), cross-checked against the
+    -- per-symbol freshness map: a symbol the feed failed to report has
+    -- declared_fresh = NULL and can never count as confirmed.
+    SELECT
+        sym AS symbol,
+        s.fresh_map -> sym ->> 'fresh' AS declared_fresh
+    FROM snapshot s
+    CROSS JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(s.auth_list) = 'array'
+             THEN s.auth_list ELSE '[]'::jsonb END
+    ) AS sym
 ),
 quote_gap AS (
     SELECT r.symbol
@@ -622,16 +641,21 @@ quote_gap AS (
         )
 )
 SELECT CASE
+    WHEN NOT flags.activation_ok THEN 'ACTIVATION_NOT_READY'
     WHEN flags.missing_source THEN 'SOURCE_DELIVERY_GAP'
     WHEN NOT flags.recent_market THEN 'NO_RECENT_MARKET_OBSERVATION'
     WHEN NOT EXISTS (SELECT 1 FROM required)
+        THEN 'REQUIRED_SYMBOL_COVERAGE_UNKNOWN'
+    WHEN jsonb_typeof(
+            (SELECT s.fresh_map FROM snapshot s)
+         ) IS DISTINCT FROM 'object'
         THEN 'REQUIRED_SYMBOL_COVERAGE_UNKNOWN'
     WHEN EXISTS (SELECT 1 FROM quote_gap)
         THEN 'MARKET_QUOTES_STALE_OR_INVALID'
     WHEN NOT flags.recent_source THEN 'NO_RECENT_SOURCE_EVENT'
     ELSE 'HEALTHY'
 END AS value
-FROM flags""".format(s=S)
+FROM flags""".format(s=S, experiment=EXPERIMENT_ID)
 
 PATCHES: dict[int, dict[str, str]] = {
     204: {
@@ -713,16 +737,22 @@ PATCHES: dict[int, dict[str, str]] = {
         "rawSql": PANEL_991,
         "description": (
             "Сводка двух контуров РАЗДЕЛЬНО: источник сигналов и рыночный фид "
-            "— независимые зависимости. Состояния: SOURCE_DELIVERY_GAP / "
-            "NO_RECENT_MARKET_OBSERVATION / REQUIRED_SYMBOL_COVERAGE_UNKNOWN "
-            "/ MARKET_QUOTES_STALE_OR_INVALID / NO_RECENT_SOURCE_EVENT / "
-            "HEALTHY (R3). HEALTHY требует: недавний source event, недавний "
-            "MARKET_FEED_HEALTH snapshot, полный набор required symbols и для "
-            "КАЖДОГО символа — SOURCE_OK наблюдение с положительной ценой, "
+            "— независимые зависимости. Состояния: ACTIVATION_NOT_READY / "
+            "SOURCE_DELIVERY_GAP / NO_RECENT_MARKET_OBSERVATION / "
+            "REQUIRED_SYMBOL_COVERAGE_UNKNOWN / "
+            "MARKET_QUOTES_STALE_OR_INVALID / NO_RECENT_SOURCE_EVENT / "
+            "HEALTHY (R3/R4). HEALTHY требует: ACTIVE активацию с freeze_ts "
+            "данного эксперимента (R4 — отсутствующая/неактивная активация "
+            "никогда не даёт HEALTHY), недавний source event, недавний "
+            "MARKET_FEED_HEALTH snapshot без будущих observed/captured "
+            "timestamps, полный АВТОРИТЕТНЫЙ набор required_symbols, "
+            "сверенный с required_symbol_freshness (символ, который фид не "
+            "отчитал, не может пройти как подтверждённый), и для КАЖДОГО "
+            "символа — SOURCE_OK наблюдение с положительной ценой, "
             "observed_at в пределах 3 минут (политика equity), "
             "observed/captured/received не в будущем и declared fresh. "
-            "Устаревшая, некорректная или частично отсутствующая котировка "
-            "НИКОГДА не даёт HEALTHY."
+            "Устаревшая, некорректная, частично отсутствующая котировка или "
+            "отсутствующая активация НИКОГДА не даёт HEALTHY."
         ),
     },
     988: {

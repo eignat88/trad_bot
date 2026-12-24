@@ -34,6 +34,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -706,11 +707,18 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
     try:
         amount = float(obs.ohlcv["funding_amount"])
         periods = int(obs.ohlcv["funding_periods_charged"])
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise PersistenceError(
             "funding settlement without amount/periods") from exc
-    if amount != amount:  # NaN is not evidence
+    # R2-F05: neither NaN nor ±Infinity is evidence of a cash flow (the
+    # table CHECK refuses them as well — defence in depth, and the mapper
+    # fails with a clear PersistenceError instead of a SQL error).
+    if not math.isfinite(amount):
         raise PersistenceError("funding settlement with non-finite amount")
+    rate = _fo(obs.funding_rate)
+    if rate is not None and not math.isfinite(rate):
+        raise PersistenceError(
+            "funding settlement with non-finite funding_rate")
     return {
         "position_key": obs.position_key,
         "variant_id": obs.variant_id,
@@ -719,7 +727,7 @@ def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
         "captured_at": obs.captured_at or obs.decision_at,
         "amount": amount,
         "periods_charged": periods,
-        "funding_rate": _fo(obs.funding_rate),
+        "funding_rate": rate,
         "protocol_fingerprint": obs.protocol_fingerprint,
     }
 

@@ -26,6 +26,25 @@ Coverage per finding:
     R7  the selected Grafana range bounds the grid before reconstruction,
         funding never scans execution_observation, exact-value oracles.
 
+Round 2 (R2-F01..F06):
+
+    F01  sequence USAGE granted minimally; a real PostgreSQL INSERT under
+         the runtime role, its atomic multi-statement rollback, and the
+         full settlement transaction (observation + durable row);
+    F02  DB-side mirror of every FUNDING_SETTLEMENT observation (no
+         funding loss between runtime versions), retention/purge rules
+         incl. NULL kind, unmirrorable observations never break ingestion;
+    F03  row-by-row backfill reconciliation (records, financial values,
+         totals, conflicting duplicates) with real migration rollback on
+         mismatch;
+    F04  panel 991 cross-checks the authoritative required_symbols list
+         against required_symbol_freshness, gates on an ACTIVE
+         activation, and never trusts future timestamps;
+    F05  NaN/±Infinity refused everywhere, funding settlements bound to
+         their position's time window, boundary + look-ahead regressions;
+    F06  executable, ordered rollback file for migration 102 + grants
+         with a full rollback/re-apply round trip.
+
 Run:
     python -m pytest tests/test_issue371_pr371_remediation_v1.py -q
 """
@@ -53,6 +72,9 @@ MIGRATION_102 = (REPO_ROOT / "sql" / "migrations"
                  / "102_me_entry_quality_funding_settlement_durable_v1.sql")
 GRANTS_102 = (REPO_ROOT / "sql" / "grants"
               / "102_me_entry_quality_funding_settlement_grants.sql")
+ROLLBACK_102 = (REPO_ROOT / "sql" / "rollback"
+                / "102_me_entry_quality_funding_settlement_durable"
+                "_rollback.sql")
 
 TZ = dt.timezone.utc
 # Frozen experiment activation (must stay byte-identical with the dashboard).
@@ -75,6 +97,7 @@ PANEL_940_R4_CHECKS = (
     "close leg correspondence to position window",
 )
 R3_STATES = (
+    "ACTIVATION_NOT_READY",
     "SOURCE_DELIVERY_GAP",
     "NO_RECENT_MARKET_OBSERVATION",
     "REQUIRED_SYMBOL_COVERAGE_UNKNOWN",
@@ -178,6 +201,44 @@ def test_r1_migration_102_is_atomic_idempotent_and_protected():
     assert "DROP TABLE IF EXISTS" in rollback
     assert "funding_settlement" in rollback
     assert "REVOKE SELECT" in rollback
+    # R2-F06: the rollback comment must point at the EXECUTABLE rollback
+    # file and revoke grants while the table still exists (revoke before
+    # drop — a REVOKE after DROP TABLE fails)
+    assert "sql/rollback/102_me_entry_quality_funding_settlement_durable" \
+        "_rollback.sql" in text
+    assert text.index("REVOKE SELECT, INSERT ON") < text.index(
+        "DROP TABLE IF EXISTS")
+    # R2-F03: row-by-row reconciliation — presence, per-record values and
+    # per-position totals, plus the conflicting-duplicate refusal, all
+    # inside the same transaction
+    assert "ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT" in text
+    assert "ME_PQO_FUNDING_BACKFILL_MISMATCH" in text
+    assert "ME_PQO_FUNDING_BACKFILL_TOTAL_MISMATCH" in text
+    for marker in ("ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT",
+                   "ME_PQO_FUNDING_BACKFILL_MISMATCH",
+                   "ME_PQO_FUNDING_BACKFILL_TOTAL_MISMATCH"):
+        assert text.index(marker) < commit_pos, marker
+    # one shared source definition for INSERT and verification
+    assert "me_pqo_funding_backfill_source" in text
+    assert "CREATE TEMP VIEW me_pqo_funding_backfill_source" in text
+    assert "DROP VIEW IF EXISTS pg_temp.me_pqo_funding_backfill_source" in text
+    # R2-F05: non-finite amounts/rates refused by CHECK + excluded from
+    # the backfill; settlements bound to the position time window
+    assert "me_pqo_funding_amount_finite_chk" in text
+    assert "me_pqo_funding_rate_finite_chk" in text
+    assert "ME_PQO_FUNDING_TEMPORAL_INCONSISTENT" in text
+    assert "!~* '^(nan|[-+]?inf(inity)?)$'" in text
+    # R2-F02: the DB-side mirror keeps the durable table current for the
+    # OLD runtime inside the observation's own transaction
+    assert "me_pqo_mirror_funding_observation" in text
+    assert "mirror_funding_observation()" in text
+    assert "SECURITY DEFINER" in text
+    assert "SET search_path = pg_catalog, pg_temp" in text
+    assert "AFTER INSERT" in text
+    # retention/purge incl. NULL kind: unknown kind fails safe
+    assert "ME_PQO_UNKNOWN_KIND_OBSERVATION_PERMANENT" in text
+    assert "OLD.ohlcv ? 'funding_amount'" in text
+    assert "AND NOT (ohlcv ? 'funding_amount')" in text
 
 
 def test_r1_grants_are_least_privilege():
@@ -188,6 +249,16 @@ def test_r1_grants_are_least_privilege():
     assert re.search(
         r"GRANT\s+SELECT\s+ON\s+" + re.escape(S)
         + r"\.funding_settlement\s+TO\s+grafana_reader\s*;", text, re.S)
+    # R2-F01: the BIGSERIAL default needs sequence USAGE for the runtime's
+    # INSERT — minimal privilege, runtime only, never the dashboard role
+    assert re.search(
+        r"GRANT\s+USAGE\s+ON\s+SEQUENCE\s+" + re.escape(S)
+        + r"\.funding_settlement_funding_settlement_id_seq"
+        + r"\s+TO\s+trad_bot_pqo_oos\s*;", text, re.S)
+    assert not any("SEQUENCE" in line.upper() and "grafana_reader" in line
+                   for line in text.splitlines()
+                   if not line.strip().startswith("--")), \
+        "grafana_reader must get no sequence privilege"
     for line in text.splitlines():
         if line.strip().upper().startswith("GRANT"):
             up = line.upper()
@@ -195,6 +266,8 @@ def test_r1_grants_are_least_privilege():
             assert "TRUNCATE" not in up and "DEFAULT PRIVILEGES" not in up
     # explicitly documented as NOT granted
     assert "Intentionally NOT granted" in text
+    # R2-F06: this file's own rollback (revoke order) ships with it
+    assert text.index("ROLLBACK of THIS file") < text.index("REVOKE")
 
 
 def test_r1_runtime_persists_durable_funding_row_in_same_transaction():
@@ -263,6 +336,18 @@ def test_r3_health_panel_has_explicit_states_and_gates():
     assert "o.received_at <= NOW()" in sql
     # health facts stay split: signal source vs market feed
     assert "missing_source" in sql and "recent_source" in sql
+    # R2-F04: the AUTHORITATIVE required-instrument list is cross-checked
+    # against the freshness map — a symbol the feed never reported can
+    # never read as confirmed, and the freshness map alone decides nothing
+    assert "required_symbols" in sql
+    assert "jsonb_array_elements_text" in sql
+    assert "auth_list" in sql and "fresh_map" in sql
+    # R2-F04: no ACTIVE activation with a freeze timestamp -> not HEALTHY
+    assert "activation_ok" in sql
+    assert "a.status='ACTIVE'" in sql
+    assert "a.freeze_ts IS NOT NULL" in sql
+    # R2-F04: future timestamps are never trusted (snapshot row + quote)
+    assert "o.observed_at<=NOW()" in sql
 
 
 # -- R4 ---------------------------------------------------------------------
@@ -405,12 +490,12 @@ def apply_sql_file(db, path: Path) -> None:
 
 # -- seeds ------------------------------------------------------------------
 
-def seed_activation(db, freeze=FREEZE):
+def seed_activation(db, freeze=FREEZE, status="ACTIVE"):
     exec_(db,
           f"INSERT INTO {S}.activation "
           "(experiment_id, status, freeze_ts, protocol_version) "
-          "VALUES (%s, 'ACTIVE', %s, '1.0.0')",
-          [EXPERIMENT_ID, freeze])
+          "VALUES (%s, %s, %s, '1.0.0')",
+          [EXPERIMENT_ID, status, freeze])
 
 
 def seed_balances(db, balances=None):
@@ -500,27 +585,36 @@ _cycle_seq = iter(range(1, 10_000))
 
 def seed_quote(db, *, observed, price=99.0, status="SOURCE_OK",
                symbol=SYMBOL, kind="MARKET_FEED_HEALTH",
-               price_source="MDV1", required=None, captured=None,
-               received=None, position_key=None, variant=None):
+               price_source="MDV1", required=None, symbols=None,
+               captured=None, received=None, position_key=None, variant=None,
+               ohlcv=None):
     import json as _json
 
     captured = captured or observed
     received = received or observed
-    coverage = {"kind": kind}
+    coverage = {}
+    if kind is not None:
+        coverage["kind"] = kind
     if price is not None:
         coverage["quote_status"] = status
     if required is not None:
+        # production shape (runtime_service._persist_feed_health): the
+        # AUTHORITATIVE required_symbols list rides together with the
+        # per-symbol freshness map in the same snapshot
         coverage["required_symbol_freshness"] = required
+        coverage["required_symbols"] = sorted(
+            symbols if symbols is not None else required)
     cycle = f"q_{next(_cycle_seq)}"
     exec_(
         db,
         f"""INSERT INTO {S}.execution_observation (
             execution_cycle_id, observed_at, received_at, decision_at,
-            symbol, observed_market_price, price_source, source_coverage,
-            captured_at, position_key, variant_id
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)""",
+            symbol, observed_market_price, price_source, ohlcv,
+            source_coverage, captured_at, position_key, variant_id
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s)""",
         [cycle, observed, received, observed, symbol, price, price_source,
-         _json.dumps(coverage), captured, position_key, variant])
+         _json.dumps(ohlcv or {}), _json.dumps(coverage), captured,
+         position_key, variant])
 
 
 def seed_funding_obs(db, *, cycle, observed, amount, periods,
@@ -972,17 +1066,20 @@ def _old_health_logic(db, as_of) -> bool:
 
 def _health_case(db, *, required=None, btc_age_min=2.0, eth_age_min=0.5,
                  with_required_key=True, with_feed=True, with_source=True,
-                 dds_ghost=False):
+                 dds_ghost=False, with_activation=True,
+                 activation_status="ACTIVE", symbols=None):
     """(Re)seed one health scenario; returns the evaluation instant.
 
     Production shape (runtime_service._persist_feed_health): one
     MARKET_FEED_HEALTH row PER SYMBOL per cycle, every row carrying the
-    feed-level required_symbol_freshness diagnostics.  The BTC row is the
-    required symbol's own observation; the ETH row keeps the feed itself
-    recent and (being newer) is the snapshot panel 991 reads.
+    feed-level required_symbols list AND required_symbol_freshness
+    diagnostics.  The BTC row is the required symbol's own observation;
+    the ETH row keeps the feed itself recent and (being newer) is the
+    snapshot panel 991 reads.
     """
     reset(db)
-    seed_activation(db)
+    if with_activation:
+        seed_activation(db, status=activation_status)
     as_of = FREEZE + dt.timedelta(hours=2)
     if with_source:
         seed_source_event(db, key="se1",
@@ -999,11 +1096,11 @@ def _health_case(db, *, required=None, btc_age_min=2.0, eth_age_min=0.5,
         freshness = required if with_required_key else None
         if btc_age_min is not None:
             seed_quote(db, observed=as_of - dt.timedelta(minutes=btc_age_min),
-                       price=49999.0, required=freshness)
+                       price=49999.0, required=freshness, symbols=symbols)
         if eth_age_min is not None:
             seed_quote(db, symbol="ETHUSDT",
                        observed=as_of - dt.timedelta(minutes=eth_age_min),
-                       price=2999.0, required=freshness)
+                       price=2999.0, required=freshness, symbols=symbols)
     return as_of
 
 
@@ -1203,11 +1300,13 @@ def test_r1_migration102_backfill_rollback_and_append_only_guards(db):
               "AND source_coverage->>'kind' = 'FUNDING_SETTLEMENT'")
     assert "ME_PQO_FUNDING_OBSERVATION_PERMANENT" in str(excinfo.value)
     # ...while the documented purge keeps working for market observations
+    # (full documented predicate: kind rule + funding-payload belt)
     seed_quote(db, observed=at(10), price=1.0, captured=old)
     exec_(db,
           f"DELETE FROM {S}.execution_observation "
           "WHERE captured_at < NOW() - INTERVAL '90 days' "
-          "AND source_coverage->>'kind' <> 'FUNDING_SETTLEMENT'")
+          "AND source_coverage->>'kind' <> 'FUNDING_SETTLEMENT' "
+          "AND NOT (ohlcv ? 'funding_amount')")
     remaining = exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0]
     assert remaining == 5, remaining   # c1..c5 survive; only the quote purged
 
@@ -1247,4 +1346,773 @@ def test_r1_grants_apply_with_least_privilege(db):
         with db.cursor() as cur:
             for role in created_roles:
                 cur.execute(f"REVOKE ALL ON {table} FROM {role}")
+                cur.execute(
+                    f"REVOKE ALL ON SEQUENCE "
+                    f"{S}.funding_settlement_funding_settlement_id_seq "
+                    f"FROM {role}")
+                cur.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+# ===========================================================================
+# Round 2 — R2-F01..F06
+# ===========================================================================
+
+# -- F01: sequence USAGE, real runtime INSERT, atomicity, rollback ---------
+
+def test_f01_runtime_role_sequence_usage_real_insert_and_atomicity(db):
+    """R2-F01 (BLOCKER): the runtime role can INSERT, atomically.
+
+    The pre-102 state (table privilege granted, sequence privilege
+    missing — the exact R1 gap the review flagged) must fail with
+    "permission denied for sequence"; grants 102 must then make the SAME
+    insert succeed, a multi-statement settlement transaction must roll
+    back as one unit, and the production-shaped settlement write
+    (observation + durable row) must commit/roll back atomically.
+    """
+    import json as _json
+    import psycopg2
+
+    table = f"{S}.funding_settlement"
+    seq = f"{S}.funding_settlement_funding_settlement_id_seq"
+    obs_seq = f"{S}.execution_observation_observation_id_seq"
+
+    obs_sql = f"""INSERT INTO {S}.execution_observation (
+        execution_cycle_id, observed_at, received_at, decision_at,
+        symbol, price_source, ohlcv, source_coverage, captured_at,
+        position_key, variant_id
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s)"""
+
+    dur_sql = f"""INSERT INTO {table} (
+        position_key, variant_id, execution_cycle_id, observed_at,
+        captured_at, amount, periods_charged, funding_rate,
+        protocol_fingerprint
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING"""
+
+    def obs_params(cycle, position="R1", observed=at(12)):
+        return [cycle, observed, observed, observed, SYMBOL, "FUNDING",
+                _json.dumps({"funding_amount": "0.1",
+                             "funding_periods_charged": 1}),
+                _json.dumps({"kind": "FUNDING_SETTLEMENT"}),
+                observed, position, "A"]
+
+    def dur_params(cycle, position="R1", observed=at(12)):
+        return [position, "A", cycle, observed, observed, 0.1, 1, 0.01, ""]
+
+    created_roles = []
+    try:
+        with db.cursor() as cur:
+            for role in ("trad_bot_pqo_oos", "grafana_reader"):
+                cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s",
+                            [role])
+                if not cur.fetchone():
+                    cur.execute(f"CREATE ROLE {role} NOLOGIN")
+                    created_roles.append(role)
+            # deterministic starting state: no funding privileges at all
+            for role in ("trad_bot_pqo_oos", "grafana_reader"):
+                cur.execute(f"REVOKE ALL ON {table} FROM {role}")
+                cur.execute(f"REVOKE ALL ON SEQUENCE {seq} FROM {role}")
+            # production pre-102 baseline: schema + the observation write
+            # path + position read, plus the R1-era TABLE grant (the table
+            # was granted, the sequence was not — the flagged gap)
+            cur.execute(f"GRANT USAGE ON SCHEMA {S} TO trad_bot_pqo_oos")
+            cur.execute(f"GRANT SELECT, INSERT ON {S}.execution_observation "
+                        "TO trad_bot_pqo_oos")
+            cur.execute(f"GRANT USAGE, SELECT ON SEQUENCE {obs_seq} "
+                        "TO trad_bot_pqo_oos")
+            cur.execute(f"GRANT SELECT ON {S}.position_ledger "
+                        "TO trad_bot_pqo_oos")
+            cur.execute(f"GRANT SELECT, INSERT ON {table} "
+                        "TO trad_bot_pqo_oos")
+            cur.execute(f"GRANT USAGE ON SCHEMA {S} TO grafana_reader")
+
+        seed_activation(db)
+        seed_position(db, key="R1", variant="A", entered=at(11, 49, 58, 741648),
+                      status="OPEN")
+
+        # (a) WITHOUT sequence USAGE the INSERT fails — the blocker itself
+        with db.cursor() as cur:
+            cur.execute(f"SELECT has_sequence_privilege('trad_bot_pqo_oos', "
+                        f"'{seq}', 'USAGE')")
+            assert cur.fetchone()[0] is False
+            cur.execute("SET ROLE trad_bot_pqo_oos")
+        try:
+            with pytest.raises(psycopg2.Error) as ei:
+                exec_(db, dur_sql, dur_params("f01_a"))
+            # the denial names the SEQUENCE (server locale may translate
+            # "permission denied", the object name never changes)
+            assert "funding_settlement_funding_settlement_id_seq" in \
+                str(ei.value), ei.value
+        finally:
+            exec_(db, "RESET ROLE")
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 0
+
+        # (b) grants 102 (table + sequence) make the SAME insert succeed
+        apply_sql_file(db, GRANTS_102)
+        assert exec_(db,
+                     f"SELECT has_sequence_privilege('trad_bot_pqo_oos', "
+                     f"'{seq}', 'USAGE')")[0][0] is True
+        with db.cursor() as cur:
+            cur.execute("SET ROLE trad_bot_pqo_oos")
+        try:
+            exec_(db, dur_sql, dur_params("f01_b"))
+        finally:
+            exec_(db, "RESET ROLE")
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 1
+
+        # (c) a multi-statement settlement transaction rolls back as ONE unit
+        db.autocommit = False
+        try:
+            with db.cursor() as cur:
+                cur.execute("SET ROLE trad_bot_pqo_oos")
+                cur.execute(dur_sql, dur_params("f01_c1"))
+                cur.execute(dur_sql, dur_params("f01_c2"))
+                with pytest.raises(psycopg2.Error) as ei:
+                    cur.execute(dur_sql,
+                                dur_params("ghost_c",
+                                           position="ghost_position"))
+                assert "ME_PQO_FUNDING_POSITION_MISMATCH" in str(ei.value)
+            db.rollback()          # nothing from this transaction survives
+        finally:
+            db.rollback()
+            db.autocommit = True
+            # SET ROLE is session state: ROLLBACK does not undo it, so the
+            # reset must live in the finally or it leaks into later tests
+            exec_(db, "RESET ROLE")
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 1
+
+        # (d) the PRODUCTION settlement write: observation + durable row in
+        # one atomic transaction (both commit together, both roll back)
+        db.autocommit = False
+        try:
+            with db.cursor() as cur:
+                cur.execute("SET ROLE trad_bot_pqo_oos")
+                cur.execute(obs_sql, obs_params("f01_ok"))
+                cur.execute(dur_sql, dur_params("f01_ok"))
+            db.commit()
+            with db.cursor() as cur:
+                cur.execute(f"SELECT COUNT(*) FROM {S}.execution_observation")
+                assert cur.fetchone()[0] == 1
+                cur.execute(
+                    f"SELECT source_observation_id IS NOT NULL AS linked "
+                    f"FROM {table} WHERE execution_cycle_id = 'f01_ok'")
+                assert cur.fetchone()[0] is True   # mirror lineage
+            # failure: the durable row is refused -> the observation of the
+            # same settlement disappears with it (no half-written event)
+            with db.cursor() as cur:
+                cur.execute("SET ROLE trad_bot_pqo_oos")
+                cur.execute(obs_sql, obs_params("f01_ghost",
+                                                position="ghost_position"))
+                with pytest.raises(psycopg2.Error) as ei:
+                    cur.execute(dur_sql,
+                                dur_params("f01_ghost",
+                                           position="ghost_position"))
+                assert "ME_PQO_FUNDING_POSITION_MISMATCH" in str(ei.value)
+            db.rollback()
+        finally:
+            db.rollback()
+            db.autocommit = True
+            exec_(db, "RESET ROLE")   # SET ROLE survives ROLLBACK
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0] == 1
+        # f01_b from (b) + f01_ok from the atomic settlement transaction
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 2
+    finally:
+        exec_(db, "RESET ROLE")       # never leak the runtime role
+        with db.cursor() as cur:
+            for role in ("trad_bot_pqo_oos", "grafana_reader"):
+                cur.execute(f"REVOKE ALL ON {table} FROM {role}")
+                cur.execute(f"REVOKE ALL ON SEQUENCE {seq} FROM {role}")
+                cur.execute(f"REVOKE ALL ON SCHEMA {S} FROM {role}")
+                cur.execute(f"REVOKE ALL ON {S}.execution_observation "
+                            f"FROM {role}")
+                cur.execute(f"REVOKE ALL ON SEQUENCE {obs_seq} FROM {role}")
+                cur.execute(f"REVOKE ALL ON {S}.position_ledger FROM {role}")
+            for role in created_roles:
+                cur.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+# -- F02: mirror between versions + retention incl. NULL kind --------------
+
+def test_f02_mirror_prevents_funding_loss_and_purge_rules_fail_safe(db):
+    """R2-F02 (MAJOR): no funding loss between runtime versions.
+
+    The OLD runtime writes only the observation — the DB-side mirror
+    keeps funding_settlement current in the same transaction, panels
+    still see the cash flow, and unmirrorable observations never break
+    ingestion.  The documented purge keeps market rows working while
+    funding rows AND unknown-kind (NULL) rows fail safe.
+    """
+    import psycopg2
+
+    seed_activation(db)
+    seed_balances(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    long_ago = dt.datetime.now(TZ) - dt.timedelta(days=100)
+    seed_position(db, key="A1", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=closed,
+                  net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+    # OLD-runtime write: observation only, captured100 days ago
+    seed_funding_obs(db, cycle="old_rt", observed=at(12, 49, 58, 741648),
+                     amount=0.1, periods=1, position_key="A1", variant="A",
+                     captured=long_ago)
+    rows = _fetch(db, f"SELECT position_key, variant_id, amount, "
+                      f"periods_charged, source_observation_id "
+                      f"FROM {S}.funding_settlement")
+    assert len(rows) == 1, rows
+    assert rows[0]["position_key"] == "A1"
+    assert rows[0]["source_observation_id"] is not None
+    obs_count = exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0]
+
+    # unmirrorable observations stay observation-only, never raise
+    seed_funding_obs(db, cycle="ghost", observed=at(12, 59, 58, 741648),
+                     amount=0.1, periods=1, position_key="ghost",
+                     variant="A")                       # unknown position
+    seed_funding_obs(db, cycle="nan_obs", observed=at(13, 0, 58, 741648),
+                     amount=float("nan"), periods=1,
+                     position_key="A1", variant="A")    # non-finite
+    seed_funding_obs(db, cycle="oow", observed=at(10, 0, 0),
+                     amount=0.1, periods=1, position_key="A1",
+                     variant="A")                       # before entry
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0] \
+        == obs_count + 3
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement")[0][0] == 1
+
+    # the funding cash flow is visible in panel 310 from the mirrored row
+    sync_balances(db)
+    values = value_map(run_time_panel(db, 310, at(10, 49, 58, 741648), END))
+    expect(values, at(11), "A", 10000.0)
+    expect(values, at(12), "A", 10000.0)
+    expect(values, at(13), "A", 9999.9)     # -0.1 funding from the mirror
+    expect(values, END, "A", 9999.9)
+
+    # --- retention / purge incl. NULL kind ------------------------------
+    # a plain market observation (purgeable) and two unknown-kind rows
+    seed_quote(db, observed=at(9), price=1.0, captured=long_ago)
+    seed_quote(db, observed=at(9, 30), price=None, kind=None,
+               captured=long_ago)
+    seed_quote(db, observed=at(9, 45), price=None, kind=None,
+               captured=long_ago,
+               ohlcv={"funding_amount": "0.05",
+                      "funding_periods_charged": 1})
+    # the DOCUMENTED purge predicate: market rows go, funding rows and
+    # unknown-kind rows (NULL comparisons) fail safe and survive
+    exec_(db,
+          f"DELETE FROM {S}.execution_observation "
+          "WHERE captured_at < NOW() - INTERVAL '90 days' "
+          "AND source_coverage->>'kind' <> 'FUNDING_SETTLEMENT' "
+          "AND NOT (ohlcv ? 'funding_amount')")
+    kinds = {row["kind"] for row in _fetch(
+        db, "SELECT source_coverage->>'kind' AS kind "
+            f"FROM {S}.execution_observation")}
+    assert kinds == {"FUNDING_SETTLEMENT", None}, kinds
+    # exactly the market row was purged:4 funding +2 NULL-kind remain
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation")[0][0] == 6
+
+    # direct purge attempts fail closed with explicit reasons
+    with pytest.raises(psycopg2.Error) as ei:
+        exec_(db, f"DELETE FROM {S}.execution_observation "
+                  "WHERE execution_cycle_id = 'old_rt'")
+    assert "ME_PQO_FUNDING_OBSERVATION_PERMANENT" in str(ei.value)
+    with pytest.raises(psycopg2.Error) as ei:
+        exec_(db, f"DELETE FROM {S}.execution_observation "
+                  "WHERE source_coverage->>'kind' IS NULL "
+                  "AND NOT (ohlcv ? 'funding_amount')")
+    assert "ME_PQO_UNKNOWN_KIND_OBSERVATION_PERMANENT" in str(ei.value)
+    with pytest.raises(psycopg2.Error) as ei:
+        exec_(db, f"DELETE FROM {S}.execution_observation "
+                  "WHERE source_coverage->>'kind' IS NULL "
+                  "AND (ohlcv ? 'funding_amount')")
+    assert "ME_PQO_FUNDING_OBSERVATION_PERMANENT" in str(ei.value)
+
+
+# -- F03: row-by-row backfill reconciliation + rollback on mismatch --------
+
+def test_f03_backfill_reconciles_records_values_and_rolls_back(db):
+    """R2-F03 (MAJOR): per-record reconciliation, never count-based.
+
+    Conflicting duplicates are REFUSED (not silently deduplicated), the
+    mismatched durable row is refused with its values untouched, and the
+    whole migration (table included) rolls back atomically on failure.
+    """
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    seed_position(db, key="B1", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=closed,
+                  net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+    # two observations with the SAME natural key but different amounts
+    seed_funding_obs(db, cycle="dup", observed=at(12), amount=0.1,
+                     periods=1, position_key="B1", variant="A")
+    seed_funding_obs(db, cycle="dup", observed=at(12), amount=0.2,
+                     periods=1, position_key="B1", variant="A")
+    exec_(db, f"DROP TABLE IF EXISTS {S}.funding_settlement")
+
+    with pytest.raises(psycopg2.Error) as ei:
+        apply_sql_file(db, MIGRATION_102)
+    assert "ME_PQO_FUNDING_BACKFILL_DUPLICATE_CONFLICT" in str(ei.value)
+    # the file's explicit transaction is aborted: a SQL ROLLBACK clears it
+    # (conn.rollback() is a no-op while psycopg2 autocommit is on)
+    exec_(db, "ROLLBACK")
+    # atomic: even CREATE TABLE left nothing behind
+    assert exec_(db, "SELECT to_regclass(%s)", [f"{S}.funding_settlement"])[0][0] is None
+
+    # documented operator path: guard off, drop the conflicting duplicate,
+    # guard on — the conflict is never accepted silently
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "DISABLE TRIGGER me_pqo_protect_execobs")
+    exec_(db, f"DELETE FROM {S}.execution_observation "
+              "WHERE execution_cycle_id = 'dup' "
+              "AND (ohlcv->>'funding_amount') = '0.2'")
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "ENABLE TRIGGER me_pqo_protect_execobs")
+    apply_sql_file(db, MIGRATION_102)
+
+    # per-record reconciliation: every eligible source record exists with
+    # IDENTICAL identity and financial values
+    rows = _fetch(db, f"SELECT position_key, variant_id, amount, "
+                      f"periods_charged, source_observation_id "
+                      f"FROM {S}.funding_settlement")
+    assert len(rows) == 1, rows
+    assert rows[0]["position_key"] == "B1"
+    assert rows[0]["variant_id"] == "A"
+    assert float(rows[0]["amount"]) == 0.1
+    assert rows[0]["periods_charged"] == 1
+    assert rows[0]["source_observation_id"] is not None
+
+    # a durable row that DISAGREES with its observation is refused
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "DISABLE TRIGGER me_pqo_mirror_funding_observation")
+    seed_position(db, key="B2", variant="C", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=closed,
+                  net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+    seed_funding_obs(db, cycle="div", observed=at(12), amount=0.2,
+                     periods=1, position_key="B2", variant="C")
+    seed_funding_durable(db, cycle="div", observed=at(12), amount=0.1,
+                         periods=1, position_key="B2", variant="C")
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "ENABLE TRIGGER me_pqo_mirror_funding_observation")
+
+    with pytest.raises(psycopg2.Error) as ei:
+        apply_sql_file(db, MIGRATION_102)
+    assert "ME_PQO_FUNDING_BACKFILL_MISMATCH" in str(ei.value)
+    exec_(db, "ROLLBACK")
+
+    # nothing was silently accepted: the divergent row keeps ITS value
+    rows = _fetch(db, f"SELECT execution_cycle_id, amount "
+                      f"FROM {S}.funding_settlement ORDER BY execution_cycle_id")
+    assert [(r["execution_cycle_id"], float(r["amount"])) for r in rows] == \
+        [("div", 0.1), ("dup", 0.1)], rows
+
+
+# -- F04: authoritative required symbols, activation, future timestamps ----
+
+def test_f04_health_authoritative_symbols_activation_and_future(db):
+    """R2-F04 (MAJOR): panel 991 never reads HEALTHY on missing/lying data."""
+    healthy = {SYMBOL: {"fresh": True}, "ETHUSDT": {"fresh": True}}
+
+    # the AUTHORITATIVE list contains a symbol the freshness map never
+    # reported -> it can never count as confirmed
+    as_of = _health_case(db, required={SYMBOL: {"fresh": True}},
+                         symbols=[SYMBOL, "ETHUSDT"], eth_age_min=None)
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "MARKET_QUOTES_STALE_OR_INVALID"
+
+    # the freshness map can NOT add requirements: ETH is not in the
+    # authoritative list, its missing quote changes nothing
+    as_of = _health_case(db, required=healthy, symbols=[SYMBOL],
+                         eth_age_min=None)
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == "HEALTHY"
+
+    # an EMPTY authoritative list fails closed (never an empty pass)
+    as_of = _health_case(db, required=healthy, symbols=[])
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "REQUIRED_SYMBOL_COVERAGE_UNKNOWN"
+
+    # no ACTIVE activation with a freeze timestamp -> never HEALTHY
+    as_of = _health_case(db, required=healthy, activation_status="PAUSED")
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "ACTIVATION_NOT_READY"
+    as_of = _health_case(db, required=healthy, with_activation=False)
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "ACTIVATION_NOT_READY"
+
+    # future-dated feed snapshot (observed in the future): the old logic
+    # still reads healthy from the recent captured_at — the panel refuses.
+    # (fixture rows are rewritten with the protect trigger disabled: the
+    # observations themselves are append-only, as they must be)
+    as_of = _health_case(db, required=healthy)
+    assert _old_health_logic(db, as_of) is True
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "DISABLE TRIGGER me_pqo_protect_execobs")
+    exec_(db, f"UPDATE {S}.execution_observation "
+              "SET observed_at = observed_at + INTERVAL '1 hour' "
+              "WHERE source_coverage->>'kind' = 'MARKET_FEED_HEALTH'")
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "ENABLE TRIGGER me_pqo_protect_execobs")
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "NO_RECENT_MARKET_OBSERVATION"
+
+    # future-dated quote: freshness says fresh, but no REAL quote exists
+    # at or before now — the old logic stays blind, the panel fails closed
+    as_of = _health_case(db, required=healthy)
+    assert _old_health_logic(db, as_of) is True
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "DISABLE TRIGGER me_pqo_protect_execobs")
+    exec_(db, f"UPDATE {S}.execution_observation "
+              "SET observed_at = observed_at + INTERVAL '1 hour', "
+              "captured_at = captured_at + INTERVAL '1 hour' "
+              "WHERE symbol = %s "
+              "AND source_coverage->>'kind' = 'MARKET_FEED_HEALTH'",
+          [SYMBOL])
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "ENABLE TRIGGER me_pqo_protect_execobs")
+    assert run_current_panel(db, 991, as_of=as_of)[0]["value"] == \
+        "MARKET_QUOTES_STALE_OR_INVALID"
+
+
+# -- F05: NaN/Infinity, temporal window, look-ahead ------------------------
+
+def test_f05_settlement_mapper_refuses_non_finite_values():
+    from types import SimpleNamespace
+
+    from app.research.me_entry_quality_prospective_oos_v1 import (
+        persistence,
+    )
+
+    def make(amount="0.1", periods="1", rate=0.01):
+        return SimpleNamespace(
+            position_key="A1", variant_id="A", execution_cycle_id="m1",
+            observed_at=at(12), captured_at=None, decision_at=at(12),
+            funding_rate=rate, protocol_fingerprint="fp",
+            ohlcv={"funding_amount": amount,
+                   "funding_periods_charged": periods})
+
+    for bad in (float("nan"), float("inf"), float("-inf"),
+                "nan", "Infinity", "-Infinity"):
+        with pytest.raises(persistence.PersistenceError,
+                           match="non-finite amount"):
+            persistence.funding_settlement_row(make(amount=bad))
+    for bad_rate in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(persistence.PersistenceError,
+                           match="non-finite funding_rate"):
+            persistence.funding_settlement_row(make(rate=bad_rate))
+    for bad_periods in ("inf", float("inf")):
+        with pytest.raises(persistence.PersistenceError,
+                           match="amount/periods"):
+            persistence.funding_settlement_row(make(periods=bad_periods))
+    # the finite boundary passes with EXACT values
+    row = persistence.funding_settlement_row(make())
+    assert row["amount"] == 0.1
+    assert row["periods_charged"] == 1
+    assert row["funding_rate"] == 0.01
+
+
+def test_f05_non_finite_amount_and_rate_refused_by_the_database(db):
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    seed_position(db, key="N1", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=at(13, 49, 58, 741648),
+                  net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+
+    for bad in ("NaN", "Infinity", "-Infinity"):
+        with pytest.raises(psycopg2.Error) as ei:
+            seed_funding_durable(db, cycle=f"n_{bad}", observed=at(12),
+                                 amount=bad, periods=1, position_key="N1",
+                                 variant="A")
+        assert "me_pqo_funding_amount_finite_chk" in str(ei.value)
+    with pytest.raises(psycopg2.Error) as ei:
+        exec_(db, f"INSERT INTO {S}.funding_settlement (position_key, "
+                  "variant_id, execution_cycle_id, observed_at, captured_at, "
+                  "amount, periods_charged, funding_rate) "
+                  "VALUES ('N1', 'A', 'r_nan', %s, %s, 0.1, 1, 'NaN')",
+              [at(12, 45), at(12, 45)])
+    assert "me_pqo_funding_rate_finite_chk" in str(ei.value)
+
+    # backfill: non-finite SOURCE evidence is excluded, valid rows migrate
+    seed_funding_obs(db, cycle="good", observed=at(12, 30), amount=0.1,
+                     periods=1, position_key="N1", variant="A")
+    seed_funding_obs(db, cycle="nan_src", observed=at(13, 0, 58, 741648),
+                     amount=float("nan"), periods=1, position_key="N1",
+                     variant="A")
+    seed_funding_obs(db, cycle="inf_src", observed=at(13, 10, 58, 741648),
+                     amount=float("inf"), periods=1, position_key="N1",
+                     variant="A")
+    apply_sql_file(db, MIGRATION_102)          # idempotent re-apply
+    cycles = sorted(r["execution_cycle_id"] for r in _fetch(
+        db, f"SELECT execution_cycle_id FROM {S}.funding_settlement"))
+    assert cycles == ["good"], cycles
+    # the observations themselves were written without a mirror error
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation "
+                     "WHERE source_coverage->>'kind' = 'FUNDING_SETTLEMENT'"
+                )[0][0] == 3
+
+
+def test_f05_funding_temporal_window_boundaries(db):
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    seed_position(db, key="T1", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=closed,
+                  net_pnl=0.0, funding_paid=0.2, funding_periods=1)
+
+    # inclusive boundaries: exactly at entry and exactly at close pass
+    seed_funding_durable(db, cycle="t_in", observed=entered, amount=0.1,
+                         periods=1, position_key="T1", variant="A")
+    seed_funding_durable(db, cycle="t_out", observed=closed, amount=0.1,
+                         periods=1, position_key="T1", variant="A")
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement")[0][0] == 2
+
+    # one microsecond outside the window is refused
+    with pytest.raises(psycopg2.Error) as ei:
+        seed_funding_durable(db, cycle="t_before",
+                             observed=entered - dt.timedelta(microseconds=1),
+                             amount=0.1, periods=1, position_key="T1",
+                             variant="A")
+    assert "ME_PQO_FUNDING_TEMPORAL_INCONSISTENT" in str(ei.value)
+    with pytest.raises(psycopg2.Error) as ei:
+        seed_funding_durable(db, cycle="t_after",
+                             observed=closed + dt.timedelta(microseconds=1),
+                             amount=0.1, periods=1, position_key="T1",
+                             variant="A")
+    assert "ME_PQO_FUNDING_TEMPORAL_INCONSISTENT" in str(ei.value)
+    assert exec_(db, f"SELECT COUNT(*) FROM {S}.funding_settlement")[0][0] == 2
+
+
+def test_f05_backfill_temporal_violation_aborts_the_migration(db):
+    import psycopg2
+
+    seed_activation(db)
+    entered = at(11, 49, 58, 741648)
+    closed = at(13, 49, 58, 741648)
+    seed_position(db, key="T2", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=closed,
+                  net_pnl=0.0, funding_paid=0.1, funding_periods=1)
+    seed_funding_obs(db, cycle="legit", observed=at(12), amount=0.1,
+                     periods=1, position_key="T2", variant="A")
+    seed_funding_obs(db, cycle="oow", observed=at(14), amount=0.1,
+                     periods=1, position_key="T2", variant="A")  # after close
+
+    exec_(db, f"DROP TABLE IF EXISTS {S}.funding_settlement")
+    with pytest.raises(psycopg2.Error) as ei:
+        apply_sql_file(db, MIGRATION_102)
+    assert "ME_PQO_FUNDING_TEMPORAL_INCONSISTENT" in str(ei.value)
+    exec_(db, "ROLLBACK")     # clear the file's aborted transaction
+    # atomic: no partial table survives the aborted migration
+    assert exec_(db, "SELECT to_regclass(%s)",
+                 [f"{S}.funding_settlement"])[0][0] is None
+
+    # documented operator path: remove the inconsistent observation and
+    # re-apply — the migration recovers with exactly the valid record
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "DISABLE TRIGGER me_pqo_protect_execobs")
+    exec_(db, f"DELETE FROM {S}.execution_observation "
+              "WHERE execution_cycle_id = 'oow'")
+    exec_(db, f"ALTER TABLE {S}.execution_observation "
+              "ENABLE TRIGGER me_pqo_protect_execobs")
+    apply_sql_file(db, MIGRATION_102)
+    cycles = [r["execution_cycle_id"] for r in _fetch(
+        db, f"SELECT execution_cycle_id FROM {S}.funding_settlement")]
+    assert cycles == ["legit"], cycles
+
+
+def test_f05_look_ahead_past_values_never_change(db):
+    """R2-F05: later data never rewrites an earlier grid point."""
+    # --- cash panel: a settlement observed at 15:00 must not move 11..14
+    seed_activation(db)
+    seed_balances(db)
+    entered = at(11, 49, 58, 741648)
+    seed_position(db, key="A1", variant="A", entered=entered, size=1.0,
+                  remaining=0.0, status="CLOSED", closed_at=END,
+                  net_pnl=3.0, funding_paid=0.1, funding_periods=1)
+    seed_leg(db, key="A1", seq=1, quantity=1.0, executed_at=at(13),
+             gross_pnl=3.0)
+    seed_event_state(db, variant="A", key="se_A1")
+    seed_funding_durable(db, cycle="f1", observed=at(12, 49, 58, 741648),
+                         amount=0.1, periods=1, position_key="A1",
+                         variant="A")
+    sync_balances(db)
+
+    t_from = at(10, 49, 58, 741648)
+    v1 = value_map(run_time_panel(db, 310, t_from, END))
+    expect(v1, at(11), "A", 10000.0)
+    expect(v1, at(12), "A", 10000.0)
+    expect(v1, at(13), "A", 10002.9)
+    expect(v1, at(14), "A", 10002.9)
+    expect(v1, at(15), "A", 10002.9)
+    expect(v1, END, "A", 10002.9)
+
+    # a settlement observed AT 15:00 (inside the closed window) + ledger
+    # kept reconciled: only the boundary and the endpoint may move
+    seed_funding_durable(db, cycle="f2", observed=at(15), amount=0.05,
+                         periods=1, position_key="A1", variant="A")
+    exec_(db, f"UPDATE {S}.position_ledger SET funding_paid = 0.15 "
+              "WHERE position_key = 'A1'")
+    v2 = value_map(run_time_panel(db, 310, t_from, END))
+    for point in (at(11), at(12), at(13), at(14)):
+        assert_close(v2[(point, "A")], v1[(point, "A")],
+                     f"look-ahead at {point}")
+    expect(v2, at(15), "A", 10002.85)
+    expect(v2, END, "A", 10002.85)
+    assert float(v1[(at(15), "A")]) != float(v2[(at(15), "A")])
+
+    # a settlement beyond the closed position is refused outright
+    import psycopg2
+    with pytest.raises(psycopg2.Error) as ei:
+        seed_funding_durable(db, cycle="f3",
+                             observed=END + dt.timedelta(microseconds=1),
+                             amount=0.01, periods=1, position_key="A1",
+                             variant="A")
+    assert "ME_PQO_FUNDING_TEMPORAL_INCONSISTENT" in str(ei.value)
+
+    # --- quote panel: a quote observed at 15:49 must not move 11..15
+    reset(db)
+    seed_activation(db)
+    seed_balances(db)
+    seed_position(db, key="J1", variant="J", entered=entered, size=1.0,
+                  remaining=1.0, status="OPEN", entry_market=100.0)
+    seed_event_state(db, variant="J", key="se_J1")
+    for hour in (11, 12, 13, 14):
+        seed_quote(db, observed=at(hour, 59, 30), price=90.0)
+    e1 = value_map(run_time_panel(db, 313, t_from, END))
+    expect(e1, at(11), "J", 10000.0)
+    expect(e1, at(12), "J", 10010.0)
+    expect(e1, at(13), "J", 10010.0)
+    expect(e1, at(14), "J", 10010.0)
+    expect(e1, at(15), "J", 10010.0)
+    # no fresh quote at the endpoint -> fail-closed NULL (never a stale mark)
+    expect(e1, END, "J", None)
+
+    seed_quote(db, observed=at(15, 29, 30), price=80.0)
+    seed_quote(db, observed=at(15, 49, 0), price=80.0)
+    e2 = value_map(run_time_panel(db, 313, t_from, END))
+    for point in (at(11), at(12), at(13), at(14), at(15)):
+        assert_close(e2[(point, "J")], e1[(point, "J")],
+                     f"quote look-ahead at {point}")
+    expect(e2, END, "J", 10020.0)     # only the current endpoint moves
+    assert e1[(END, "J")] is None      # ...and it really did move
+    assert float(e2[(END, "J")]) == pytest.approx(10020.0)
+
+
+# -- F06: executable rollback sequence -------------------------------------
+
+def test_f06_executable_rollback_file_is_ordered_and_complete():
+    rb = ROLLBACK_102.read_text(encoding="utf-8")
+    assert ROLLBACK_102.exists()
+    # the ONLY clean order: mirror first, grants revoked while the table
+    # exists, the table dropped last
+    mirror_pos = rb.index(
+        "DROP TRIGGER IF EXISTS me_pqo_mirror_funding_observation")
+    revoke_pos = rb.index("REVOKE SELECT, INSERT ON")
+    drop_pos = rb.index("DROP TABLE IF EXISTS")
+    assert mirror_pos < revoke_pos < drop_pos
+    # both roles' privileges roll back: table + sequence + dashboard read
+    assert "REVOKE USAGE ON SEQUENCE" in rb
+    assert "FROM grafana_reader" in rb
+    assert "trad_bot_pqo_oos" in rb
+    # retention semantics restored to the verbatim 098 body
+    assert "ME_PQO_EXEC_OBS_WITHIN_RETENTION" in rb
+    assert "ME_PQO_FUNDING_OBSERVATION_PERMANENT" not in rb
+    assert "ME_PQO_UNKNOWN_KIND_OBSERVATION_PERMANENT" not in rb
+    # one atomic transaction, both roles untouched otherwise
+    assert rb.count("\nBEGIN;") == 1 and rb.count("\nCOMMIT;") == 1
+    # the migration and the grants file ship their rollback with them
+    mig = MIGRATION_102.read_text(encoding="utf-8")
+    assert "102_me_entry_quality_funding_settlement_durable_rollback.sql" in mig
+    grants = GRANTS_102.read_text(encoding="utf-8")
+    assert grants.index("ROLLBACK of THIS file") < grants.index("REVOKE")
+
+
+def test_f06_rollback_and_reapply_round_trip(db):
+    import psycopg2
+
+    table = f"{S}.funding_settlement"
+    seq = f"{S}.funding_settlement_funding_settlement_id_seq"
+    created_roles = []
+    try:
+        with db.cursor() as cur:
+            for role in ("trad_bot_pqo_oos", "grafana_reader"):
+                cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s",
+                            [role])
+                if not cur.fetchone():
+                    cur.execute(f"CREATE ROLE {role} NOLOGIN")
+                    created_roles.append(role)
+
+        seed_activation(db)
+        seed_position(db, key="R6", variant="A", entered=at(11, 49, 58, 741648),
+                      size=1.0, remaining=0.0, status="CLOSED",
+                      closed_at=at(13, 49, 58, 741648), net_pnl=0.0,
+                      funding_paid=0.3, funding_periods=1)
+        long_ago = dt.datetime.now(TZ) - dt.timedelta(days=100)
+        seed_funding_obs(db, cycle="r_keep", observed=at(12), amount=0.1,
+                         periods=1, position_key="R6", variant="A",
+                         captured=long_ago)
+        seed_funding_obs(db, cycle="r_del", observed=at(12, 30), amount=0.2,
+                         periods=1, position_key="R6", variant="A",
+                         captured=long_ago)
+        apply_sql_file(db, MIGRATION_102)      # idempotent
+        apply_sql_file(db, GRANTS_102)
+
+        # pre-rollback state: grants present, funding evidence permanent
+        assert exec_(db, f"SELECT has_table_privilege('trad_bot_pqo_oos', "
+                         f"'{table}', 'INSERT')")[0][0] is True
+        assert exec_(db, f"SELECT has_sequence_privilege('trad_bot_pqo_oos', "
+                         f"'{seq}', 'USAGE')")[0][0] is True
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 2
+        with pytest.raises(psycopg2.Error) as ei:
+            exec_(db, f"DELETE FROM {S}.execution_observation "
+                      "WHERE execution_cycle_id = 'r_del'")
+        assert "ME_PQO_FUNDING_OBSERVATION_PERMANENT" in str(ei.value)
+
+        # ---- the executable rollback ------------------------------------
+        apply_sql_file(db, ROLLBACK_102)
+
+        # the relation AND its owned sequence are gone entirely (their
+        # ACLs left with them); the revoke step itself ran without error,
+        # which is only possible while the table still existed
+        assert exec_(db, "SELECT to_regclass(%s)", [table])[0][0] is None
+        assert exec_(db, "SELECT to_regclass(%s)", [seq])[0][0] is None
+        assert exec_(db, "SELECT COUNT(*) FROM pg_trigger "
+                         "WHERE tgname = 'me_pqo_mirror_funding_observation'"
+                     )[0][0] == 0
+        assert exec_(db, "SELECT COUNT(*) FROM pg_roles WHERE rolname IN "
+                         "('trad_bot_pqo_oos', 'grafana_reader')")[0][0] == 2
+        # 098 semantics restored: an old funding observation is purgeable
+        exec_(db, f"DELETE FROM {S}.execution_observation "
+                  "WHERE execution_cycle_id = 'r_del' "
+                  "AND captured_at < NOW() - INTERVAL '90 days'")
+        assert exec_(db, f"SELECT COUNT(*) FROM {S}.execution_observation "
+                         "WHERE execution_cycle_id = 'r_keep'")[0][0] == 1
+
+        # ---- re-apply restores the full state ---------------------------
+        apply_sql_file(db, MIGRATION_102)
+        apply_sql_file(db, GRANTS_102)
+        assert exec_(db, f"SELECT COUNT(*) FROM {table}")[0][0] == 1
+        assert float(exec_(db, f"SELECT amount FROM {table}")[0][0]) == 0.1
+        assert exec_(db, "SELECT COUNT(*) FROM pg_trigger "
+                         "WHERE tgname = 'me_pqo_mirror_funding_observation'"
+                     )[0][0] == 1
+        assert exec_(db, f"SELECT has_table_privilege('trad_bot_pqo_oos', "
+                         f"'{table}', 'INSERT')")[0][0] is True
+        assert exec_(db, f"SELECT has_sequence_privilege('trad_bot_pqo_oos', "
+                         f"'{seq}', 'USAGE')")[0][0] is True
+    finally:
+        # REVOKE needs the relation to exist; after a successful rollback
+        # the ACL left with the table, so only clean up what is still there
+        table_exists = exec_(db, "SELECT to_regclass(%s)",
+                             [table])[0][0] is not None
+        with db.cursor() as cur:
+            for role in ("trad_bot_pqo_oos", "grafana_reader"):
+                if table_exists:
+                    cur.execute(f"REVOKE ALL ON {table} FROM {role}")
+                    cur.execute(f"REVOKE ALL ON SEQUENCE {seq} FROM {role}")
+            for role in created_roles:
                 cur.execute(f"DROP ROLE IF EXISTS {role}")

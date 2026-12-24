@@ -630,6 +630,11 @@ class RuntimeService:
                     "unresolved_gaps": diag.get("unresolved_gaps", {}),
                     "required_symbol_freshness":
                         diag.get("required_symbol_freshness", {}),
+                    # R2-F04: the AUTHORITATIVE required-instrument list
+                    # (feed diagnostics) — panel 991 cross-checks the
+                    # freshness map against it, so a symbol the feed
+                    # failed to report can never read as confirmed.
+                    "required_symbols": diag.get("required_symbols", []),
                     "unresolved_exit_gaps": len(self._exit_gaps),
                     "exit_gap_counters": dict(self._gap_counters),
                     "cache_identity": getattr(feed, "cache_identity", None),
