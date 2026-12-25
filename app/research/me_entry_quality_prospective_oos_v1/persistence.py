@@ -34,10 +34,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Iterator, Mapping, Sequence
 
 import psycopg2
@@ -161,6 +162,31 @@ SQL_STATEMENTS: dict[str, str] = {
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
         )
+    """,
+    # Durable, retention-free funding evidence (migration 102 / PR #371 R1).
+    # Written in the SAME transaction as insert_execution_observation so the
+    # lifetime funding history can never depend on the 90-day retention of
+    # execution_observation.  ON CONFLICT keeps a redelivered settlement
+    # idempotent (natural key = execution_cycle_id + observed_at) and the
+    # RETURNING clause turns a conflicting payload into a DETECTED no-op:
+    # insert_funding_settlement compares it against select_funding_settlement
+    # and raises instead of silently dropping a different settlement (G02).
+    "insert_funding_settlement": f"""
+        INSERT INTO {_S}.funding_settlement (
+            position_key, variant_id, execution_cycle_id, observed_at,
+            captured_at, amount, periods_charged, funding_rate,
+            protocol_fingerprint
+        ) VALUES (
+            %s, %s, %s, %s, %s, %s, %s, %s, %s
+        )
+        ON CONFLICT (execution_cycle_id, observed_at) DO NOTHING
+        RETURNING funding_settlement_id
+    """,
+    "select_funding_settlement": f"""
+        SELECT position_key, variant_id, amount, periods_charged,
+               captured_at, funding_rate
+          FROM {_S}.funding_settlement
+         WHERE execution_cycle_id = %s AND observed_at = %s
     """,
     "insert_diagnostic": f"""
         INSERT INTO {_S}.diagnostic_feature (
@@ -461,6 +487,49 @@ def _f(value: Any) -> float:
     return float(value)
 
 
+def _canonical_decimal(value: Any) -> Decimal | None:
+    """Exact decimal from the canonical string form (H02).
+
+    ``Decimal(str(v))`` never performs float arithmetic: ``0.1`` and
+    ``Decimal('0.10')`` normalise to the same numeric value, while a
+    genuine divergence like ``Decimal('0.10000000000000001')`` vs
+    ``0.1`` stays distinct even though IEEE-754 float equality calls
+    them equal (both round to the same double).
+    """
+    if value is None:
+        return None
+    return Decimal(str(value))
+
+
+def _exact_decimal(value: Any) -> Decimal:
+    """Exact Decimal straight from the evidence value (I01).
+
+    Never through ``float()``: a digit string from ohlcv is parsed
+    verbatim, a float is converted via its shortest round-trip repr —
+    the very same text psycopg2 binds — so the runtime row, the SQL
+    binding and the mirror row are one numeric value.
+    """
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
+def _require_pg_numeric_range(value: Decimal, field: str) -> None:
+    """Refuse exponents PostgreSQL rejects with SQLSTATE 22003 (I01).
+
+    Empirically probed on PostgreSQL 17.2: ``1e131071`` OK /
+    ``1e131072`` -> 22003 (integer side) and ``1e-16383`` OK /
+    ``1e-16384`` -> 22003 (fractional side).  The mapper must fail with
+    a clear ``PersistenceError`` instead of letting the driver raise a
+    raw database error mid-transaction.
+    """
+    exponent = value.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent > 131071 \
+            or exponent < -16383:
+        raise PersistenceError(
+            f"funding settlement with {field} out of range")
+
+
 def _fo(value: Any) -> float | None:
     if value is None:
         return None
@@ -674,6 +743,95 @@ def execution_observation_row(obs: ExecutionObservation) -> dict[str, Any]:
         "variant_id": obs.variant_id,
         "protocol_fingerprint": obs.protocol_fingerprint,
         "captured_at": obs.captured_at or obs.decision_at,
+    }
+
+
+def funding_settlement_row(obs: ExecutionObservation) -> dict[str, Any]:
+    """Durable retention-free settlement row (migration 102 / PR #371 R1).
+
+    Derived from the very same immutable observation the runtime writes in
+    the same transaction, so the durable copy can never diverge from the
+    execution_observation evidence.  A settlement without an amount or a
+    period is not evidence and is refused loudly (the reconciliation in
+    panels 310/313/940 fails closed without it).
+
+    G01 (new-writer policy = REJECT, never quarantine): fractional,
+    negative and overflow ``funding_periods_charged`` values are refused
+    with an explicit ``PersistenceError`` (``int()`` would otherwise
+    truncate a fraction silently), and a ``captured_at`` that PRECEDES
+    ``observed_at`` is refused as incoherent — knowledge time may never
+    precede the economic event, so the point-in-time panels can never
+    read a settlement before it was observable.
+
+    I01 (exact financial identity): the amount and the rate are handed
+    on as the EXACT validated ``Decimal`` — never converted through
+    ``float()`` first, which would discard digits before
+    ``_ensure_funding_consistent`` ever compares them (``'0.1'`` and
+    ``'0.10000000000000001'`` both became ``0.1``).  The same digits
+    reach SQL binding and therefore match the SQL mirror row exactly;
+    exponents PostgreSQL rejects with 22003 are refused here with a
+    clear ``PersistenceError`` (``out of range``) instead of a raw
+    driver error mid-transaction.
+    """
+    if obs.position_key is None or obs.variant_id is None:
+        raise PersistenceError("funding settlement without position identity")
+    raw_amount = obs.ohlcv.get("funding_amount")
+    if isinstance(raw_amount, bool):
+        raise PersistenceError("funding settlement without amount/periods")
+    try:
+        amount = _exact_decimal(raw_amount)
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise PersistenceError(
+            "funding settlement without amount/periods") from exc
+    raw_periods = obs.ohlcv.get("funding_periods_charged")
+    if isinstance(raw_periods, bool):
+        raise PersistenceError("funding settlement with invalid periods")
+    if isinstance(raw_periods, float):
+        # int() would silently truncate 1.5 -> 1: refuse the fraction
+        if not math.isfinite(raw_periods) or not raw_periods.is_integer():
+            raise PersistenceError(
+                "funding settlement with invalid periods")
+        periods = int(raw_periods)
+    else:
+        try:
+            periods = int(raw_periods)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise PersistenceError(
+                "funding settlement without amount/periods") from exc
+    if periods < 0 or periods > 2147483647:
+        raise PersistenceError("funding settlement with invalid periods")
+    # R2-F05: neither NaN nor ±Infinity is evidence of a cash flow (the
+    # table CHECK refuses them as well — defence in depth, and the mapper
+    # fails with a clear PersistenceError instead of a SQL error).
+    if not amount.is_finite():
+        raise PersistenceError("funding settlement with non-finite amount")
+    _require_pg_numeric_range(amount, "amount")
+    rate = None
+    if obs.funding_rate is not None:
+        try:
+            rate = _exact_decimal(obs.funding_rate)
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise PersistenceError(
+                "funding settlement with non-finite funding_rate") from exc
+        if not rate.is_finite():
+            raise PersistenceError(
+                "funding settlement with non-finite funding_rate")
+        _require_pg_numeric_range(rate, "funding_rate")
+    # G04: coherent timestamps — knowledge never precedes the event
+    captured = obs.captured_at or obs.decision_at
+    if captured is None or captured < obs.observed_at:
+        raise PersistenceError(
+            "funding settlement with incoherent captured_at")
+    return {
+        "position_key": obs.position_key,
+        "variant_id": obs.variant_id,
+        "execution_cycle_id": obs.execution_cycle_id,
+        "observed_at": obs.observed_at,
+        "captured_at": captured,
+        "amount": amount,
+        "periods_charged": periods,
+        "funding_rate": rate,
+        "protocol_fingerprint": obs.protocol_fingerprint,
     }
 
 
@@ -1412,6 +1570,69 @@ class Repository:
             row["source_coverage"], row["source_event_key"], row["position_key"],
             row["variant_id"], row["protocol_fingerprint"], row["captured_at"],
         ))
+
+    def insert_funding_settlement(self, obs: ExecutionObservation) -> None:
+        """Persist the durable retention-free copy of one settlement (102).
+
+        Called in the SAME transaction as :meth:`insert_execution_observation`
+        so the lifetime funding history survives the execution_observation
+        retention purge (PR #371 R1).
+
+        G02 conflict contract (new-writer policy = REJECT, never
+        quarantine): an EXACT redelivery of the same payload is idempotent;
+        a CONFLICTING durable payload on the same natural key raises
+        ``PersistenceError`` and aborts the whole settlement transaction —
+        ``ON CONFLICT DO NOTHING`` may never silently drop a different
+        settlement.  The pre-SELECT keeps the common case cheap; the
+        ``RETURNING`` re-read closes the race with a concurrent writer.
+        """
+        row = funding_settlement_row(obs)
+        params = (
+            row["position_key"], row["variant_id"], row["execution_cycle_id"],
+            row["observed_at"], row["captured_at"], row["amount"],
+            row["periods_charged"], row["funding_rate"],
+            row["protocol_fingerprint"],
+        )
+        existing = self._execute(
+            "select_funding_settlement",
+            (row["execution_cycle_id"], row["observed_at"]))
+        if existing:
+            self._ensure_funding_consistent(existing[0], row)
+            return
+        inserted = self._execute("insert_funding_settlement", params)
+        if not inserted:
+            # a concurrent writer won the natural key between the SELECT
+            # and the INSERT — re-read and compare, never accept blindly
+            existing = self._execute(
+                "select_funding_settlement",
+                (row["execution_cycle_id"], row["observed_at"]))
+            if existing:
+                self._ensure_funding_consistent(existing[0], row)
+
+    @staticmethod
+    def _ensure_funding_consistent(existing: dict[str, Any],
+                                   row: dict[str, Any]) -> None:
+        """Canonical payload of an existing durable settlement (G02 + H02).
+
+        First-evidence policy (H02, identical to the mirror and the
+        backfill): the FIRST persisted row is canonical — its
+        ``captured_at`` (the point-in-time availability) and its
+        ``funding_rate`` are never rewritten by a later delivery, and
+        any divergence raises instead of being accepted silently.
+        Amounts and rates compare EXACTLY through their canonical
+        decimal string form (:func:`_canonical_decimal`) — never through
+        lossy IEEE-754 float equality.
+        """
+        if (existing["position_key"] != row["position_key"]
+                or existing["variant_id"] != row["variant_id"]
+                or _canonical_decimal(existing["amount"])
+                != _canonical_decimal(row["amount"])
+                or int(existing["periods_charged"]) != row["periods_charged"]
+                or existing["captured_at"] != row["captured_at"]
+                or _canonical_decimal(existing["funding_rate"])
+                != _canonical_decimal(row["funding_rate"])):
+            raise PersistenceError(
+                "funding settlement conflicts with an existing durable row")
 
     def insert_diagnostic(self, source_event_key: str, variant_id: str,
                           captured_at: dt.datetime, diag: Diagnostics) -> None:

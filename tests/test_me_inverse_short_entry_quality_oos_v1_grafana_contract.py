@@ -125,9 +125,19 @@ def test_every_sql_is_select_only(dashboard):
 def test_every_relation_is_schema_qualified(dashboard):
     for pid, title, sql in _sql_targets(dashboard["panels"]):
         body = re.sub(r"--[^\n]*", "", sql)
+        # `x AS MATERIALIZED (` declares a CTE just like `x AS (` (PR #371
+        # R1/R7 build the funding/time skeleton from MATERIALIZED CTEs).
         ctes = {x.lower() for x in re.findall(
-            r"(?:\bwith\b|,)\s*([a-zA-Z_]\w*)\s+as\s*\(", body, re.I)}
-        for rel in re.findall(r"(?:from|join)\s+([a-zA-Z_][\w.]*)", body, re.I):
+            r"(?:\bwith\b|,)\s*([a-zA-Z_]\w*)\s+as\s*(?:materialized\s+)?\(",
+            body, re.I)}
+        # `IS DISTINCT FROM x` uses the keyword FROM without a relation;
+        # fold it away before scanning for FROM/JOIN relations.
+        body = re.sub(r"\bdistinct\s+from\b", "distinct_from", body, flags=re.I)
+        # Word boundaries: identifiers may legitimately END in "from"
+        # (range_from / invalid_from) — `invalid_from\nFROM x` must match
+        # the real FROM clause, not the column-name suffix.
+        for rel in re.findall(
+                r"(?:\bfrom\b|\bjoin\b)\s+([a-zA-Z_][\w.]*)", body, re.I):
             if rel.lower() in ("values", "lateral", "unnest",
                                "generate_series", "jsonb_each",
                                "jsonb_each_text", "jsonb_array_elements"):
@@ -393,18 +403,21 @@ def test_cursor_and_disposition_ledgers_are_visible(dashboard):
 def test_market_feed_health_section_is_complete_and_separated(dashboard):
     """The required market-feed metrics live in their own row."""
     titles = {p.get("title") for p in _real_panels(dashboard["panels"])}
+    # Panel names below are the DEPLOYED titles: #370 renamed the counter
+    # and freshness panels; this contract followed in PR #371 (R1-R7).
     required = [
         "Market Feed Status", "Market Provider Type",
         "Last successful market observation", "Entry price coverage",
         "Complete VWAP120 windows", "Turnover coverage", "Quote freshness",
-        "PIT rejection count", "API errors (cumulative)",
+        "PIT rejections (runtime counter)", "API errors (runtime counter)",
         "API errors (current cycle)", "Funding availability",
         "Exit evaluation coverage", "MARKET_FEED_FIX_TS",
         "Clean Trading Accumulation Days",
         # п.6: split health facts (exit-path integrity)
         "Consecutive successful feed cycles", "Unresolved exit data gaps",
-        "Stale required symbols", "Required-symbol freshness (detail)",
-        "Last successful feed cycle", "Unresolved window gaps (feed)",
+        "Required symbols not confirmed fresh",
+        "Required-symbol freshness (detail)",
+        "Last successful feed cycle", "Unresolved window gap entries",
     ]
     for title in required:
         assert title in titles, f"missing market-feed panel: {title}"
@@ -464,13 +477,21 @@ def test_market_feed_ratio_panels_are_nullif_safe(dashboard):
         assert p is not None, f"missing market-feed ratio panel: {title}"
         sql = p["targets"][0]["rawSql"].upper()
         assert "NULLIF" in sql, f"{title}: must render N/A on an empty window"
-    for title in ("PIT rejection count", "API errors (cumulative)",
+    # Snapshot-derived counters must NOT be zero-filled: when the snapshot
+    # is missing the value is unknowable and must render N/A (fail-closed,
+    # the same principle as R3) — never a fake 0 that reads as "healthy".
+    # (#370 corrected these panels to fail closed; the old COALESCE
+    # contract predated that fix and CI never executed this file.)
+    for title in ("PIT rejections (runtime counter)",
+                  "API errors (runtime counter)",
                   "API errors (current cycle)", "Consecutive successful feed "
-                  "cycles", "Unresolved exit data gaps", "Stale required "
-                  "symbols", "Unresolved window gaps (feed)"):
+                  "cycles", "Unresolved exit data gaps", "Required symbols "
+                  "not confirmed fresh", "Unresolved window gap entries"):
         p = _panel_by_title(dashboard, title)
-        sql = p["targets"][0]["rawSql"].upper()
-        assert "COALESCE" in sql, f"{title}: empty sample must not be NULL"
+        assert p is not None, f"missing market-feed counter panel: {title}"
+        sql = p["targets"][0]["rawSql"]
+        assert not re.search(r"select\s+coalesce\s*\(", sql, re.I), \
+            f"{title}: a missing snapshot must render N/A, never a fake 0"
     # every market-feed panel reads ONLY the research schema
     for title in ("Market Feed Status", "Market Provider Type",
                   "Last successful market observation", "Quote freshness"):
@@ -501,7 +522,7 @@ def test_market_feed_health_rows_come_from_pit_observation_rows(dashboard):
 def test_api_errors_are_split_into_cumulative_and_current_cycle(dashboard):
     """A cumulative error counter is a DIAGNOSTIC and must never decide the
     status; only the current cycle does."""
-    cum = _panel_by_title(dashboard, "API errors (cumulative)")
+    cum = _panel_by_title(dashboard, "API errors (runtime counter)")
     cur = _panel_by_title(dashboard, "API errors (current cycle)")
     assert cum is not None and cur is not None
     cs = cum["targets"][0]["rawSql"]
@@ -519,7 +540,7 @@ def test_api_errors_are_split_into_cumulative_and_current_cycle(dashboard):
 
 def test_required_symbol_freshness_is_per_symbol_never_min_age(dashboard):
     """п.6: one fresh quote must never mask stale required symbols."""
-    p = _panel_by_title(dashboard, "Stale required symbols")
+    p = _panel_by_title(dashboard, "Required symbols not confirmed fresh")
     assert p is not None
     sql = p["targets"][0]["rawSql"]
     assert "required_symbol_freshness" in sql
@@ -533,7 +554,8 @@ def test_unresolved_gaps_and_cycle_streaks_are_visible(dashboard):
     successful cycle are first-class health facts."""
     gaps = _panel_by_title(dashboard, "Unresolved exit data gaps")
     assert "unresolved_exit_gaps" in gaps["targets"][0]["rawSql"]
-    wg = _panel_by_title(dashboard, "Unresolved window gaps (feed)")
+    wg = _panel_by_title(dashboard, "Unresolved window gap entries")
+    assert wg is not None
     assert "unresolved_gaps" in wg["targets"][0]["rawSql"]
     streak = _panel_by_title(dashboard, "Consecutive successful feed cycles")
     assert "consecutive_successful_cycles" in streak["targets"][0]["rawSql"]

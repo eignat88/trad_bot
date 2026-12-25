@@ -630,6 +630,11 @@ class RuntimeService:
                     "unresolved_gaps": diag.get("unresolved_gaps", {}),
                     "required_symbol_freshness":
                         diag.get("required_symbol_freshness", {}),
+                    # R2-F04: the AUTHORITATIVE required-instrument list
+                    # (feed diagnostics) — panel 991 cross-checks the
+                    # freshness map against it, so a symbol the feed
+                    # failed to report can never read as confirmed.
+                    "required_symbols": diag.get("required_symbols", []),
                     "unresolved_exit_gaps": len(self._exit_gaps),
                     "exit_gap_counters": dict(self._gap_counters),
                     "cache_identity": getattr(feed, "cache_identity", None),
@@ -711,6 +716,10 @@ class RuntimeService:
                 self.repository.upsert_virtual_balance(
                     rt.spec.variant_id, rt.state.balance, now)
                 self.repository.insert_execution_observation(obs)
+                # Durable retention-free copy (migration 102, PR #371 R1):
+                # written atomically with the ledger advance, so funding
+                # history never depends on execution_observation retention.
+                self.repository.insert_funding_settlement(obs)
 
     # -- pending queue + TTL sweep ---------------------------------------
     def _process_pending(self, rt: ProspectiveVariantRuntime,
