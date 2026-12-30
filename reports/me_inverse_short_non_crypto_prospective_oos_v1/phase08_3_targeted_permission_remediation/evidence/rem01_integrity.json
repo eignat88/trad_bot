@@ -1,0 +1,100 @@
+{
+  "p081_candidate_manifest": {
+    "rows": 192,
+    "mismatches": [],
+    "missing": []
+  },
+  "p082_artifacts": {
+    "rows": 42,
+    "mismatches": [],
+    "missing": []
+  },
+  "p08_evidence_49": {
+    "rows": 49,
+    "mismatches": []
+  },
+  "p081_artifacts_25": {
+    "rows": 25,
+    "mismatches": []
+  },
+  "git": {
+    "head": "37d107dcc5944e973f27f980459d56b8196532fe",
+    "branch": "feat/me-inverse-short-non-crypto-prospective-oos-v1",
+    "porcelain": [
+      " M tests/conftest.py",
+      "?? .test_deps/",
+      "?? .tmp/",
+      "?? .tmp_placeholder",
+      "?? app/research/me_inverse_short_non_crypto_prospective_oos_v1/",
+      "?? deploy/env/me-inverse-short-non-crypto-oos-v1.env.example",
+      "?? deploy/me_inverse_short_non_crypto_oos_v1/",
+      "?? deploy/systemd/trad-bot-me-inverse-short-non-crypto-oos-v1.service",
+      "?? reports/me_inverse_short_non_crypto_prospective_oos_v1/",
+      "?? sql/migrations/104_me_inverse_short_non_crypto_prospective_oos_v1.sql",
+      "?? sql/migrations/105_me_inverse_short_non_crypto_prospective_oos_v1_grants.sql",
+      "?? sql/migrations/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql",
+      "?? sql/migrations/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql",
+      "?? sql/rollback/104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql",
+      "?? sql/rollback/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql",
+      "?? sql/rollback/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql",
+      "?? tests/fixtures/rename_skhynix.json",
+      "?? tests/test_me_inverse_short_non_crypto_admission_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_classification_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_execution_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_exit_eval_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_grafana_contract_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_grafana_perf_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_integration_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_cost_sensitivity_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_execution_boundary_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_fault_injection_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_funding_reconciliation_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_grafana_sql_coverage_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase07_source_acceptance_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_replay_driver_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_replay_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_runtime_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_schema_ddl_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_schema_funding_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_source_health_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_source_reader_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_stress_v1.py",
+      "?? tests/test_me_inverse_short_non_crypto_trading_sessions_v1.py"
+    ],
+    "stash": [
+      "stash@{0}: On fix/paper-direction-gate-single-source: pre-shadow-capture-stash",
+      "stash@{1}: WIP on fix/scanner-candidates-pipeline-time-range-v1: da79406 fix: OOS treatment identity вЂ” distinct scanner_name for CONTROL vs TREATMENT",
+      "stash@{2}: WIP on feat/atr-wick-rejection-short-shadow-v1: f1ee8c6 fix: scanner_candidates_pipeline time-range compatibility",
+      "stash@{3}: WIP on fix/oos-treatment-identity-v2: edf5818 Merge pull request #97 from eignat88/feat/me-long-early-mae-exit-oos"
+    ]
+  },
+  "originals_saved": {
+    "sql/migrations/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql": {
+      "sha256": "336cddb2f823f5f042484243cf668e7f1e53509b3023135d90e40f1850dabdd2",
+      "size": 3242,
+      "saved_as": "evidence/originals/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql"
+    },
+    "sql/migrations/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql": {
+      "sha256": "55cd205db3a62e3a769eca44de0fa5eeba45c69269abec8b256af4e0fc8cc9c6",
+      "size": 3610,
+      "saved_as": "evidence/originals/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql"
+    },
+    "sql/rollback/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql": {
+      "sha256": "46ead0cf2b61a7c3ac9e4ce07c9c4b82caf5714b4d3d647d6896f4ca4bf8d3bd",
+      "size": 1542,
+      "saved_as": "evidence/originals/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql"
+    },
+    "sql/rollback/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql": {
+      "sha256": "2b49281db1b9667c7c8dcb02a492942ed97e8aa7414896f88b7bb7f78acae9fb",
+      "size": 278,
+      "saved_as": "evidence/originals/106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql"
+    },
+    "sql/rollback/104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql": {
+      "sha256": "8b978db5947e0a0f217079db07eccb9fa903999d598ce0acd797bcb50df74490",
+      "size": 5141,
+      "saved_as": "evidence/originals/104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql"
+    }
+  }
+}

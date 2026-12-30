@@ -1,0 +1,72 @@
+{
+  "A01_capacity_12_13th_rejected": {
+    "pass": true,
+    "detail": {
+      "13th_at_12_open": "REJECTED_CAPACITY_PENDING",
+      "12th_at_11_open": "ADMITTED",
+      "retry_after_free": "ADMITTED",
+      "pending_terminal": false
+    }
+  },
+  "A02_cooldown_boundaries_43200": {
+    "pass": true,
+    "detail": {
+      "at_43199": "REJECTED_COOLDOWN",
+      "at_43200": "ADMITTED",
+      "COOLDOWN_S": 43200
+    }
+  },
+  "A03_fifo_deterministic_tiebreak": {
+    "pass": true,
+    "detail": {
+      "order_stable_across_input_order": true,
+      "first": "24e030e5",
+      "tie_order": [
+        "1765ec05",
+        "8f85ba91"
+      ]
+    }
+  },
+  "A04_ttl_preserves_capacity_reason": {
+    "pass": true,
+    "detail": {
+      "first": "REJECTED_CAPACITY_PENDING",
+      "expired": "REJECTED_TTL_EXPIRED",
+      "preserved_reason": "CAPACITY_BLOCKED:open_positions=12>=12",
+      "TTL_S": 7200
+    }
+  },
+  "A05_terminal_event_reprocessing_frozen": {
+    "pass": true,
+    "detail": {
+      "first": "ADMITTED",
+      "reprocess": "REJECTED_DUPLICATE",
+      "reprocess2": "REJECTED_DUPLICATE",
+      "attempts_recorded": 1
+    }
+  },
+  "A06_variant_independence": {
+    "pass": true,
+    "detail": {
+      "variant_A": "ADMITTED",
+      "variant_B": "REJECTED_CAPACITY_PENDING",
+      "distinct_decision_keys": true,
+      "variants": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    }
+  },
+  "A07_decision_per_event_completeness": {
+    "pass": true,
+    "detail": {
+      "events": 325,
+      "decisions": 325,
+      "state_counts": {
+        "ADMITTED": 325
+      }
+    }
+  }
+}

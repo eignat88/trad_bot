@@ -21,7 +21,10 @@ from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 
-import pg8000
+try:  # pg8000 is required ONLY for PostgreSQL-backed tests (Issue #373 dev env)
+    import pg8000
+except ImportError:  # pragma: no cover - environment without pg8000
+    pg8000 = None
 import pytest
 
 _TMP_ROOT = Path(__file__).parent / ".tmp"
@@ -61,7 +64,7 @@ def connect_test_db(
     database: Optional[str] = None,
     user: Optional[str] = None,
     password: Optional[str] = None,
-) -> pg8000.Connection:
+) -> "pg8000.Connection":
     """Open a pg8000 connection using env-derived or explicit parameters.
 
     Priority:
@@ -69,6 +72,8 @@ def connect_test_db(
         2. TEST_DB_* environment variables
         3. Hard-coded defaults (localhost, 5432, trad_bot_migration_test, postgres, "")
     """
+    if pg8000 is None:
+        pytest.skip("pg8000 is not installed - PostgreSQL tests skipped")
     _unix_sock = unix_sock or os.getenv("TEST_DB_UNIX_SOCK")
     _host = host or os.getenv("TEST_DB_HOST", "localhost")
     _port = port or int(os.getenv("TEST_DB_PORT", "5432"))

@@ -1,0 +1,28 @@
+REPRO_DSN=postgresql://postgres@localhost:5432/trad_bot_issue373_p087_repro
+provisioned 104/105/106 on the fresh database
+--- Scenario A-BUG: position variant='A', balance variant='C' ---
+[A-BUG] outcome[0] = ERROR:StoreIntegrityError:FULL_MESSAGE=no virtual_account_balance row for the variant of 'p07cf_85bd7bea8c' — posting aborted
+[A-BUG] outcome[1] = ERROR:StoreIntegrityError:FULL_MESSAGE=no virtual_account_balance row for the variant of 'p07cf_85bd7bea8c' — posting aborted
+[A-BUG] balances=(['C', Decimal('10000.0')],)
+[A-BUG] settlements=([0],)
+[A-BUG] audits=([0],)
+[A-BUG] obligation=(['PENDING'],)
+--- Scenario B-BUG: position variant='A', balance variant='B' ---
+[B-BUG] outcome = ERROR:StoreIntegrityError:FULL_MESSAGE=no virtual_account_balance row for the variant of 'p07fail_a5e79809' — posting aborted
+[B-BUG] balances=(['B', Decimal('10000.0')], ['C', Decimal('10000.0')])
+[B-BUG] settlements=([0],)
+[B-BUG] audits=([0],)
+[B-BUG] obligation=(['PENDING'],)
+--- Scenario A-fix: position variant='A', balance variant='A' ---
+[A-fix] outcome[0] = POSTED
+[A-fix] outcome[1] = ERROR:IntegrityError:FULL_MESSAGE={'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23505', 'M': 'повторяющееся значение ключа нарушает ограничение уникальности "me_isnco_funding_settlement_key_uniq"', 'D': 'Ключ "(settlement_key)=(cd8d1808e18db6c30543823c8193e3498c9bf03ade99593cdd2ff7482d76fefb)" уже существует.', 's': 'research_me_inverse_short_non_crypto_prospective_oos', 't': 'funding_settlement', 'n': 'me_isnco_funding_settlement_key_uniq', 'F': 'nbtinsert.c', 'L': '673', 'R': '_bt_check_unique'}
+[A-fix] balances=(['A', Decimal('10000.5')], ['B', Decimal('10000.0')], ['C', Decimal('10000.0')])
+[A-fix] settlements=([1],)
+[A-fix] audits=([1],)
+[A-fix] obligation=(['SETTLED'],)
+--- Scenario B-fix: position variant='B', balance variant='B' ---
+[B-fix] outcome = ERROR:ProgrammingError:FULL_MESSAGE={'S': 'ОШИБКА', 'V': 'ERROR', 'C': 'P0001', 'M': 'p07 induced audit failure', 'W': 'функция PL/pgSQL research_me_inverse_short_non_crypto_prospective_oos.p07_audit_fail(), строка 4, оператор RAISE', 'F': 'pl_exec.c', 'L': '3925', 'R': 'exec_stmt_raise'}
+[B-fix] balances=(['A', Decimal('10000.5')], ['B', Decimal('10000.0')], ['C', Decimal('10000.0')])
+[B-fix] settlements=([0],)
+[B-fix] audits=([0],)
+[B-fix] obligation=(['PENDING'],)

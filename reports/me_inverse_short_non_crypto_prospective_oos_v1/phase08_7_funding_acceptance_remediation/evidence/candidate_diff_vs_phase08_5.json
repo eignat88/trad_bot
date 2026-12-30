@@ -1,0 +1,11 @@
+{
+  "baseline_manifest_rows": 197,
+  "rows": 197,
+  "changed_files": [
+    "tests/test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py"
+  ],
+  "missing_files": [],
+  "changed_files_in_trading_runtime_surface": [],
+  "trading_runtime_code_unchanged": true,
+  "surface_files_hashed": 1089
+}

@@ -1,0 +1,67 @@
+{
+  "server_version": "17.2",
+  "E1_self_grant_update": {
+    "scenario": "ESCALATION: GRANT UPDATE ON consumer_event_log TO trad_bot_isnco_oos (self) as trad_bot_isnco_oos",
+    "statement": "GRANT UPDATE ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO trad_bot_isnco_oos",
+    "relacl_before": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "current_user": "trad_bot_isnco_oos",
+    "statement_result": "NO_ERROR",
+    "relacl_after_same_transaction": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "relacl_changed": false
+  },
+  "E2_grant_update_to_other_role": {
+    "scenario": "ESCALATION: GRANT UPDATE ON consumer_event_log TO trad_bot_isnco_admin as trad_bot_isnco_oos",
+    "statement": "GRANT UPDATE ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO trad_bot_isnco_admin",
+    "relacl_before": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "current_user": "trad_bot_isnco_oos",
+    "statement_result": "NO_ERROR",
+    "relacl_after_same_transaction": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "relacl_changed": false
+  },
+  "E3_deescalation_revoke_reader": {
+    "scenario": "DE-ESCALATION: REVOKE SELECT ON consumer_event_log FROM grafana_reader as trad_bot_isnco_oos",
+    "statement": "REVOKE SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log FROM grafana_reader",
+    "relacl_before": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "current_user": "trad_bot_isnco_oos",
+    "statement_result": "NO_ERROR",
+    "relacl_after_same_transaction": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "relacl_changed": false
+  },
+  "E4_control_self_grant_by_login": {
+    "scenario": "control: GRANT UPDATE ... TO trad_bot_isnco_oos as the login (must take effect)",
+    "statement": "GRANT UPDATE ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO trad_bot_isnco_oos",
+    "relacl_before": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "statement_result": "NO_ERROR",
+    "relacl_after_same_transaction": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=arw/postgres,trad_bot_isnco_admin=r/postgres}",
+    "relacl_changed": true
+  },
+  "E5_revoke_by_role_on_funding_settlement": {
+    "scenario": "DE-ESCALATION: REVOKE SELECT ON funding_settlement FROM grafana_reader as trad_bot_isnco_oos",
+    "statement": "REVOKE SELECT ON research_me_inverse_short_non_crypto_prospective_oos.funding_settlement FROM grafana_reader",
+    "relacl_before": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "current_user": "trad_bot_isnco_oos",
+    "statement_result": "NO_ERROR",
+    "relacl_after_same_transaction": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "relacl_changed": false
+  },
+  "final_relacl_consumer_event_log": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+  "final_relacl_funding_settlement": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+  "final_update_column_grants_runtime": [],
+  "final_consumer_event_log_grants": [
+    [
+      "grafana_reader",
+      "consumer_event_log",
+      "SELECT"
+    ],
+    [
+      "trad_bot_isnco_oos",
+      "consumer_event_log",
+      "INSERT"
+    ],
+    [
+      "trad_bot_isnco_oos",
+      "consumer_event_log",
+      "SELECT"
+    ]
+  ]
+}

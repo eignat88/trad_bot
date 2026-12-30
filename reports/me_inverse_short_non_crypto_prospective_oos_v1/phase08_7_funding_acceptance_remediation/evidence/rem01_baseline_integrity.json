@@ -1,0 +1,13 @@
+{
+  "p085_candidate_manifest_rows": 197,
+  "p085_unique_files": 171,
+  "p085_duplicate_rows": 26,
+  "p085_duplicates_identical": true,
+  "p085_manifest_mismatches_vs_tree": [],
+  "p085_deliverable_rows": 28,
+  "p085_deliverable_mismatches": [],
+  "linux_evidence_sha256": {
+    "declared": "d3f0c1bab494241972c9c51e16056732a6280520398d3e04d3c993b3a864454c  issue373_phase08_6_linux_evidence.tar.gz",
+    "computed": "d3f0c1bab494241972c9c51e16056732a6280520398d3e04d3c993b3a864454c"
+  }
+}

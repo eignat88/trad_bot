@@ -1,0 +1,74 @@
+{
+  "fixture_version": "1.0",
+  "experiment_id": "ME_INVERSE_SHORT_NON_CRYPTO_PROSPECTIVE_OOS_V1",
+  "description": "U-13 rename fixture (23 non_crypto_trading_session_contract.md section 6): SKHYNIXUSDT -> SKHYUSDT. Two PIT instrument-metadata snapshots plus one contract spec change (tickSize 0.01 -> 0.001) across the rename. The rename MUST create a NEW instrument identity; the same base asset (SK Hynix, 000660.KS) is NEVER the same contract.",
+  "rename": {
+    "old_symbol": "SKHYNIXUSDT",
+    "new_symbol": "SKHYUSDT",
+    "at_time": 1767086400
+  },
+  "spec_change": {
+    "field": "tickSize",
+    "from": "0.01",
+    "to": "0.001"
+  },
+  "expectations": {
+    "asset_class": "EQUITY",
+    "admission": "ALLOWED",
+    "same_contract_after_rename": false,
+    "history_change_kinds": [
+      "INITIAL",
+      "RENAME_PREVIOUS_IDENTITY",
+      "RENAME_NEW_IDENTITY",
+      "CONTRACT_CHANGE"
+    ]
+  },
+  "snapshots": [
+    {
+      "label": "pre_rename_initial",
+      "observed_at": 1767000000,
+      "payload": {
+        "symbol": "SKHYNIXUSDT",
+        "symbolId": "1000SKHYNIXUSDT",
+        "contractType": "LinearPerpetual",
+        "status": "Trading",
+        "symbolType": "stock",
+        "marketRegion": "KR",
+        "baseCoin": "SKHYNIX",
+        "quoteCoin": "USDT",
+        "underlyingTicker": "000660.KS",
+        "fullName": "SK Hynix Common Stock",
+        "name": "SKHYNIXUSDT",
+        "launchTime": 1766000000,
+        "tickSize": "0.01",
+        "qtyStep": "0.1",
+        "minNotional": "5",
+        "fundingInterval": 60,
+        "priceScale": 2
+      }
+    },
+    {
+      "label": "post_rename_spec_change",
+      "observed_at": 1767086400,
+      "payload": {
+        "symbol": "SKHYUSDT",
+        "symbolId": "1000SKHYUSDT",
+        "contractType": "LinearPerpetual",
+        "status": "Trading",
+        "symbolType": "stock",
+        "marketRegion": "KR",
+        "baseCoin": "SKHY",
+        "quoteCoin": "USDT",
+        "underlyingTicker": "000660.KS",
+        "fullName": "SK Hynix Common Stock",
+        "name": "SKHYUSDT",
+        "launchTime": 1766000000,
+        "tickSize": "0.001",
+        "qtyStep": "0.1",
+        "minNotional": "5",
+        "fundingInterval": 60,
+        "priceScale": 3
+      }
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "S01_same_captured_at_tiebreak": {
+    "pass": true,
+    "detail": {
+      "delivery_order_keys_sorted": true,
+      "keys": [
+        "1691c158",
+        "5e3a7208"
+      ]
+    }
+  },
+  "S02_late_commit_inside_overlap_recovered": {
+    "pass": true,
+    "detail": {
+      "delivered": true,
+      "recovered": true
+    }
+  },
+  "S03_late_commit_beyond_horizon": {
+    "pass": true,
+    "detail": {
+      "flagged": true,
+      "pending_gap": true,
+      "visible_late_verdict": "GAP_UNRECOVERED",
+      "invisible_deficit_verdict": "GAP_UNRECOVERED"
+    }
+  },
+  "S04_duplicate_delivery_suppressed": {
+    "pass": true,
+    "detail": {
+      "first": [
+        "1f084f72758790f090bdc219dc3f4a5baec03889b3edf58c2d96a6cbbdbcb28f"
+      ],
+      "second_delivered": [],
+      "redeliveries": {
+        "1f084f72758790f090bdc219dc3f4a5baec03889b3edf58c2d96a6cbbdbcb28f": 1
+      }
+    }
+  },
+  "S05_crash_before_event_write_restart": {
+    "pass": true,
+    "detail": {
+      "raised": true,
+      "cursor_unchanged": true,
+      "redelivered_on_restart": 2
+    }
+  },
+  "S06_crash_after_ledger_before_cursor_atomic": {
+    "pass": true,
+    "detail": {
+      "cursor_persistence_error": true,
+      "nothing_persisted": true,
+      "clean_redelivery": true
+    }
+  },
+  "S07_pg_transaction_rollback": {
+    "pass": true,
+    "detail": {
+      "commit_failed": true,
+      "ledger_rows_after": 0,
+      "cursor_rows_after": 0
+    }
+  },
+  "S08_restart_mid_batch": {
+    "pass": true,
+    "detail": {
+      "delivered_total": 5,
+      "unique": 5,
+      "all_rows_once": true
+    }
+  },
+  "S09_reconciliation_recovery": {
+    "pass": true,
+    "detail": {
+      "verdict": "PASS",
+      "persisted_reports": 1
+    }
+  },
+  "S10_upstream_unavailable_fail_closed": {
+    "pass": true,
+    "detail": {
+      "raised": true,
+      "reader_error_count": 1,
+      "no_cursor_movement": true
+    }
+  },
+  "S11_no_signals_healthy_scanner_idle_valid": {
+    "pass": true,
+    "detail": {
+      "state": "SOURCE_IDLE_VALID",
+      "admission_permitted": true,
+      "is_failure": false
+    }
+  },
+  "S12_upstream_capture_stopped": {
+    "pass": true,
+    "detail": {
+      "stale_state": "SOURCE_STALE",
+      "stale_admission": false,
+      "down_state": "SOURCE_UNAVAILABLE"
+    }
+  },
+  "S13_identity_violation_quarantined": {
+    "pass": true,
+    "detail": {
+      "delivered": 1,
+      "rejected_reasons": [
+        "MALFORMED_SOURCE_EVENT_KEY",
+        "MALFORMED_SOURCE_EVENT_KEY"
+      ]
+    }
+  },
+  "S14_L_MAX_COMMIT_LATENCY_S_unapproved_gate": {
+    "pass": true,
+    "detail": {
+      "bound_raises": true,
+      "classify_raises": true,
+      "no_loss_freedom_wording": true
+    }
+  }
+}

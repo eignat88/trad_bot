@@ -1,0 +1,108 @@
+{
+  "owner_of_consumer_event_log": {
+    "label": "table owner / relacl",
+    "sql": "SELECT c.relname, pg_get_userbyid(c.relowner) AS owner, c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname='consumer_event_",
+    "rows": [
+      [
+        "consumer_event_log",
+        "postgres",
+        "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}"
+      ]
+    ],
+    "result": "OK"
+  },
+  "roles_of_trad_bot_isnco_oos": {
+    "label": "role attributes + membership",
+    "sql": "SELECT r.rolname, r.rolsuper, r.rolcreaterole, r.rolcreatedb, (SELECT string_agg(g.rolname, ',') FROM pg_auth_members m JOIN pg_roles g ON g.oid=m.roleid WHERE m.member=r.oid) AS m",
+    "rows": [
+      [
+        "trad_bot_isnco_oos",
+        false,
+        false,
+        false,
+        null
+      ]
+    ],
+    "result": "OK"
+  },
+  "grant_to_public_under_role": {
+    "label": "GRANT SELECT ... TO PUBLIC as trad_bot_isnco_oos",
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO PUBLIC",
+    "current_user_after_set_role": [
+      [
+        "trad_bot_isnco_oos",
+        "postgres"
+      ]
+    ],
+    "rows": [],
+    "result": "OK"
+  },
+  "acl_after_grant_attempt": {
+    "label": "pg_class.relacl after the attempt",
+    "sql": "SELECT c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname='consumer_event_log'",
+    "rows": [
+      [
+        "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}"
+      ]
+    ],
+    "result": "OK"
+  },
+  "grant_on_funding_settlement_under_role": {
+    "label": "GRANT SELECT ON funding_settlement TO PUBLIC as trad_bot_isnco_oos",
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.funding_settlement TO PUBLIC",
+    "current_user_after_set_role": [
+      [
+        "trad_bot_isnco_oos",
+        "postgres"
+      ]
+    ],
+    "rows": [],
+    "result": "OK"
+  },
+  "grant_delete_under_role": {
+    "label": "GRANT DELETE ON consumer_event_log TO PUBLIC as trad_bot_isnco_oos",
+    "sql": "GRANT DELETE ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO PUBLIC",
+    "current_user_after_set_role": [
+      [
+        "trad_bot_isnco_oos",
+        "postgres"
+      ]
+    ],
+    "rows": [],
+    "result": "OK"
+  },
+  "grant_to_public_as_login": {
+    "label": "GRANT SELECT ... TO PUBLIC as the login (control)",
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO PUBLIC",
+    "rows": [],
+    "result": "OK"
+  },
+  "grant_mon_table_under_role": {
+    "label": "GRANT SELECT ON monitoring.api_metric_sec TO PUBLIC as trad_bot_isnco_oos",
+    "sql": "GRANT SELECT ON monitoring.api_metric_sec TO PUBLIC",
+    "current_user_after_set_role": [
+      [
+        "trad_bot_isnco_oos",
+        "postgres"
+      ]
+    ],
+    "result": "ERROR",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"
+  },
+  "final_relacl": {
+    "label": "final relacl",
+    "sql": "SELECT c.relacl::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname='consumer_event_log'",
+    "rows": [
+      [
+        "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}"
+      ]
+    ],
+    "result": "OK"
+  },
+  "final_public_grants": {
+    "label": "information_schema.table_privileges for grantee PUBLIC",
+    "sql": "SELECT table_schema, table_name, privilege_type, grantee FROM information_schema.table_privileges WHERE table_schema=%s AND (grantee='PUBLIC' OR grantee IS NULL)",
+    "rows": [],
+    "result": "OK"
+  }
+}

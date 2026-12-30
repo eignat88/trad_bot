@@ -1,0 +1,1283 @@
+FF...F..F.FFFFFFFF.                                                      [100%]
+================================== FAILURES ===================================
+_____ TestActualRoleExecution.test_baseline_170_of_170_as_grafana_reader ______
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestActualRoleExecution object at 0x000001C1D73711D0>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D7373B10>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_baseline_170_of_170_as_grafana_reader(self, reader_conn, data_panels):
+        assert len(data_panels) == 170
+        failures = _run_all(reader_conn, data_panels)
+>       assert not failures, (
+            "GRAFANA_READER_SQL_170_OF_170_FAIL — panels not executable as "
+            "grafana_reader:\n" + _failure_table(failures)
+        )
+E       AssertionError: GRAFANA_READER_SQL_170_OF_170_FAIL — panels not executable as grafana_reader:
+E           panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E           panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})
+E       assert not [{'panel_id': '1111', 'title': 'API Requests', 'error': "ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', ...ступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"}, ...]
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:387: AssertionError
+____ TestActualRoleExecution.test_scenarios_1530_of_1530_as_grafana_reader ____
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestActualRoleExecution object at 0x000001C1D7371D10>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D7AE0E10>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_scenarios_1530_of_1530_as_grafana_reader(self, reader_conn, data_panels):
+        total_bad = []
+        for scenario_name, values in SCENARIOS:
+            for failure in _run_all(reader_conn, data_panels, values):
+                total_bad.append({"scenario": scenario_name, **failure})
+>       assert not total_bad, (
+            f"GRAFANA_READER_SCENARIOS_{1530 - len(total_bad)}_OF_1530_FAIL — "
+            "scenario executions failed as grafana_reader:\n"
+            + "\n".join(
+                f"  [{b['scenario']}] panel {b['panel_id']} | {b['title']} | "
+                f"{str(b['error'])[:160]}" for b in total_bad[:40]
+            )
+        )
+E       AssertionError: GRAFANA_READER_SCENARIOS_1458_OF_1530_FAIL — scenario executions failed as grafana_reader:
+E           [ALL] panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [ALL] panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [ALL] panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [ALL] panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [ALL] panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [ALL] panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845',
+E           [ALL] panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845',
+E           [ALL] panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=A] panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=A] panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=A] panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=A] panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=A] panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=A] panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=A] panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=A] panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=B] panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=B] panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=B] panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=B] panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=B] panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=B] panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=B] panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=B] panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=C] panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=C] panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=C] panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=C] panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=C] panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=C] panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=C] panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=C] panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=D] panel 1111 | API Requests | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '376', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=D] panel 1112 | API Requests by Endpoint | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '388', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=D] panel 1113 | API Errors | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '406', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=D] panel 1114 | HTTP 429 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '407', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=D] panel 1115 | retCode 10006 | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме monitoring', 'P': '412', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_err
+E           [Variant=D] panel 1300 | Canonical Source State | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=D] panel 1301 | Source Heartbeat Age | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845',
+E           [Variant=D] panel 1302 | Source Coverage | ProgrammingError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845',
+E       assert not [{'scenario': 'ALL', 'panel_id': '1111', 'title': 'API Requests', 'error': "ProgrammingError({'S': 'ОШИБКА', 'V': 'ERR...ступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"}, ...]
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:397: AssertionError
+_____ TestLeastPrivilege.test_grafana_reader_monitoring_access_is_minimal _____
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestLeastPrivilege object at 0x000001C1D7374D60>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D7B5C6B0>
+
+    def test_grafana_reader_monitoring_access_is_minimal(self, admin_conn):
+        """The only sanctioned external read is monitoring.api_metric_sec
+        (approved design 11 §9b, panels 1111–1115).  Nothing else on the
+        monitoring schema may be visible to the role."""
+        cur = admin_conn.cursor()
+        cur.execute(
+            "SELECT has_schema_privilege('grafana_reader', %s, 'USAGE')",
+            (MONITORING_SCHEMA,),
+        )
+>       assert cur.fetchall()[0][0] is True, (
+            "grafana_reader needs USAGE on monitoring for panels 1111-1115 "
+            "(minimal read-only grants, Phase 08.1 reserve variant)"
+        )
+E       AssertionError: grafana_reader needs USAGE on monitoring for panels 1111-1115 (minimal read-only grants, Phase 08.1 reserve variant)
+E       assert False is True
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:468: AssertionError
+_________ TestPanelSqlScope.test_no_panel_references_upstream_schema __________
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestPanelSqlScope object at 0x000001C1D7371F90>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_no_panel_references_upstream_schema(self, data_panels):
+        offenders = [
+            p["panelKey"] for p in data_panels
+            if UPSTREAM_SCHEMA in "\n".join(t.get("rawSql", "") for t in p["targets"])
+        ]
+>       assert not offenders, (
+            f"panels still read {UPSTREAM_SCHEMA}: {offenders} — F-08-008 not "
+            "remediated (local durable source-health telemetry required)"
+        )
+E       AssertionError: panels still read research_me_upstream_coverage: ['1300', '1301', '1302'] — F-08-008 not remediated (local durable source-health telemetry required)
+E       assert not ['1300', '1301', '1302']
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:525: AssertionError
+______ TestPanelSqlScope.test_external_table_references_are_allowlisted _______
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestPanelSqlScope object at 0x000001C1D7374FC0>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_external_table_references_are_allowlisted(self, data_panels):
+        for panel in data_panels:
+            sql = "\n".join(t.get("rawSql", "") for t in panel["targets"])
+            for match in TABLE_REF_RE.finditer(sql):
+                ref = match.group(1)
+                if "." not in ref:
+                    continue  # CTE names / subquery aliases
+                schema, table = ref.split(".", 1)
+                if schema == LOCAL_SCHEMA:
+                    continue
+>               assert ref in ALLOWED_EXTERNAL_TABLES, (
+                    f"panel {panel['panelKey']} reads non-allowlisted relation "
+                    f"{ref!r} — least privilege for the reporting path"
+                )
+E               AssertionError: panel 1300 reads non-allowlisted relation 'research_me_upstream_coverage.capture_health' — least privilege for the reporting path
+E               assert 'research_me_upstream_coverage.capture_health' in {'monitoring.api_metric_sec'}
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:550: AssertionError
+___________ TestSourceStateSemantics.test_unknown_when_no_telemetry ___________
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D750DBD0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D6050>
+context = <pg8000.core.Context object at 0x000001C1D750D5D0>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D7372210>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D5D50>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6050>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_unknown_when_no_telemetry(self, admin_conn, reader_conn, data_panels):
+        self._reset(admin_conn)
+>       assert self._state(reader_conn, data_panels) == "SOURCE_UNKNOWN"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:621: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:615: in _state
+    rows = _execute(reader_conn, sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D750DBD0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+_______ TestSourceStateSemantics.test_unavailable_stale_discrimination ________
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7C30750>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D6950>
+context = <pg8000.core.Context object at 0x000001C1D7C30B50>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D7372350>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6750>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6950>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_unavailable_stale_discrimination(self, admin_conn, reader_conn, data_panels):
+        self._reset(admin_conn)
+        self._seed_health(admin_conn, "2026-05-31 21:00:00+00")  # 3h silence
+>       assert self._state(reader_conn, data_panels) == "SOURCE_UNAVAILABLE"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:626: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:615: in _state
+    rows = _execute(reader_conn, sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7C30750>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+__ TestSourceStateSemantics.test_idle_vs_healthy_dark_stream_discrimination ___
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D74EA450>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D7150>
+context = <pg8000.core.Context object at 0x000001C1D74EA750>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D73750F0>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6F50>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D7150>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_idle_vs_healthy_dark_stream_discrimination(
+        self, admin_conn, reader_conn, data_panels
+    ):
+        self._reset(admin_conn)
+        self._seed_health(admin_conn, "2026-05-31 23:59:00+00")
+        self._seed_event(admin_conn, "2026-05-31 22:00:00+00", "old")  # dark stream
+>       assert self._state(reader_conn, data_panels) == "SOURCE_IDLE_VALID"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:637: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:615: in _state
+    rows = _execute(reader_conn, sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D74EA450>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+_ TestSourceStateSemantics.test_coverage_degraded_from_reconciliation_verdict _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7B296D0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D7750>
+context = <pg8000.core.Context object at 0x000001C1D7B29250>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D7375220>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D7550>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D7750>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_coverage_degraded_from_reconciliation_verdict(
+        self, admin_conn, reader_conn, data_panels
+    ):
+        self._reset(admin_conn)
+        self._seed_health(admin_conn, "2026-05-31 23:59:00+00")
+        self._seed_event(admin_conn, "2026-05-31 23:58:00+00", "fresh")
+        self._seed_reconcile(admin_conn, "2026-05-31 23:50:00+00", "DRIFT")
+>       assert self._state(reader_conn, data_panels) == "SOURCE_COVERAGE_DEGRADED"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:648: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:615: in _state
+    rows = _execute(reader_conn, sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7B296D0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+_______ TestSourceStateSemantics.test_recorded_verdict_takes_precedence _______
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7B70B50>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D6E50>
+context = <pg8000.core.Context object at 0x000001C1D7B704D0>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D73CD490>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D7450>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6E50>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_recorded_verdict_takes_precedence(self, admin_conn, reader_conn, data_panels):
+        """The runtime's durable SourceHealthMonitor verdict (the same six
+        states) is the authoritative source state when present."""
+        self._reset(admin_conn)
+        self._seed_health(
+            admin_conn, "2026-05-31 23:59:00+00",
+            details='{"source_state": "SOURCE_UNAVAILABLE"}',
+        )
+        self._seed_event(admin_conn, "2026-05-31 23:58:00+00", "fresh")
+>       assert self._state(reader_conn, data_panels) == "SOURCE_UNAVAILABLE"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:659: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:615: in _state
+    rows = _execute(reader_conn, sql)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7B70B50>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...ROM params) - interval '120 minutes' THEN 'SOURCE_IDLE_VALID'\n    ELSE 'SOURCE_HEALTHY'\n  END AS state\n) state_rows"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+_ TestSourceStateSemantics.test_1301_heartbeat_age_matches_source_reader_heartbeat _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7C32AD0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...at) AS heartbeat_age FROM research_me_upstream_coverage.capture_health WHERE recorded_at <= (SELECT as_of FROM params)"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D6F50>
+context = <pg8000.core.Context object at 0x000001C1D7C30B50>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D7342470>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D7350>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6F50>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_1301_heartbeat_age_matches_source_reader_heartbeat(
+        self, admin_conn, reader_conn, data_panels
+    ):
+        self._reset(admin_conn)
+        sql = expand_sql(_panel(data_panels, "1301")["targets"][0]["rawSql"])
+>       rows = _execute(reader_conn, sql)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:666: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7C32AD0>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...at) AS heartbeat_age FROM research_me_upstream_coverage.capture_health WHERE recorded_at <= (SELECT as_of FROM params)"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+_ TestSourceStateSemantics.test_1302_coverage_counts_captured_events_per_interval _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7BAB550>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...pture_health WHERE recorded_at <= (SELECT as_of FROM params) AND recorded_at > (SELECT from_ts FROM params) ORDER BY 1"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+>               self._context = self._c.execute_simple(operation)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.test_deps\pg8000\legacy.py:253: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:694: in execute_simple
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x000001C1D75D5A50>
+context = <pg8000.core.Context object at 0x000001C1D7BA83D0>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.TestSourceStateSemantics object at 0x000001C1D7342580>
+admin_conn = <pg8000.legacy.Connection object at 0x000001C1D75D6D50>
+reader_conn = <pg8000.legacy.Connection object at 0x000001C1D75D5A50>
+data_panels = [{'id': 10, 'panelKey': '10', 'type': 'stat', 'title': 'Experiment Activation Status', ...}, {'id': 11, 'panelKey': '1...ntime Status', ...}, {'id': 15, 'panelKey': '15', 'type': 'stat', 'title': 'Runtime Uptime / Restart Count', ...}, ...]
+
+    def test_1302_coverage_counts_captured_events_per_interval(
+        self, admin_conn, reader_conn, data_panels
+    ):
+        self._reset(admin_conn)
+        sql = expand_sql(_panel(data_panels, "1302")["targets"][0]["rawSql"])
+>       assert _execute(reader_conn, sql) == [], "empty telemetry -> no fabricated zeros"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:678: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:350: in _execute
+    cur.execute(sql)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x000001C1D7BAB550>
+operation = "WITH params AS (SELECT LEAST('2026-06-01 00:00:00+00', NOW()) AS as_of, GREATEST('2026-01-01 00:00:00+00', COALESCE((...pture_health WHERE recorded_at <= (SELECT as_of FROM params) AND recorded_at > (SELECT from_ts FROM params) ORDER BY 1"
+args = (), stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '374', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+============================== warnings summary ===============================
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:381
+  D:\py_pro\trad_bot_issue373\tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:381: PytestUnknownMarkWarning: Unknown pytest.mark.pg - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.pg
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:412
+  D:\py_pro\trad_bot_issue373\tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:412: PytestUnknownMarkWarning: Unknown pytest.mark.pg - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.pg
+
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:563
+  D:\py_pro\trad_bot_issue373\tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py:563: PytestUnknownMarkWarning: Unknown pytest.mark.pg - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.pg
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestActualRoleExecution::test_baseline_170_of_170_as_grafana_reader
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestActualRoleExecution::test_scenarios_1530_of_1530_as_grafana_reader
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestLeastPrivilege::test_grafana_reader_monitoring_access_is_minimal
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestPanelSqlScope::test_no_panel_references_upstream_schema
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestPanelSqlScope::test_external_table_references_are_allowlisted
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_unknown_when_no_telemetry
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_unavailable_stale_discrimination
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_idle_vs_healthy_dark_stream_discrimination
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_coverage_degraded_from_reconciliation_verdict
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_recorded_verdict_takes_precedence
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_1301_heartbeat_age_matches_source_reader_heartbeat
+FAILED tests/test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py::TestSourceStateSemantics::test_1302_coverage_counts_captured_events_per_interval
+12 failed, 7 passed, 3 warnings in 5.69s

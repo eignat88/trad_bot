@@ -1,0 +1,41 @@
+﻿{
+  "note": "every step rolls back; the database is unchanged",
+  "step_1_upsert_without_update_grant": {
+    "step": "baseline upsert",
+    "result": "DENIED",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к таблице consumer_event_log', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"
+  },
+  "step_2_upsert_with_rollbacked_grant": {
+    "step": "upsert AFTER GRANT UPDATE (as login) — rolled back",
+    "setup": "OK",
+    "result": "OK",
+    "rows": [
+      [
+        "p082-cause-key",
+        0
+      ]
+    ]
+  },
+  "step_2b_redelivery_path_same_transaction": {
+    "step": "second upsert (ON CONFLICT branch) after the same rolled-back grant",
+    "setup": "OK",
+    "result": "OK",
+    "rows": [
+      [
+        "p082-cause-key",
+        0
+      ]
+    ]
+  },
+  "step_3_upsert_after_reset": {
+    "step": "baseline upsert again (grant rolled back)",
+    "result": "DENIED",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к таблице consumer_event_log', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"
+  },
+  "consumer_event_log_grants_after_probes": [
+    "INSERT",
+    "SELECT"
+  ],
+  "consumer_event_log_update_column_grants_after_probes": [],
+  "probe_rows_left_behind": 0
+}

@@ -1,0 +1,111 @@
+{
+  "C01_name_based_classification_forbidden": {
+    "pass": true,
+    "detail": {
+      "GOLDUSDT": "CRYPTO_PROXY",
+      "NVDAUSDT": "CRYPTO_PROXY",
+      "class_tier_never_from_name": true,
+      "admission_UNKNOWN": "REJECTED"
+    }
+  },
+  "C02_metadata_backed_equity": {
+    "pass": true,
+    "detail": {
+      "result": "EQUITY",
+      "allowed": true
+    }
+  },
+  "C03_stale_metadata_fail_closed": {
+    "pass": true,
+    "detail": {
+      "result": "UNKNOWN",
+      "reason": "METADATA_STALE"
+    }
+  },
+  "C04_future_metadata_fail_closed": {
+    "pass": true,
+    "detail": {
+      "result": "UNKNOWN",
+      "reason": "METADATA_FROM_FUTURE"
+    }
+  },
+  "C05_contradictory_metadata_deterministic": {
+    "pass": true,
+    "detail": {
+      "result": "EQUITY"
+    }
+  },
+  "C06_rename_new_identity_no_merge": {
+    "pass": true,
+    "detail": {
+      "distinct_identities": true,
+      "provenance": true,
+      "change_kinds": [
+        "INITIAL",
+        "OBSERVED",
+        "RENAME_NEW_IDENTITY",
+        "RENAME_PREVIOUS_IDENTITY"
+      ],
+      "same_blocked": true,
+      "unknown_old_blocked": true
+    }
+  },
+  "C07_verified_non_trading_ab_only": {
+    "pass": true,
+    "detail": {
+      "bracketing_pair": "VERIFIED_NON_TRADING",
+      "pre_launch": "VERIFIED_NON_TRADING",
+      "halt_cover": "VERIFIED_NON_TRADING"
+    }
+  },
+  "C08_forbidden_evidence_never_verified": {
+    "pass": true,
+    "detail": {
+      "candles_missing": "UNKNOWN",
+      "zero_volume_candle": "UNKNOWN",
+      "price_unchanged_ticker": "UNKNOWN",
+      "calendar_hint": "UNKNOWN",
+      "no_provenance": "UNKNOWN"
+    }
+  },
+  "C09_pit_gate_future_evidence_ignored": {
+    "pass": true,
+    "detail": {
+      "state": "UNKNOWN"
+    }
+  },
+  "C10_trading_contradiction_blocks_verified": {
+    "pass": true,
+    "detail": {
+      "state": "UNKNOWN"
+    }
+  },
+  "C11_five_state_realization": {
+    "pass": true,
+    "detail": {
+      "trading": "TRADING_AVAILABLE",
+      "unknown": "UNKNOWN",
+      "session_states": [
+        "TRADING_AVAILABLE",
+        "UNKNOWN",
+        "VERIFIED_NON_TRADING"
+      ],
+      "gap_states_seen": [
+        "TEMPORARY"
+      ]
+    }
+  },
+  "C12_unknown_admission_fail_closed": {
+    "pass": true,
+    "detail": {
+      "CLASS_ADMISSION_UNKNOWN": "REJECTED",
+      "CLASS_ADMISSION": {
+        "EQUITY": "ALLOWED",
+        "ETF": "ALLOWED",
+        "COMMODITY": "ALLOWED",
+        "CRYPTO_PROXY": "REJECTED",
+        "UNKNOWN": "REJECTED"
+      }
+    }
+  }
+}

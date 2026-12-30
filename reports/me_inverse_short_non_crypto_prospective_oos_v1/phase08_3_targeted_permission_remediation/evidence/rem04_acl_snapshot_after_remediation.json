@@ -1,0 +1,82 @@
+{
+  "namespace": {
+    "research_me_inverse_short_non_crypto_prospective_oos": "{postgres=UC/postgres,grafana_reader=U/postgres,trad_bot_isnco_oos=U/postgres,trad_bot_isnco_admin=U/postgres}",
+    "monitoring": "{postgres=UC/postgres,grafana_reader=U/postgres}"
+  },
+  "class": {
+    "research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.event_state": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.source_event": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.admission_decision": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.position_ledger": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.source_disposition": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.close_leg_ledger": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.virtual_account_balance": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.execution_observation": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.exit_eval_cursor": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.instrument_reference_snapshot": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.instrument_classification": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.exit_gap_ledger": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.funding_obligation": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.funding_settlement": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.runtime_recovery": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.runtime_health": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.equity_snapshot": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.reader_cursor": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.source_reconciliation": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=r/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.activation": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=arw/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.protocol_manifest": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=ar/postgres}",
+    "research_me_inverse_short_non_crypto_prospective_oos.funding_settlement_audit": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres,trad_bot_isnco_oos=ar/postgres,trad_bot_isnco_admin=ar/postgres}",
+    "monitoring.journal_cursor": null,
+    "monitoring.source_gap_audit": null,
+    "monitoring.service_sample": "{postgres=arwdDxtm/postgres}",
+    "monitoring.api_metric_sec": "{postgres=arwdDxtm/postgres,grafana_reader=r/postgres}"
+  },
+  "attribute": {
+    "last_seen_at": "{trad_bot_isnco_oos=w/postgres}",
+    "redelivery_count": "{trad_bot_isnco_oos=w/postgres}"
+  },
+  "effective": {
+    "trad_bot_isnco_oos": {
+      "schema:research_me_inverse_short_non_crypto_prospective_oos:USAGE": true,
+      "schema:research_me_inverse_short_non_crypto_prospective_oos:CREATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:SELECT": true,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:INSERT": true,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:UPDATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:DELETE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:TRUNCATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:REFERENCES": false,
+      "table:monitoring.api_metric_sec:SELECT": false,
+      "table:monitoring.api_metric_sec:INSERT": false,
+      "table:monitoring.api_metric_sec:UPDATE": false,
+      "table:monitoring.api_metric_sec:DELETE": false,
+      "table:monitoring.api_metric_sec:TRUNCATE": false,
+      "table:monitoring.api_metric_sec:REFERENCES": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.redelivery_count:UPDATE": true,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.last_seen_at:UPDATE": true,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.source_event_key:UPDATE": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.status:UPDATE": false
+    },
+    "grafana_reader": {
+      "schema:research_me_inverse_short_non_crypto_prospective_oos:USAGE": true,
+      "schema:research_me_inverse_short_non_crypto_prospective_oos:CREATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:SELECT": true,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:INSERT": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:UPDATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:DELETE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:TRUNCATE": false,
+      "table:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log:REFERENCES": false,
+      "table:monitoring.api_metric_sec:SELECT": true,
+      "table:monitoring.api_metric_sec:INSERT": false,
+      "table:monitoring.api_metric_sec:UPDATE": false,
+      "table:monitoring.api_metric_sec:DELETE": false,
+      "table:monitoring.api_metric_sec:TRUNCATE": false,
+      "table:monitoring.api_metric_sec:REFERENCES": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.redelivery_count:UPDATE": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.last_seen_at:UPDATE": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.source_event_key:UPDATE": false,
+      "column:research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log.status:UPDATE": false
+    }
+  }
+}

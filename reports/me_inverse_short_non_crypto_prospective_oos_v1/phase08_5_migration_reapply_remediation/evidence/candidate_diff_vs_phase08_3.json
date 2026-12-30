@@ -1,0 +1,18 @@
+{
+  "baseline_manifest_rows": 196,
+  "rows": 197,
+  "changed_files": [
+    "sql/migrations/105_me_inverse_short_non_crypto_prospective_oos_v1_grants.sql",
+    "sql/migrations/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql",
+    "sql/rollback/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql"
+  ],
+  "added_files": [
+    "tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py"
+  ],
+  "missing_files": [],
+  "sql_changes_only": true,
+  "trading_replay_admission_funding_semantic_code_unchanged": true,
+  "python_code_changes": [
+    "tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py"
+  ]
+}

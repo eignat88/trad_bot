@@ -1,0 +1,57 @@
+{
+  "baseline_manifest": "reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_1_remediation\\CANDIDATE_SHA256SUMS.csv",
+  "baseline_rows": 192,
+  "new_rows": 196,
+  "changed": [
+    {
+      "file": "sql\\migrations\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql",
+      "before": "336cddb2f823f5f042484243cf668e7f1e53509b3023135d90e40f1850dabdd2",
+      "after": "4f429e1fe8eaa56b4a9362353eee085e06a1518a9477b763d37d955580337b21",
+      "size_before": 3242,
+      "size_after": 4026
+    },
+    {
+      "file": "sql\\rollback\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql",
+      "before": "8b978db5947e0a0f217079db07eccb9fa903999d598ce0acd797bcb50df74490",
+      "after": "6c0103859cf94340a84ab6f735d9bf08177f1ae0010e0056dd737b2fb6b0c631",
+      "size_before": 5141,
+      "size_after": 6356
+    },
+    {
+      "file": "sql\\rollback\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql",
+      "before": "2b49281db1b9667c7c8dcb02a492942ed97e8aa7414896f88b7bb7f78acae9fb",
+      "after": "3405544dc6c83134cce008f0d54c5be1267ed3611ed72979e54c9303bca89b0e",
+      "size_before": 278,
+      "size_after": 1296
+    },
+    {
+      "file": "sql\\migrations\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql",
+      "before": "55cd205db3a62e3a769eca44de0fa5eeba45c69269abec8b256af4e0fc8cc9c6",
+      "after": "121a77990e52f6df82abe06c032ff1d468ddcda9d26ee10ef32c5d113c30d651",
+      "size_before": 3610,
+      "size_after": 9599
+    },
+    {
+      "file": "sql\\rollback\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql",
+      "before": "46ead0cf2b61a7c3ac9e4ce07c9c4b82caf5714b4d3d647d6896f4ca4bf8d3bd",
+      "after": "983a203e8a9ce970bdaec29a36e0235373126c0a1da920bb6fbf355b528d34e7",
+      "size_before": 1542,
+      "size_after": 5162
+    },
+    {
+      "file": "tests\\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py",
+      "before": "00e7144825c69e8f02c9a8097ea1cb2737073cefbe378b0a12ef20266cfbfa7d",
+      "after": "295a0fb9422cce97cadba74d49176c182297cc5bb833f19eb151ea912019a0a7",
+      "size_before": 30022,
+      "size_after": 30281
+    }
+  ],
+  "added": [
+    "sql\\rollback\\operational_me_inverse_short_non_crypto_prospective_oos_v1_rollback.sql",
+    "tests\\test_me_inverse_short_non_crypto_phase08_3_runtime_role_v1.py",
+    "tests\\test_me_inverse_short_non_crypto_phase08_3_acl_verification_v1.py",
+    "tests\\test_me_inverse_short_non_crypto_phase08_3_rollback_safety_v1.py"
+  ],
+  "missing": [],
+  "trading_replay_statistical_code_unchanged": true
+}

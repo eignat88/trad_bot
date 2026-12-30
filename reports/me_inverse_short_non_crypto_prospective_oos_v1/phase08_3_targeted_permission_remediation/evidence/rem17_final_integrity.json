@@ -1,0 +1,29 @@
+{
+  "p08_evidence_49": {
+    "rows": 49,
+    "mismatches": [],
+    "missing": []
+  },
+  "p081_artifacts_25": {
+    "rows": 25,
+    "mismatches": [],
+    "missing": []
+  },
+  "p082_artifacts_42": {
+    "rows": 42,
+    "mismatches": [],
+    "missing": []
+  },
+  "p081_candidate_192": {
+    "rows": 192,
+    "mismatches": [
+      "sql\\migrations\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql",
+      "sql\\rollback\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql",
+      "sql\\rollback\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql",
+      "sql\\migrations\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql",
+      "sql\\rollback\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql",
+      "tests\\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py"
+    ],
+    "missing": []
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "baseline_manifest": "reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_independent_technical_acceptance\\CANDIDATE_SHA256SUMS.csv",
+  "baseline_rows": 189,
+  "new_rows": 192,
+  "changed": [
+    {
+      "file": "app\\research\\me_inverse_short_non_crypto_prospective_oos_v1\\grafana\\build_dashboard.py",
+      "before": "cb56982b0a94195453be06982e3212c7f53e1a1918d7863eed37c856a9c58edf",
+      "after": "3df1f198f9531b6eb74ec632853361d8cd9aec6c3b6e226ed52d7e82c1221482",
+      "size_before": 103567,
+      "size_after": 106306
+    },
+    {
+      "file": "app\\research\\me_inverse_short_non_crypto_prospective_oos_v1\\grafana\\me_inverse_short_non_crypto_oos_v1.json",
+      "before": "f891a09a7b3ef2b047ab54f40617c007f743ea2e3ae65a732fd2829bc2e00873",
+      "after": "3cbfa255dfa18e1c699b1e6fd3a37d9907339bec7c9c023c9faeca13fd7dbab5",
+      "size_before": 437600,
+      "size_after": 438259
+    },
+    {
+      "file": "sql\\migrations\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql",
+      "before": "dd8dd211d129003c495292afcd2e641e80ce8b8c0a97f37bafa8364349660144",
+      "after": "336cddb2f823f5f042484243cf668e7f1e53509b3023135d90e40f1850dabdd2",
+      "size_before": 2083,
+      "size_after": 3242
+    }
+  ],
+  "added": [
+    "sql\\migrations\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql",
+    "sql\\rollback\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql",
+    "tests\\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py"
+  ],
+  "missing": [],
+  "trading_replay_code_unchanged": true
+}

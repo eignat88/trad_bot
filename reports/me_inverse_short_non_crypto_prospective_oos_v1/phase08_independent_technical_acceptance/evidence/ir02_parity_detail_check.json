@@ -1,0 +1,135 @@
+{
+  "compare_exact": {
+    "report_keys": [
+      "all_recorded_differences_within_tolerance",
+      "discrepancies",
+      "discrepancy_counts_by_class",
+      "layer_verdicts",
+      "policy",
+      "reference_run_id",
+      "reference_snapshot_id",
+      "variants",
+      "within_tolerance"
+    ],
+    "discrepancy_count": 0,
+    "discrepancy_classes": {}
+  },
+  "compare_tolerance_1e-9_1e-12": {
+    "report_keys": [
+      "all_recorded_differences_within_tolerance",
+      "discrepancies",
+      "discrepancy_counts_by_class",
+      "layer_verdicts",
+      "policy",
+      "reference_run_id",
+      "reference_snapshot_id",
+      "variants",
+      "within_tolerance"
+    ],
+    "discrepancy_count": 0,
+    "discrepancy_classes": {}
+  },
+  "open_position_sets": {
+    "A": {
+      "reference_open_keys": [
+        "53b725d52bbee711ae2a0eefea451c2b62c20d7c7776dc440f5e9091ef19bc73",
+        "711d7e4437f94f21c003016a9b69dc2f9f68cb4220d1d54a3624685d34701f10",
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "b829c2da02b4247dc822bf28b31a83f1050f6560a8bb3b5f5aabe07f7a14471f",
+        "b9695d13da193f2dc82a1d19671ca721e289eb66a74b89c495482aac59bffcf0",
+        "d2046b252387b19035e8649596b8f5108870ebc4d0901c024a40c21cc49da483",
+        "f338dd3141a33e603da293a01ef8aa87bd501d8ee29b078b4cc9dbf929db1063"
+      ],
+      "candidate_open_keys": [
+        "53b725d52bbee711ae2a0eefea451c2b62c20d7c7776dc440f5e9091ef19bc73",
+        "711d7e4437f94f21c003016a9b69dc2f9f68cb4220d1d54a3624685d34701f10",
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "b829c2da02b4247dc822bf28b31a83f1050f6560a8bb3b5f5aabe07f7a14471f",
+        "b9695d13da193f2dc82a1d19671ca721e289eb66a74b89c495482aac59bffcf0",
+        "d2046b252387b19035e8649596b8f5108870ebc4d0901c024a40c21cc49da483",
+        "f338dd3141a33e603da293a01ef8aa87bd501d8ee29b078b4cc9dbf929db1063"
+      ],
+      "sets_identical": true
+    },
+    "B": {
+      "reference_open_keys": [
+        "53b725d52bbee711ae2a0eefea451c2b62c20d7c7776dc440f5e9091ef19bc73",
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "b9695d13da193f2dc82a1d19671ca721e289eb66a74b89c495482aac59bffcf0",
+        "e923aaee9c629bb620ddabd242acbf5ae6529262b3b6a2ea34ada53b88b5beba"
+      ],
+      "candidate_open_keys": [
+        "53b725d52bbee711ae2a0eefea451c2b62c20d7c7776dc440f5e9091ef19bc73",
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "b9695d13da193f2dc82a1d19671ca721e289eb66a74b89c495482aac59bffcf0",
+        "e923aaee9c629bb620ddabd242acbf5ae6529262b3b6a2ea34ada53b88b5beba"
+      ],
+      "sets_identical": true
+    },
+    "C": {
+      "reference_open_keys": [
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "f338dd3141a33e603da293a01ef8aa87bd501d8ee29b078b4cc9dbf929db1063"
+      ],
+      "candidate_open_keys": [
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e",
+        "f338dd3141a33e603da293a01ef8aa87bd501d8ee29b078b4cc9dbf929db1063"
+      ],
+      "sets_identical": true
+    },
+    "D": {
+      "reference_open_keys": [
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e"
+      ],
+      "candidate_open_keys": [
+        "b6c3afdd73c909aef59cb915108d34423fa4f0ea8f62e96ae4996d94b653717e"
+      ],
+      "sets_identical": true
+    }
+  },
+  "detail_fields": [
+    "entered_ms",
+    "deadline_ms",
+    "entry_reference",
+    "entry_price",
+    "entry_notional",
+    "quantity",
+    "entry_fee",
+    "stop_price",
+    "target_price",
+    "funding_signed",
+    "close_ms",
+    "exit_reason",
+    "exit_reference",
+    "exit_price",
+    "exit_fee",
+    "gross_pnl",
+    "net_pnl"
+  ],
+  "detail_report": {
+    "A": {
+      "rows_compared": 72,
+      "key_symmetric_difference": [],
+      "field_mismatches": [],
+      "field_mismatch_count": 0
+    },
+    "B": {
+      "rows_compared": 87,
+      "key_symmetric_difference": [],
+      "field_mismatches": [],
+      "field_mismatch_count": 0
+    },
+    "C": {
+      "rows_compared": 84,
+      "key_symmetric_difference": [],
+      "field_mismatches": [],
+      "field_mismatch_count": 0
+    },
+    "D": {
+      "rows_compared": 94,
+      "key_symmetric_difference": [],
+      "field_mismatches": [],
+      "field_mismatch_count": 0
+    }
+  }
+}

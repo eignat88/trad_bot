@@ -1,0 +1,94 @@
+{
+  "run_id": "R23_20261228T160005Z_17b9f6c7",
+  "variants": {
+    "A": {
+      "variant_label": "NC10_H120",
+      "entered": 72,
+      "closed": 65,
+      "open": 7,
+      "closed_net_pnl": 125.14458500960608,
+      "closed_net_pnl_recomputed": 125.14458500960608,
+      "component_recompute_matches": true,
+      "admissions_total": 325,
+      "admissions_entered": 72,
+      "admission_count_matches_trades": true,
+      "summary_row": [
+        72,
+        65,
+        7,
+        125.144585009606
+      ],
+      "summary_counts_match": true,
+      "sum_vs_summary_ulp_distance": 5.0
+    },
+    "B": {
+      "variant_label": "NC3_H120",
+      "entered": 87,
+      "closed": 83,
+      "open": 4,
+      "closed_net_pnl": 300.3039245600512,
+      "closed_net_pnl_recomputed": 300.3039245600512,
+      "component_recompute_matches": true,
+      "admissions_total": 325,
+      "admissions_entered": 87,
+      "admission_count_matches_trades": true,
+      "summary_row": [
+        87,
+        83,
+        4,
+        300.30392456005126
+      ],
+      "summary_counts_match": true,
+      "sum_vs_summary_ulp_distance": 1.0
+    },
+    "C": {
+      "variant_label": "NC10_H24",
+      "entered": 84,
+      "closed": 82,
+      "open": 2,
+      "closed_net_pnl": 336.6908655906818,
+      "closed_net_pnl_recomputed": 336.6908655906818,
+      "component_recompute_matches": true,
+      "admissions_total": 325,
+      "admissions_entered": 84,
+      "admission_count_matches_trades": true,
+      "summary_row": [
+        84,
+        82,
+        2,
+        336.6908655906819
+      ],
+      "summary_counts_match": true,
+      "sum_vs_summary_ulp_distance": 1.0
+    },
+    "D": {
+      "variant_label": "NC3_H24",
+      "entered": 94,
+      "closed": 93,
+      "open": 1,
+      "closed_net_pnl": 288.63350917148944,
+      "closed_net_pnl_recomputed": 288.63350917148944,
+      "component_recompute_matches": true,
+      "admissions_total": 325,
+      "admissions_entered": 94,
+      "admission_count_matches_trades": true,
+      "summary_row": [
+        94,
+        93,
+        1,
+        288.6335091714896
+      ],
+      "summary_counts_match": true,
+      "sum_vs_summary_ulp_distance": 3.0
+    }
+  },
+  "universe": {
+    "signals": 325,
+    "symbols": 25,
+    "unique_event_keys": 325
+  },
+  "invariants": {
+    "admissions_per_variant_equals_signals": true,
+    "entered_le_closed_plus_open": true
+  }
+}

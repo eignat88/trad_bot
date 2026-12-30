@@ -1,0 +1,16 @@
+{
+  "p083_deliverables_40": {
+    "rows": 40,
+    "mismatches": [],
+    "missing": []
+  },
+  "p083_candidate_196": {
+    "rows": 196,
+    "mismatches": [],
+    "missing": []
+  },
+  "git": {
+    "head": "37d107dcc5944e973f27f980459d56b8196532fe",
+    "branch": "feat/me-inverse-short-non-crypto-prospective-oos-v1"
+  }
+}

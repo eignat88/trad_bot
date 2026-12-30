@@ -1,0 +1,198 @@
+........................FE.EEE............                               [100%]
+=================================== ERRORS ====================================
+_ ERROR at setup of TestArtifactDiscovery.test_loader_finds_r16_r23_artifacts _
+
+loader = <app.research.me_inverse_short_non_crypto_prospective_oos_v1.replay.ReferenceLoader object at 0x000001E1BF545D30>
+
+    @pytest.fixture(scope="module")
+    def reference(loader) -> dict[str, replay.ReferenceRun]:
+        if not (EVIDENCE_DIR.is_dir() and RESEARCH_DB.is_file()):
+            pytest.fail("frozen R16/R23 artifacts (evidence dir / research DB) not found")
+>       return loader.load_reference()
+               ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_replay_v1.py:40: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:402: in load_reference
+    "r16_baseline": self.load_run(R16_BASELINE_RUN_ID),
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:397: in load_run
+    return self._load_duckdb_run(run_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:363: in _load_duckdb_run
+    con = self._connect_duckdb(self.db_path)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+db_path = WindowsPath('D:/py_pro/trad_bot_research/data/research.duckdb')
+
+    @staticmethod
+    def _connect_duckdb(db_path: Path):
+        import duckdb  # imported lazily; JSON-only use needs no driver
+    
+>       return duckdb.connect(str(db_path), read_only=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       _duckdb.IOException: IO Error: Cannot open file "D:\py_pro\trad_bot_research\data\research.duckdb": Процесс не может получить доступ к файлу, так как этот файл занят другим процессом.
+
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:355: IOException
+_ ERROR at setup of TestArtifactDiscovery.test_control_values_parsed_float_equality _
+
+loader = <app.research.me_inverse_short_non_crypto_prospective_oos_v1.replay.ReferenceLoader object at 0x000001E1BF545D30>
+
+    @pytest.fixture(scope="module")
+    def reference(loader) -> dict[str, replay.ReferenceRun]:
+        if not (EVIDENCE_DIR.is_dir() and RESEARCH_DB.is_file()):
+            pytest.fail("frozen R16/R23 artifacts (evidence dir / research DB) not found")
+>       return loader.load_reference()
+               ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_replay_v1.py:40: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:402: in load_reference
+    "r16_baseline": self.load_run(R16_BASELINE_RUN_ID),
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:397: in load_run
+    return self._load_duckdb_run(run_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:363: in _load_duckdb_run
+    con = self._connect_duckdb(self.db_path)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+db_path = WindowsPath('D:/py_pro/trad_bot_research/data/research.duckdb')
+
+    @staticmethod
+    def _connect_duckdb(db_path: Path):
+        import duckdb  # imported lazily; JSON-only use needs no driver
+    
+>       return duckdb.connect(str(db_path), read_only=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       _duckdb.IOException: IO Error: Cannot open file "D:\py_pro\trad_bot_research\data\research.duckdb": Процесс не может получить доступ к файлу, так как этот файл занят другим процессом.
+
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:355: IOException
+_ ERROR at setup of TestArtifactDiscovery.test_avg_r_win_rate_pf_equity_parsed _
+
+loader = <app.research.me_inverse_short_non_crypto_prospective_oos_v1.replay.ReferenceLoader object at 0x000001E1BF545D30>
+
+    @pytest.fixture(scope="module")
+    def reference(loader) -> dict[str, replay.ReferenceRun]:
+        if not (EVIDENCE_DIR.is_dir() and RESEARCH_DB.is_file()):
+            pytest.fail("frozen R16/R23 artifacts (evidence dir / research DB) not found")
+>       return loader.load_reference()
+               ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_replay_v1.py:40: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:402: in load_reference
+    "r16_baseline": self.load_run(R16_BASELINE_RUN_ID),
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:397: in load_run
+    return self._load_duckdb_run(run_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:363: in _load_duckdb_run
+    con = self._connect_duckdb(self.db_path)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+db_path = WindowsPath('D:/py_pro/trad_bot_research/data/research.duckdb')
+
+    @staticmethod
+    def _connect_duckdb(db_path: Path):
+        import duckdb  # imported lazily; JSON-only use needs no driver
+    
+>       return duckdb.connect(str(db_path), read_only=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       _duckdb.IOException: IO Error: Cannot open file "D:\py_pro\trad_bot_research\data\research.duckdb": Процесс не может получить доступ к файлу, так как этот файл занят другим процессом.
+
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:355: IOException
+_____ ERROR at setup of TestArtifactDiscovery.test_r16_cross_check_values _____
+
+loader = <app.research.me_inverse_short_non_crypto_prospective_oos_v1.replay.ReferenceLoader object at 0x000001E1BF545D30>
+
+    @pytest.fixture(scope="module")
+    def reference(loader) -> dict[str, replay.ReferenceRun]:
+        if not (EVIDENCE_DIR.is_dir() and RESEARCH_DB.is_file()):
+            pytest.fail("frozen R16/R23 artifacts (evidence dir / research DB) not found")
+>       return loader.load_reference()
+               ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_replay_v1.py:40: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:402: in load_reference
+    "r16_baseline": self.load_run(R16_BASELINE_RUN_ID),
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:397: in load_run
+    return self._load_duckdb_run(run_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:363: in _load_duckdb_run
+    con = self._connect_duckdb(self.db_path)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+db_path = WindowsPath('D:/py_pro/trad_bot_research/data/research.duckdb')
+
+    @staticmethod
+    def _connect_duckdb(db_path: Path):
+        import duckdb  # imported lazily; JSON-only use needs no driver
+    
+>       return duckdb.connect(str(db_path), read_only=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       _duckdb.IOException: IO Error: Cannot open file "D:\py_pro\trad_bot_research\data\research.duckdb": Процесс не может получить доступ к файлу, так как этот файл занят другим процессом.
+
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay.py:355: IOException
+================================== FAILURES ===================================
+______________ test_real_data_full_replay_matches_control_values ______________
+
+    def test_real_data_full_replay_matches_control_values():
+        """Runs the FULL replay on the frozen dataset and checks control values.
+    
+        entered/closed/open_positions must match EXACTLY; closed_net_pnl within
+        ABS 1e-9 USDT / REL 1e-12 (PROPOSED checking tolerances — the named
+        policy ``R16_R23_PARITY_TOLERANCE_V1`` awaits owner approval).
+        """
+        pytest.importorskip("duckdb")
+        db = Path(rd.DEFAULT_RESEARCH_DB)
+        if not db.is_file():
+            pytest.skip(f"research duckdb absent: {db}")
+        if not all(Path(r).is_dir() for r in rd.DEFAULT_CANDLES_ROOTS):
+            pytest.skip("candle parquet roots absent")
+    
+>       inputs = rd.load_inputs(db, rd.DEFAULT_CANDLES_ROOTS)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_replay_driver_v1.py:613: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+duckdb_path = WindowsPath('D:/py_pro/trad_bot_research/data/research.duckdb')
+candles_roots = (WindowsPath('D:/py_pro/trad_bot_research/data/candles/bybit_linear_1m_v3_oos2/parquet'), WindowsPath('D:/py_pro/trad_bot_research/data/candles/bybit_linear_1m_v3_non_crypto_portfolio/parquet'))
+
+    def load_inputs(
+        duckdb_path: Path | str = DEFAULT_RESEARCH_DB,
+        candles_roots: Sequence[Path | str] = DEFAULT_CANDLES_ROOTS,
+    ) -> ReplayInputs:
+        """Load and validate the frozen replay inputs (strictly read-only).
+    
+        Validates 325 signals / 25 symbols / 1689 funding rows (raises on
+        mismatch) and REPORTS the deduped bar count against
+        :data:`REFERENCE_BARS_COUNT` (501 920) either way.  REQUIRED_WINDOW_GAPS
+        and FUNDING_WINDOW_GAP are fail-closed (03 §4.15/§10.4).
+        """
+        import duckdb  # lazy: tiny-fixture tests need no driver
+    
+        db_path = Path(duckdb_path)
+        roots = tuple(Path(r) for r in candles_roots)
+        if not db_path.is_file():
+            raise ReplayInputError(f"research duckdb not found: {db_path}")
+    
+>       con = duckdb.connect(str(db_path), read_only=True)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       _duckdb.IOException: IO Error: Cannot open file "D:\py_pro\trad_bot_research\data\research.duckdb": Процесс не может получить доступ к файлу, так как этот файл занят другим процессом.
+
+app\research\me_inverse_short_non_crypto_prospective_oos_v1\replay_driver.py:421: IOException
+=========================== short test summary info ===========================
+FAILED tests/test_me_inverse_short_non_crypto_replay_driver_v1.py::test_real_data_full_replay_matches_control_values
+ERROR tests/test_me_inverse_short_non_crypto_replay_v1.py::TestArtifactDiscovery::test_loader_finds_r16_r23_artifacts
+ERROR tests/test_me_inverse_short_non_crypto_replay_v1.py::TestArtifactDiscovery::test_control_values_parsed_float_equality
+ERROR tests/test_me_inverse_short_non_crypto_replay_v1.py::TestArtifactDiscovery::test_avg_r_win_rate_pf_equity_parsed
+ERROR tests/test_me_inverse_short_non_crypto_replay_v1.py::TestArtifactDiscovery::test_r16_cross_check_values
+1 failed, 37 passed, 4 errors in 0.61s

@@ -1,0 +1,194 @@
+.FF.FFFFF...F.......                                                     [100%]
+================================== FAILURES ===================================
+__ TestMigrationReapplyAcl.test_reapply_full_chain_runtime_acl_stays_absent ___
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestMigrationReapplyAcl object at 0x000001DAA3B91A90>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3DE7250>
+
+    def test_reapply_full_chain_runtime_acl_stays_absent(self, admin):
+        """REAPPLY of the full 104-107 chain: REAPPLY_RUNTIME_ACL stays f|f|f."""
+        _reset_runtime_provenance_acl(admin)
+        _apply_chain(admin, CHAIN)
+        acl = _provenance_runtime_acl(admin)
+>       assert _format_probe(acl) == "f|f|f", (
+            f"F-08-4-001 open: REAPPLY_RUNTIME_ACL={_format_probe(acl)} "
+            f"(expected f|f|f)"
+        )
+E       AssertionError: F-08-4-001 open: REAPPLY_RUNTIME_ACL=t|t|t (expected f|f|f)
+E       assert 't|t|t' == 'f|f|f'
+E         
+E         - f|f|f
+E         + t|t|t
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:286: AssertionError
+_______________ TestMigrationReapplyAcl.test_reapply_105_alone ________________
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestMigrationReapplyAcl object at 0x000001DAA3B94C30>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3E73230>
+
+    def test_reapply_105_alone(self, admin):
+        """Re-apply of 105 alone after 107 must not widen the runtime role."""
+        _reset_runtime_provenance_acl(admin)
+        _apply_chain(admin, ["105_me_inverse_short_non_crypto_prospective_oos_v1_grants.sql"])
+        acl = _provenance_runtime_acl(admin)
+>       assert _format_probe(acl) == "f|f|f", f"105 re-apply: {_format_probe(acl)}"
+E       AssertionError: 105 re-apply: t|t|t
+E       assert 't|t|t' == 'f|f|f'
+E         
+E         - f|f|f
+E         + t|t|t
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:298: AssertionError
+_______ TestMigrationReapplyAcl.test_reapply_acl_delta_zero_for_runtime _______
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestMigrationReapplyAcl object at 0x000001DAA3D3FBF0>
+pg8000 = <module 'pg8000' from 'D:\\py_pro\\trad_bot_issue373\\.test_deps\\pg8000\\__init__.py'>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3E80830>
+
+    def test_reapply_acl_delta_zero_for_runtime(self, pg8000, admin):
+        """ACL before/after comparison: a chain re-apply produces NO new
+        runtime privilege anywhere on the provenance ledger."""
+        before = _provenance_runtime_acl(admin)
+        _reset_runtime_provenance_acl(admin)
+        _apply_chain(admin, CHAIN)
+        after = _provenance_runtime_acl(admin)
+>       assert before == after, f"UNEXPECTED_RUNTIME_ACL_DELTA: {before} -> {after}"
+E       AssertionError: UNEXPECTED_RUNTIME_ACL_DELTA: {'probe_triple': (False, False, False), 'SELECT': False, 'INSERT': False, 'UPDATE': False, 'DELETE': False, 'TRUNCATE': False, 'SEQ_USAGE': False} -> {'probe_triple': (True, True, True), 'SELECT': True, 'INSERT': True, 'UPDATE': False, 'DELETE': False, 'TRUNCATE': False, 'SEQ_USAGE': True}
+E       assert {'probe_tripl...': False, ...} == {'probe_tripl...': False, ...}
+E         
+E         Omitting 3 identical items, use -vv to show
+E         Differing items:
+E         {'SELECT': False} != {'SELECT': True}
+E         {'probe_triple': (False, False, False)} != {'probe_triple': (True, True, True)}
+E         {'INSERT': False} != {'INSERT': True}
+E         {'SEQ_USAGE': False} != {'SEQ_USAGE': True}
+E         Use -v to get more diff
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:314: AssertionError
+_________ TestMigrationReapplyAcl.test_reapply_three_times_idempotent _________
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestMigrationReapplyAcl object at 0x000001DAA3B61D00>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3DC7130>
+
+    def test_reapply_three_times_idempotent(self, admin):
+        """Three consecutive chain re-applies stay f|f|f (idempotence)."""
+        for _ in range(3):
+            _apply_chain(admin, CHAIN)
+            acl = _provenance_runtime_acl(admin)
+>           assert _format_probe(acl) == "f|f|f", _format_probe(acl)
+E           AssertionError: t|t|t
+E           assert 't|t|t' == 'f|f|f'
+E             
+E             - f|f|f
+E             + t|t|t
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:321: AssertionError
+_ TestProvenanceLedgerLeastPrivilege.test_runtime_privilege_matrix_all_absent _
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestProvenanceLedgerLeastPrivilege object at 0x000001DAA3B91950>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3DC7680>
+
+    def test_runtime_privilege_matrix_all_absent(self, admin):
+        acl = _provenance_runtime_acl(admin)
+>       assert acl["probe_triple"] == (False, False, False), acl
+E       AssertionError: {'probe_triple': (True, True, True), 'SELECT': True, 'INSERT': True, 'UPDATE': False, ...}
+E       assert (True, True, True) == (False, False, False)
+E         
+E         At index 0 diff: True != False
+E         Use -v to get more diff
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:333: AssertionError
+__ TestProvenanceLedgerLeastPrivilege.test_runtime_role_level_access_denied ___
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestProvenanceLedgerLeastPrivilege object at 0x000001DAA3B91BD0>
+pg8000 = <module 'pg8000' from 'D:\\py_pro\\trad_bot_issue373\\.test_deps\\pg8000\\__init__.py'>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3B7E150>
+
+    def test_runtime_role_level_access_denied(self, pg8000, admin):
+        """LIVE role-level probes: the runtime role can neither read nor
+        write the administrative provenance ledger."""
+        conn = _connect(pg8000, RUNTIME_ROLE)
+        try:
+            cur = conn.cursor()
+            for sql, label in (
+                (f"SELECT * FROM {PROVENANCE}", "SELECT"),
+                (f"INSERT INTO {PROVENANCE} (object_kind, object_name, grantee, "
+                 "privilege, preexisting) VALUES ('SCHEMA','monitoring',"
+                 "'grafana_reader','USAGE', true)", "INSERT"),
+                (f"UPDATE {PROVENANCE} SET preexisting = true", "UPDATE"),
+                (f"DELETE FROM {PROVENANCE}", "DELETE"),
+            ):
+                state = "OK"
+                try:
+                    cur.execute(sql)
+                    conn.commit()
+                except Exception as exc:  # noqa: BLE001
+                    raw = getattr(exc, "args", [None])[0]
+                    state = raw.get("C", "ERR") if isinstance(raw, dict) else "ERR"
+                    conn.rollback()
+>               assert state in ACL_DENIED_STATES, (
+                    f"PROVENANCE_LEDGER_LEAST_PRIVILEGE_FAIL: {label} state={state}"
+                )
+E               AssertionError: PROVENANCE_LEDGER_LEAST_PRIVILEGE_FAIL: SELECT state=OK
+E               assert 'OK' in {'25006', '42501'}
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:359: AssertionError
+____ TestProvenanceLedgerLeastPrivilege.test_runtime_sequence_usage_denied ____
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestProvenanceLedgerLeastPrivilege object at 0x000001DAA3B94FC0>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3DAE850>
+
+    def test_runtime_sequence_usage_denied(self, admin):
+        rows = _row(
+            admin,
+            "SELECT has_sequence_privilege(%s, %s, 'USAGE')",
+            (RUNTIME_ROLE, PROVENANCE_SEQ),
+        )
+>       assert rows[0][0] is False, "runtime must not hold sequence USAGE"
+E       AssertionError: runtime must not hold sequence USAGE
+E       assert True is False
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:374: AssertionError
+_______ TestRollback107FailClosed.test_invalid_provenance_fails_closed ________
+
+self = <test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.TestRollback107FailClosed object at 0x000001DAA3B91E50>
+pg8000 = <module 'pg8000' from 'D:\\py_pro\\trad_bot_issue373\\.test_deps\\pg8000\\__init__.py'>
+admin = <pg8000.legacy.Connection object at 0x000001DAA3DAFE50>
+
+    def test_invalid_provenance_fails_closed(self, pg8000, admin):
+        """An invalid provenance record must abort the rollback with NO change
+        to shared monitoring ACL and NO change to the ledger."""
+        self._valid_setup(admin)
+        cur = admin.cursor()
+        cur.execute(
+            f"INSERT INTO {PROVENANCE} (object_kind, object_name, grantee, "
+            "privilege, preexisting) VALUES (%s, %s, %s, %s, %s)",
+            ("TABLE", f"{MONITORING_SCHEMA}.service_sample", REPORT_ROLE, "SELECT", False),
+        )
+        admin.commit()
+        before_acl = _row(
+            admin,
+            "SELECT has_schema_privilege(%s, %s, 'USAGE'), "
+            "has_table_privilege(%s, %s, 'SELECT')",
+            (REPORT_ROLE, MONITORING_SCHEMA, REPORT_ROLE,
+             f"{MONITORING_SCHEMA}.api_metric_sec"),
+        )
+        before_rows = _row(
+            admin, f"SELECT object_kind, object_name, grantee, privilege, preexisting "
+                   f"FROM {PROVENANCE} ORDER BY id"
+        )
+>       with pytest.raises(Exception) as excinfo:
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE Exception
+
+tests\test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py:463: Failed
+=========================== short test summary info ===========================
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestMigrationReapplyAcl::test_reapply_full_chain_runtime_acl_stays_absent
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestMigrationReapplyAcl::test_reapply_105_alone
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestMigrationReapplyAcl::test_reapply_acl_delta_zero_for_runtime
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestMigrationReapplyAcl::test_reapply_three_times_idempotent
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestProvenanceLedgerLeastPrivilege::test_runtime_privilege_matrix_all_absent
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestProvenanceLedgerLeastPrivilege::test_runtime_role_level_access_denied
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestProvenanceLedgerLeastPrivilege::test_runtime_sequence_usage_denied
+FAILED tests/test_me_inverse_short_non_crypto_phase08_5_migration_reapply_acl_v1.py::TestRollback107FailClosed::test_invalid_provenance_fails_closed
+8 failed, 12 passed in 7.56s
