@@ -1,0 +1,443 @@
+# ===== DIFF vs ORIGINAL: 106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql =====
+git.exe : warning: in the working copy of 'D:\py_pro\trad_bot_issue373\reports\me_inverse_short_non_crypto_prospective_
+oos_v1\phase08_3_targeted_permission_remediation\evidence\originals\106_me_inverse_short_non_crypto_prospective_oos_v1_
+consumer_ledger.sql', LF will be replaced by CRLF the next time Git touches it
+At line:12 char:10
++   $out = & git diff --no-index --unified=3 $orig $p[1] 2>&1 | Out-Str ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'D:\py_pro\trad_bot_issue373\sql\migrations\106_me_inverse_short_non_crypto_prospective
+_oos_v1_consumer_ledger.sql', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql" "b/D:\\py_pro\\trad_bot_issue373\\sql\\migrations\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql"
+index dfb8451..f31ab57 100644
+--- "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql"
++++ "b/D:\\py_pro\\trad_bot_issue373\\sql\\migrations\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger.sql"
+@@ -58,6 +58,19 @@ GRANT SELECT, INSERT ON
+ research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log
+ TO trad_bot_isnco_oos;
+ 
++-- F-08-2-001 closure (Phase 08.3 REM-02): the consumer's idempotent upsert
++-- (source_store.py:635-647 ``INSERT ... ON CONFLICT (source_event_key) DO
++-- UPDATE SET redelivery_count = consumer_event_log.redelivery_count + 1,
++-- last_seen_at = NOW()``) needs column-level UPDATE on EXACTLY these two
++-- mutable columns.  Identity and immutable event attributes
++-- (id, source_event_key, source_identity, status, captured_at, signal_time,
++-- first_seen_at, payload) stay read-only for the runtime role; no DELETE,
++-- no TRUNCATE, no DDL.  Declared WITH the table so the apply order
++-- (104 -> 105 -> 106) never matters (F-07-GRANT closure).
++GRANT UPDATE (redelivery_count, last_seen_at) ON
++research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log
++TO trad_bot_isnco_oos;
++
+ GRANT USAGE ON SEQUENCE
+ research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log_id_seq
+ TO trad_bot_isnco_oos;
+
+# ===== DIFF vs ORIGINAL: 107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql =====
+git.exe : warning: in the working copy of 'D:\py_pro\trad_bot_issue373\reports\me_inverse_short_non_crypto_prospective_
+oos_v1\phase08_3_targeted_permission_remediation\evidence\originals\107_me_inverse_short_non_crypto_prospective_oos_v1_
+grafana_monitoring_grants.sql', LF will be replaced by CRLF the next time Git touches it
+At line:12 char:10
++   $out = & git diff --no-index --unified=3 $orig $p[1] 2>&1 | Out-Str ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'D:\py_pro\trad_bot_issue373\sql\migrations\107_me_inverse_short_non_crypto_prospective
+_oos_v1_grafana_monitoring_grants.sql', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql" "b/D:\\py_pro\\trad_bot_issue373\\sql\\migrations\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql"
+index 7200df4..f27a975 100644
+--- "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql"
++++ "b/D:\\py_pro\\trad_bot_issue373\\sql\\migrations\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants.sql"
+@@ -30,36 +30,138 @@
+ -- anywhere; research_me_upstream_coverage is NOT touched (06 §9 scope guard
+ -- is preserved — that schema stays zero-access for grafana_reader).
+ --
+--- Deployment order: monitoring.api_metric_sec is created by the monitoring
+--- tooling (Issue #343, monitoring/operations/trad_bot_monitor.py), which is
+--- deployed BEFORE this migration in Phase 09.  When the relation is absent
+--- the grant is skipped with a RAISE NOTICE (order-tolerant, idempotent) and
+--- must be re-applied after the monitoring infra exists.
++-- ---------------------------------------------------------------------------
++-- F-08-3-001 (MAJOR, Phase 08.3 REM-05) — production-safe provenance:
++-- on the production server these two privileges ALREADY EXISTED before
++-- NON_CRYPTO OOS (VPS READ ONLY Preflight 2026-12-29: grafana_reader had
++-- USAGE ON SCHEMA monitoring + SELECT ON monitoring.api_metric_sec, ACL
++-- {postgres=arwdDxtm/postgres, tradbot_monitor=arw/postgres,
++-- grafana_reader=r/postgres, tradbot_analyst=r/postgres}).  Monitoring
++-- permissions are SHARED INFRASTRUCTURE: an operational rollback of
++-- NON_CRYPTO OOS must NEVER revoke them.  Therefore this migration:
++--   * records the EFFECTIVE pre-state (has_schema/has_table_privilege —
++--     covers role-membership grants too) into the durable provenance table
++--     research_me_inverse_short_non_crypto_prospective_oos
++--     .monitoring_grant_provenance BEFORE granting;
++--   * records it ONLY ONCE — a re-apply never overwrites the initial state;
++--   * grants only what is actually missing (pre-existing privileges are
++--     left untouched — no churn in shared ACLs);
++--   * and its rollback (107_..._rollback.sql) revokes ONLY grants recorded
++--     as "added by 107" (preexisting = false).  On uncertain state
++--     (no provenance) the rollback PRESERVES shared privileges and demands
++--     an administrative decision.  Automatic REVOKE merely because the
++--     migration ran once is forbidden.
++-- ---------------------------------------------------------------------------
+ --
+--- Owner decision surface: this is the reserve variant of REM-02; if the
+--- owner declines it, REVOKE via
+--- sql/rollback/107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql
+--- and panels 1111–1115 remain non-executable under grafana_reader (165/170).
++-- Deployment order: 104 -> 105 -> 106 -> 107.  monitoring.api_metric_sec is
++-- created by the monitoring tooling (Issue #343), deployed BEFORE this
++-- migration in Phase 09.  When the relation is absent the grants are skipped
++-- with a RAISE NOTICE (order-tolerant, idempotent) and the deployment
++-- prerequisite stays OPEN — a skipped migration is NOT a Grafana acceptance.
+ -- ===========================================================================
+ 
++-- 1) Durable provenance ledger (F-08-3-001).  Lives in the candidate's own
++--    schema (migration 104 must run first).  Append-once: the initial state
++--    is never overwritten by re-applies.
+ DO $$
++BEGIN
++    IF to_regnamespace('research_me_inverse_short_non_crypto_prospective_oos') IS NULL THEN
++        RAISE EXCEPTION 'ME_ISNCO_MIGRATION_ORDER: migration 104 must run before 107 '
++                        '(provenance schema research_me_inverse_short_non_crypto_prospective_oos missing)';
++    END IF;
++
++    IF to_regclass('research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance') IS NULL THEN
++        EXECUTE $stmt$
++            CREATE TABLE research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance (
++                id           BIGSERIAL PRIMARY KEY,
++                recorded_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++                object_kind  TEXT NOT NULL CHECK (object_kind IN ('SCHEMA', 'TABLE')),
++                object_name  TEXT NOT NULL,
++                grantee      TEXT NOT NULL,
++                privilege    TEXT NOT NULL CHECK (privilege IN ('USAGE', 'SELECT')),
++                preexisting  BOOLEAN NOT NULL,
++                acl_before   TEXT,
++                CONSTRAINT me_isnco_107_provenance_identity
++                    UNIQUE (object_kind, object_name, grantee, privilege)
++            )
++        $stmt$;
++        EXECUTE $stmt$
++            COMMENT ON TABLE
++            research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++            IS 'F-08-3-001: pre-state of the shared monitoring ACL grants of migration 107. preexisting=true means the privilege (or an equivalent effective one via role membership) existed BEFORE migration 107 and is shared infrastructure — rollback must preserve it. Append-once: the initial state is never overwritten on re-apply.'
++        $stmt$;
++        RAISE NOTICE '107: provenance table created';
++    END IF;
++
++    -- F-07-GRANT closure: the audit surface is declared WITH the table so the
++    -- apply/re-apply order never changes the grant inventory (migration 105
++    -- grants ON ALL TABLES and would otherwise pick it up only on warm
++    -- re-applies).  grafana_reader gets read-only visibility on this audit
++    -- ledger like on every other local table; the runtime role gets NOTHING
++    -- here (least privilege — only the migration writes provenance rows).
++    EXECUTE 'GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance TO grafana_reader';
++END
++$$;
++
++-- 2) Minimal shared read-only grants with provenance recording.
++DO $$
++DECLARE
++    v_pre  BOOLEAN;
++    v_acl  TEXT;
+ BEGIN
+     IF to_regclass('monitoring.api_metric_sec') IS NULL THEN
+-        RAISE NOTICE '107: monitoring.api_metric_sec absent — grant skipped '
+-                     '(apply after the monitoring infra exists)';
++        RAISE NOTICE '107: monitoring.api_metric_sec absent — grants skipped '
++                     '(deployment prerequisite stays OPEN: apply after the monitoring infra exists)';
+         RETURN;
+     END IF;
+ 
+-    -- Schema USAGE: name resolution only, no data.
+-    EXECUTE 'GRANT USAGE ON SCHEMA monitoring TO grafana_reader';
+-    -- Exactly one table, read-only.
+-    EXECUTE 'GRANT SELECT ON monitoring.api_metric_sec TO grafana_reader';
++    -- (a) SCHEMA USAGE — name resolution only, no data.
++    SELECT has_schema_privilege('grafana_reader', 'monitoring', 'USAGE'),
++           (SELECT nspacl::text FROM pg_namespace WHERE nspname = 'monitoring')
++      INTO v_pre, v_acl;
++    INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++        (object_kind, object_name, grantee, privilege, preexisting, acl_before)
++    SELECT 'SCHEMA', 'monitoring', 'grafana_reader', 'USAGE', v_pre, v_acl
++    WHERE NOT EXISTS (
++        SELECT 1
++        FROM research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++        WHERE object_kind = 'SCHEMA' AND object_name = 'monitoring'
++          AND grantee = 'grafana_reader' AND privilege = 'USAGE'
++    );
++    IF v_pre THEN
++        RAISE NOTICE '107: USAGE on schema monitoring PRE-EXISTING (shared) — left untouched';
++    ELSE
++        EXECUTE 'GRANT USAGE ON SCHEMA monitoring TO grafana_reader';
++        RAISE NOTICE '107: USAGE on schema monitoring granted (was absent — recorded as added)';
++    END IF;
+ 
+-    RAISE NOTICE '107: grafana_reader = SELECT on monitoring.api_metric_sec only';
++    -- (b) Exactly one table, read-only.
++    SELECT has_table_privilege('grafana_reader', 'monitoring.api_metric_sec', 'SELECT'),
++           (SELECT relacl::text FROM pg_class
++             WHERE oid = 'monitoring.api_metric_sec'::regclass)
++      INTO v_pre, v_acl;
++    INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++        (object_kind, object_name, grantee, privilege, preexisting, acl_before)
++    SELECT 'TABLE', 'monitoring.api_metric_sec', 'grafana_reader', 'SELECT', v_pre, v_acl
++    WHERE NOT EXISTS (
++        SELECT 1
++        FROM research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++        WHERE object_kind = 'TABLE' AND object_name = 'monitoring.api_metric_sec'
++          AND grantee = 'grafana_reader' AND privilege = 'SELECT'
++    );
++    IF v_pre THEN
++        RAISE NOTICE '107: SELECT on monitoring.api_metric_sec PRE-EXISTING (shared) — left untouched';
++    ELSE
++        EXECUTE 'GRANT SELECT ON monitoring.api_metric_sec TO grafana_reader';
++        RAISE NOTICE '107: SELECT on monitoring.api_metric_sec granted (was absent — recorded as added)';
++    END IF;
+ END
+ $$;
+ 
+ -- Explicit non-goals (documented for least-privilege audits):
+---   REVOKE is not needed — no grant is ever made on
+---   monitoring.service_sample / journal_cursor / source_gap_audit, on any
+---   research_me_upstream_coverage object, or on any write privilege.
++--   * no grant is ever made on monitoring.service_sample / journal_cursor /
++--     source_gap_audit, on any research_me_upstream_coverage object, or on
++--     any write privilege;
++--   * tradbot_analyst / tradbot_monitor privileges are NEVER modified;
++--   * the table owner and the structure of monitoring.api_metric_sec are
++--     never touched.
+
+# ===== DIFF vs ORIGINAL: 107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql =====
+git.exe : warning: in the working copy of 'D:\py_pro\trad_bot_issue373\reports\me_inverse_short_non_crypto_prospective_
+oos_v1\phase08_3_targeted_permission_remediation\evidence\originals\107_me_inverse_short_non_crypto_prospective_oos_v1_
+grafana_monitoring_grants_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+At line:12 char:10
++   $out = & git diff --no-index --unified=3 $orig $p[1] 2>&1 | Out-Str ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'D:\py_pro\trad_bot_issue373\sql\rollback\107_me_inverse_short_non_crypto_prospective_o
+os_v1_grafana_monitoring_grants_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql" "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql"
+index c35c40f..fd50e37 100644
+--- "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql"
++++ "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql"
+@@ -1,32 +1,98 @@
+ -- ===========================================================================
+ -- 107_me_inverse_short_non_crypto_prospective_oos_v1_grafana_monitoring_grants_rollback.sql
+ --
+--- Rollback for migration 107 (Phase 08.1 F-08-1-001 reserve variant).
+--- Reverses EXACTLY what 107 granted and nothing else:
+---   * REVOKE SELECT ON monitoring.api_metric_sec FROM grafana_reader;
+---   * REVOKE USAGE ON SCHEMA monitoring FROM grafana_reader.
+--- Roles are never dropped (same policy as the 104/105 rollback).  The
+--- rollback is idempotent and order-tolerant: absent relations or absent
+--- grants are skipped with a NOTICE.
+--- Effect after rollback: panels 1111–1115 return SQLSTATE 42501 under
+--- grafana_reader again (visible permission error, never masked).
++-- OPERATIONAL-AND-CLEAN-STAND rollback for migration 107
++-- (F-08-1-001 reserve variant, Phase 08.1).
++--
++-- F-08-3-001 (MAJOR, Phase 08.3 REM-05) — production-safe contract:
++-- monitoring permissions are SHARED INFRASTRUCTURE.  On the production
++-- server (VPS READ ONLY Preflight 2026-12-29) grafana_reader ALREADY had
++-- USAGE ON SCHEMA monitoring + SELECT ON monitoring.api_metric_sec BEFORE
++-- NON_CRYPTO OOS ever ran; tradbot_analyst / tradbot_monitor / other
++-- dashboards depend on the same ACL surface.  An unconditional REVOKE would
++-- destroy pre-existing production grants and break the shared monitoring
++-- system — therefore this rollback is PROVENANCE-DRIVEN:
++--
++--   * it revokes ONLY privileges that migration 107 itself ADDED — those
++--     recorded with preexisting = false in
++--     research_me_inverse_short_non_crypto_prospective_oos
++--     .monitoring_grant_provenance (F-08-3-001, append-once);
++--   * privileges recorded preexisting = true are PRESERVED with a NOTICE
++--     (shared infrastructure — «обычный operational rollback NON_CRYPTO OOS
++--     не должен отзывать эти shared privileges»);
++--   * when NO provenance exists (uncertain state — e.g. the table was lost
++--     or 107 ran in a pre-provenance version) the rollback PRESERVES all
++--     monitoring privileges and raises a NOTICE demanding an explicit
++--     administrative decision.  Automatic REVOKE merely because the
++--     migration ran once is forbidden;
++--   * privileges granted later by OTHER deployment operations are not
++--     attributed to 107 and are never revoked (only recorded 107-additions
++--     are acted on, and each provenance row is acted on exactly once);
++--   * tradbot_analyst / tradbot_monitor / role memberships / table owners /
++--     the structure of monitoring.api_metric_sec are never touched.
++--
++-- Idempotent: a second run finds no actionable rows and is a pure no-op.
++-- Roles are never dropped (same policy as the 104/105 rollback).  Absent
++-- relations are skipped with a NOTICE.
++--
++-- Effect when 107 HAD added the grants on a clean stand: panels 1111–1115
++-- return SQLSTATE 42501 under grafana_reader again (visible permission
++-- error, never masked).  When the grants were pre-existing (production):
++-- NOTHING changes and the shared dashboards keep working.
+ -- ===========================================================================
+ 
+ DO $$
++DECLARE
++    r          RECORD;
++    v_revoked  INT := 0;
++    v_kept     INT := 0;
+ BEGIN
+-    IF to_regclass('monitoring.api_metric_sec') IS NOT NULL THEN
+-        EXECUTE 'REVOKE SELECT ON monitoring.api_metric_sec FROM grafana_reader';
+-        RAISE NOTICE '107-rollback: SELECT on monitoring.api_metric_sec revoked';
+-    ELSE
+-        RAISE NOTICE '107-rollback: monitoring.api_metric_sec absent — skipped';
++    IF to_regclass('research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance') IS NULL THEN
++        RAISE NOTICE '107-rollback: NO provenance found — shared monitoring privileges '
++                     'PRESERVED (uncertain state; an administrative decision is required '
++                     'to revoke anything manually)';
++        RETURN;
+     END IF;
+ 
+-    IF EXISTS (SELECT 1 FROM information_schema.schemata
+-                WHERE schema_name = 'monitoring') THEN
+-        EXECUTE 'REVOKE USAGE ON SCHEMA monitoring FROM grafana_reader';
+-        RAISE NOTICE '107-rollback: USAGE on schema monitoring revoked';
+-    ELSE
+-        RAISE NOTICE '107-rollback: schema monitoring absent — skipped';
+-    END IF;
++    FOR r IN
++        SELECT id, object_kind, object_name, grantee, privilege, preexisting
++        FROM research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++        WHERE privilege IN ('USAGE', 'SELECT')
++        ORDER BY id
++    LOOP
++        IF r.preexisting THEN
++            RAISE NOTICE '107-rollback: % on % for % — PRE-EXISTING shared privilege, PRESERVED',
++                         r.privilege, r.object_name, r.grantee;
++            v_kept := v_kept + 1;
++        ELSE
++            IF r.object_kind = 'SCHEMA' THEN
++                IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = r.object_name) THEN
++                    EXECUTE format('REVOKE %s ON SCHEMA %I FROM %I',
++                                   r.privilege, r.object_name, r.grantee);
++                    RAISE NOTICE '107-rollback: % on schema % revoked (added by migration 107)',
++                                 r.privilege, r.object_name;
++                ELSE
++                    RAISE NOTICE '107-rollback: schema % absent — nothing to revoke', r.object_name;
++                END IF;
++            ELSE
++                IF to_regclass(r.object_name) IS NOT NULL THEN
++                    EXECUTE format('REVOKE %s ON %s FROM %I',
++                                   r.privilege, r.object_name, r.grantee);
++                    RAISE NOTICE '107-rollback: % on % revoked (added by migration 107)',
++                                 r.privilege, r.object_name;
++                ELSE
++                    RAISE NOTICE '107-rollback: relation % absent — nothing to revoke', r.object_name;
++                END IF;
++            END IF;
++            -- Acted exactly once: drop the actionable row.  Rows with
++            -- preexisting = true are kept permanently as audit evidence.
++            DELETE FROM research_me_inverse_short_non_crypto_prospective_oos.monitoring_grant_provenance
++            WHERE id = r.id;
++            v_revoked := v_revoked + 1;
++        END IF;
++    END LOOP;
++
++    RAISE NOTICE '107-rollback done: revoked=% (added by 107), preserved=% (shared)',
++                 v_revoked, v_kept;
+ END
+ $$;
+
+# ===== DIFF vs ORIGINAL: 106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql =====
+git.exe : warning: in the working copy of 'D:\py_pro\trad_bot_issue373\reports\me_inverse_short_non_crypto_prospective_
+oos_v1\phase08_3_targeted_permission_remediation\evidence\originals\106_me_inverse_short_non_crypto_prospective_oos_v1_
+consumer_ledger_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+At line:12 char:10
++   $out = & git diff --no-index --unified=3 $orig $p[1] 2>&1 | Out-Str ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'D:\py_pro\trad_bot_issue373\sql\rollback\106_me_inverse_short_non_crypto_prospective_o
+os_v1_consumer_ledger_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql" "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql"
+index 3e3078d..6b6516a 100644
+--- "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql"
++++ "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\106_me_inverse_short_non_crypto_prospective_oos_v1_consumer_ledger_rollback.sql"
+@@ -1,6 +1,24 @@
+ -- Rollback for migration 106 (consumer consumption ledger).
+ -- Issue #373 — ME_INVERSE_SHORT_NON_CRYPTO_PROSPECTIVE_OOS_V1.
+ -- Contour-isolated: touches only its own schema table.
++--
++-- >>> DESTRUCTIVE TEST ROLLBACK (Phase 08.3 REM-06 guard) <<<
++-- This script irreversibly DROPS the consumer consumption ledger (duplicate
++-- protection + redelivery history).  CLEAN ISOLATED TEST STANDS ONLY.
++-- For production-like environments use the OPERATIONAL rollback:
++--     sql/rollback/operational_me_inverse_short_non_crypto_prospective_oos_v1_rollback.sql
++DO $$
++BEGIN
++    IF COALESCE(current_setting('me_isnco.rollback_mode', true), '') <> 'destructive' THEN
++        RAISE EXCEPTION 'ME_ISNCO_DESTRUCTIVE_ROLLBACK_NOT_AUTHORIZED: '
++                        'this script irreversibly DROPS the consumer ledger (isolated test '
++                        'stands only). Use sql/rollback/operational_me_inverse_short_non_crypto_'
++                        'prospective_oos_v1_rollback.sql for operational rollback, or opt in '
++                        'with SET me_isnco.rollback_mode = ''destructive''';
++    END IF;
++    RAISE NOTICE 'ME_ISNCO_DESTRUCTIVE_ROLLBACK: explicit destructive mode confirmed';
++END
++$$;
+ 
+ DROP TABLE IF EXISTS
+ research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log;
+
+# ===== DIFF vs ORIGINAL: 104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql =====
+git.exe : warning: in the working copy of 'D:\py_pro\trad_bot_issue373\reports\me_inverse_short_non_crypto_prospective_
+oos_v1\phase08_3_targeted_permission_remediation\evidence\originals\104_105_me_inverse_short_non_crypto_prospective_oos
+_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+At line:12 char:10
++   $out = & git diff --no-index --unified=3 $orig $p[1] 2>&1 | Out-Str ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: in the... Git touches it:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: in the working copy of 'D:\py_pro\trad_bot_issue373\sql\rollback\104_105_me_inverse_short_non_crypto_prospecti
+ve_oos_rollback.sql', LF will be replaced by CRLF the next time Git touches it
+diff --git "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql" "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql"
+index b587266..a8103d3 100644
+--- "a/D:\\py_pro\\trad_bot_issue373\\reports\\me_inverse_short_non_crypto_prospective_oos_v1\\phase08_3_targeted_permission_remediation\\evidence\\originals\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql"
++++ "b/D:\\py_pro\\trad_bot_issue373\\sql\\rollback\\104_105_me_inverse_short_non_crypto_prospective_oos_rollback.sql"
+@@ -47,6 +47,27 @@
+ 
+ BEGIN;
+ 
++-- >>> DESTRUCTIVE TEST ROLLBACK (Phase 08.3 REM-06 guard) <<<
++-- This script irreversibly DROPS the research schema and its accumulated
++-- data (positions, ledgers, balances, funding, cursors, experiment
++-- identity).  It is for CLEAN ISOLATED TEST STANDS ONLY.  For production-like
++-- environments use the OPERATIONAL rollback, which preserves everything:
++--     sql/rollback/operational_me_inverse_short_non_crypto_prospective_oos_v1_rollback.sql
++-- Accidental use is refused unless the operator explicitly opts in with
++--     SET me_isnco.rollback_mode = 'destructive';
++DO $$
++BEGIN
++    IF COALESCE(current_setting('me_isnco.rollback_mode', true), '') <> 'destructive' THEN
++        RAISE EXCEPTION 'ME_ISNCO_DESTRUCTIVE_ROLLBACK_NOT_AUTHORIZED: '
++                        'this script irreversibly DROPS research data (isolated test '
++                        'stands only). Use sql/rollback/operational_me_inverse_short_non_crypto_'
++                        'prospective_oos_v1_rollback.sql for operational rollback, or opt in '
++                        'with SET me_isnco.rollback_mode = ''destructive''';
++    END IF;
++    RAISE NOTICE 'ME_ISNCO_DESTRUCTIVE_ROLLBACK: explicit destructive mode confirmed';
++END
++$$;
++
+ -- 1. Revoke every grant of migration 105 WHILE THE RELATIONS STILL EXIST.
+ --    REVOKE of a privilege that was never granted is a no-op, so this is
+ --    safe in any grant state.
+
+# ===== NEW FILES (Phase 08.3) =====
+sql\rollback\operational_me_inverse_short_non_crypto_prospective_oos_v1_rollback.sql
+tests\test_me_inverse_short_non_crypto_phase08_3_runtime_role_v1.py
+tests\test_me_inverse_short_non_crypto_phase08_3_acl_verification_v1.py
+tests\test_me_inverse_short_non_crypto_phase08_3_rollback_safety_v1.py
+# ===== MODIFIED TEST (registered scope difference) =====
+tests\test_me_inverse_short_non_crypto_phase08_1_grafana_reader_acceptance_v1.py  (LOCAL_TABLES + monitoring_grant_provenance)

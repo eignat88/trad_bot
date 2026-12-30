@@ -1,0 +1,205 @@
+[
+ {
+  "id": 10,
+  "title": "Experiment Activation Status",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 11,
+  "title": "Experiment ID / Protocol Version",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 19,
+  "title": "Source Coverage / Overall Health",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 200,
+  "title": "Initial Balance",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 201,
+  "title": "Current Balance",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 300,
+  "title": "Equity Curve A/B/C/D",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 301,
+  "title": "Balance Curve A/B/C/D",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 400,
+  "title": "Open Positions Table",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 402,
+  "title": "Valuation Price Age Distribution",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 500,
+  "title": "Closed Trades Table",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 501,
+  "title": "Exit Reason Counts",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 600,
+  "title": "Performance by Asset Class",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 601,
+  "title": "PnL Contribution by Class",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 700,
+  "title": "Source-to-Admission Funnel",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 701,
+  "title": "Funnel by Variant A/B/C/D",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 800,
+  "title": "Total Entry Fees",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 801,
+  "title": "Total Exit Fees",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 812,
+  "title": "Missing Settlement Valuation Price",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 900,
+  "title": "Open Positions by Variant",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 901,
+  "title": "Capacity Utilization",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1000,
+  "title": "Temporary Exit Gaps (Current Class)",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1001,
+  "title": "Unresolved Exit Gaps (Current Class)",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1100,
+  "title": "Service Status",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1101,
+  "title": "Uptime",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1121,
+  "title": "Database Growth / Write Volume",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 1200,
+  "title": "Experiment Duration",
+  "status": "OK",
+  "rows": 0,
+  "error": null
+ },
+ {
+  "id": 1201,
+  "title": "Total Eligible Source Signals",
+  "status": "OK",
+  "rows": 1,
+  "error": null
+ },
+ {
+  "id": 1300,
+  "title": "Canonical Source State",
+  "status": "FAIL",
+  "rows": null,
+  "error": "{'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '401', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}"
+ },
+ {
+  "id": 1301,
+  "title": "Source Heartbeat Age",
+  "status": "FAIL",
+  "rows": null,
+  "error": "{'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_upstream_coverage', 'P': '391', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'}"
+ }
+]

@@ -1,0 +1,89 @@
+{
+  "E01_sl_first_wins_over_tp": {
+    "pass": true,
+    "detail": {
+      "reason": "STOP_LOSS",
+      "sl_touched": true,
+      "tp_touched": true
+    }
+  },
+  "E02_stop_loss_gap_ref_max_open_stop": {
+    "pass": true,
+    "detail": {
+      "reason": "STOP_LOSS_GAP",
+      "ref": 110.0,
+      "ref_is_max_open_stop": true
+    }
+  },
+  "E03_stop_loss_normal_ref_stop": {
+    "pass": true,
+    "detail": {
+      "reason": "STOP_LOSS",
+      "ref": 105.0
+    }
+  },
+  "E04_tp_exact_ref_no_gap_improvement": {
+    "pass": true,
+    "detail": {
+      "reason": "TAKE_PROFIT",
+      "ref": 95.0,
+      "target": 95.0
+    }
+  },
+  "E05_timeout_vs_timeout_delayed": {
+    "pass": true,
+    "detail": {
+      "exact_close": "TIMEOUT",
+      "late_close": "TIMEOUT_DELAYED",
+      "late_tag": true,
+      "close_eq_deadline": true
+    }
+  },
+  "E06_zero_volume_touch_no_fill": {
+    "pass": true,
+    "detail": {
+      "fill": null,
+      "zero_volume": true,
+      "sl_touched": true
+    }
+  },
+  "E07_same_bar_exit_forbidden": {
+    "pass": true,
+    "detail": {
+      "raises": true
+    }
+  },
+  "E08_gap_1799_1800_1801_strict_promotion": {
+    "pass": true,
+    "detail": {
+      "1799": "TEMPORARY",
+      "1800": "TEMPORARY",
+      "1801": "UNRESOLVED"
+    }
+  },
+  "E09_gap_vs_position_counting_372": {
+    "pass": true,
+    "detail": {
+      "bars_evaluated": 2,
+      "gaps": 1,
+      "exit_fills": 0,
+      "counters": {
+        "current_temporary": 1,
+        "current_unresolved": 0,
+        "historical_episodes": 0,
+        "cumulative_observations": 2,
+        "historical_recovered": 0,
+        "historical_verified_non_trading": 0
+      }
+    }
+  },
+  "E10_durable_cursor_restart_immutability": {
+    "pass": true,
+    "detail": {
+      "resumed_next_open": 1800000180000,
+      "cursor_ok": true,
+      "fill_immutable": true,
+      "corrections": 1
+    }
+  }
+}

@@ -1,0 +1,230 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________ test_concurrent_funding_settlement_single_posting ______________
+
+self = <pg8000.legacy.Cursor object at 0x0000014884306490>
+operation = "\n        INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.source_event (source_event_key, source_ide...s,%s,%s,'SETUP_READY','MOMENTUM_EXHAUSTION_REVERSE_LONG_V2',\n            'LONG','SHORT','{}'::jsonb,0,false,%s)\n    "
+args = ('src_p07cf_590e49b70c', 'src_p07cf_590e49b70c', 'ev_src_p07cf_590e49b70c', datetime.datetime(2026, 12, 29, 16, 57, 16... tzinfo=datetime.timezone.utc), datetime.datetime(2026, 12, 29, 16, 57, 16, 973095, tzinfo=datetime.timezone.utc), ...)
+stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+>               self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+
+.test_deps\pg8000\legacy.py:256: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.test_deps\pg8000\core.py:704: in execute_unnamed
+    self.handle_messages(context)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Connection object at 0x00000148843BC590>
+context = <pg8000.core.Context object at 0x00000148843065D0>
+
+    def handle_messages(self, context):
+        code = None
+    
+        while code != READY_FOR_QUERY:
+            code, data_len = ci_unpack(_read(self._sock, 5))
+    
+            self.message_types[code](_read(self._sock, data_len - 4), context)
+    
+        if context.error is not None:
+>           raise context.error
+E           pg8000.exceptions.DatabaseError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42P01', 'M': 'отношение "research_me_inverse_short_non_crypto_prospective_oos.source_event" не существует', 'P': '22', 'F': 'parse_relation.c', 'L': '1431', 'R': 'parserOpenTable'}
+
+.test_deps\pg8000\core.py:844: DatabaseError
+
+During handling of the above exception, another exception occurred:
+
+pg8000 = <module 'pg8000' from 'D:\\py_pro\\trad_bot_issue373\\.test_deps\\pg8000\\__init__.py'>
+
+    def test_concurrent_funding_settlement_single_posting(pg8000):
+        from app.research.me_inverse_short_non_crypto_prospective_oos_v1 import store as st
+    
+        pk = f"p07cf_{uuid.uuid4().hex[:10]}"
+        ob = _obligation(pk, 7_200_000)
+        from app.research.me_inverse_short_non_crypto_prospective_oos_v1.store import parse_dsn
+    
+        seed = pg8000.connect(**parse_dsn(TEST_PG_DSN))
+        try:
+>           _insert_position(seed.cursor(), pk)  # funding_obligation.position_key FK
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py:433: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py:177: in _insert_position
+    _insert_source_event(cur, src_key)  # position_ledger.source_event_key FK
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py:161: in _insert_source_event
+    _exec(cur, f"""
+tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py:152: in _exec
+    cur.execute(sql, args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pg8000.legacy.Cursor object at 0x0000014884306490>
+operation = "\n        INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.source_event (source_event_key, source_ide...s,%s,%s,'SETUP_READY','MOMENTUM_EXHAUSTION_REVERSE_LONG_V2',\n            'LONG','SHORT','{}'::jsonb,0,false,%s)\n    "
+args = ('src_p07cf_590e49b70c', 'src_p07cf_590e49b70c', 'ev_src_p07cf_590e49b70c', datetime.datetime(2026, 12, 29, 16, 57, 16... tzinfo=datetime.timezone.utc), datetime.datetime(2026, 12, 29, 16, 57, 16, 973095, tzinfo=datetime.timezone.utc), ...)
+stream = None
+
+    def execute(self, operation, args=(), stream=None):
+        """Executes a database operation.  Parameters may be provided as a
+        sequence, or as a mapping, depending upon the value of
+        :data:`pg8000.paramstyle`.
+    
+        This method is part of the `DBAPI 2.0 specification
+        <http://www.python.org/dev/peps/pep-0249/>`_.
+    
+        :param operation:
+            The SQL statement to execute.
+    
+        :param args:
+            If :data:`paramstyle` is ``qmark``, ``numeric``, or ``format``,
+            this argument should be an array of parameters to bind into the
+            statement.  If :data:`paramstyle` is ``named``, the argument should
+            be a dict mapping of parameters.  If the :data:`paramstyle` is
+            ``pyformat``, the argument value may be either an array or a
+            mapping.
+    
+        :param stream: This is a pg8000 extension for use with the PostgreSQL
+            `COPY
+            <http://www.postgresql.org/docs/current/static/sql-copy.html>`_
+            command. For a COPY FROM the parameter must be a readable file-like
+            object, and for COPY TO it must be writable.
+    
+            .. versionadded:: 1.9.11
+        """
+        try:
+            if not self._c._in_transaction and not self._c.autocommit:
+                self._c.execute_simple("begin transaction")
+    
+            if len(args) == 0 and stream is None:
+                self._context = self._c.execute_simple(operation)
+            else:
+                statement, vals = convert_paramstyle(self.paramstyle, operation, args)
+                self._context = self._c.execute_unnamed(
+                    statement, vals=vals, oids=self._input_oids, stream=stream
+                )
+    
+            rows = [] if self._context.rows is None else self._context.rows
+            self._row_iter = iter(rows)
+    
+            self._input_oids = ()
+        except AttributeError as e:
+            if self._c is None:
+                raise InterfaceError("Cursor closed")
+            elif self._c._sock is None:
+                raise InterfaceError("connection is closed")
+            else:
+                raise e
+        except DatabaseError as e:
+            msg = e.args[0]
+            if isinstance(msg, dict):
+                response_code = msg["C"]
+    
+                if response_code == "28000":
+                    cls = InterfaceError
+                elif response_code == "23505":
+                    cls = IntegrityError
+                else:
+                    cls = ProgrammingError
+    
+>               raise cls(msg)
+E               pg8000.dbapi.ProgrammingError: {'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42P01', 'M': 'отношение "research_me_inverse_short_non_crypto_prospective_oos.source_event" не существует', 'P': '22', 'F': 'parse_relation.c', 'L': '1431', 'R': 'parserOpenTable'}
+
+.test_deps\pg8000\legacy.py:283: ProgrammingError
+=========================== short test summary info ===========================
+FAILED tests/test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py::test_concurrent_funding_settlement_single_posting
+1 failed in 0.70s
+.F                                                                       [100%]
+================================== FAILURES ===================================
+______________ test_concurrent_funding_settlement_single_posting ______________
+
+pg8000 = <module 'pg8000' from 'D:\\py_pro\\trad_bot_issue373\\.test_deps\\pg8000\\__init__.py'>
+
+    def test_concurrent_funding_settlement_single_posting(pg8000):
+        from app.research.me_inverse_short_non_crypto_prospective_oos_v1 import store as st
+    
+        pk = f"p07cf_{uuid.uuid4().hex[:10]}"
+        ob = _obligation(pk, 7_200_000)
+        from app.research.me_inverse_short_non_crypto_prospective_oos_v1.store import parse_dsn
+    
+        seed = pg8000.connect(**parse_dsn(TEST_PG_DSN))
+        try:
+            _insert_position(seed.cursor(), pk)  # funding_obligation.position_key FK
+            seed.commit()
+        finally:
+            seed.close()
+        rs0 = st.connect_pg_store(TEST_PG_DSN)
+        try:
+            rs0.save_obligation(ob)
+            rs0.upsert_balance("C", 10_000.0)
+        finally:
+            rs0.close()
+    
+        barrier = threading.Barrier(2)
+        outcomes = []
+        lock = threading.Lock()
+    
+        def worker():
+            rs = st.connect_pg_store(TEST_PG_DSN)
+            try:
+                barrier.wait()
+                try:
+                    out = rs.post_funding_settlement(ob)
+                except Exception as exc:  # a documented conflict error is acceptable
+                    out = f"ERROR:{type(exc).__name__}"
+                with lock:
+                    outcomes.append(out)
+            finally:
+                rs.close()
+    
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        posted = [o for o in outcomes if o == "POSTED"]
+>       assert len(posted) == 1, outcomes
+E       AssertionError: ['ERROR:StoreIntegrityError', 'ERROR:StoreIntegrityError']
+E       assert 0 == 1
+E        +  where 0 = len([])
+
+tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py:467: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py::test_concurrent_funding_settlement_single_posting
+1 failed, 1 passed, 8 deselected in 0.98s

@@ -1,0 +1,386 @@
+{
+  "run_phase_query_count": 16,
+  "run_phase_forbidden_reference_reads": [],
+  "run_phase_reads_reference_results": false,
+  "run_phase_reference_schema_reads": [
+    "funding.r16_history_merged_v2",
+    "market_data.bybit_candles_1m",
+    "metadata.me_v3_oos2_snapshots_v1",
+    "read_parquet('D:/py_pro/trad_bot_research/data/candles/bybit_linear_1m_v3_non_crypto_portfolio/parquet/**/*.parquet')",
+    "read_parquet('D:/py_pro/trad_bot_research/data/candles/bybit_linear_1m_v3_oos2/parquet/**/*.parquet')",
+    "reference.bybit_instruments",
+    "replay.r16_signal_universe_v1"
+  ],
+  "input_report": {
+    "duckdb_path": "D:\\py_pro\\trad_bot_research\\data\\research.duckdb",
+    "right_censored_capable_signals": 35,
+    "signals": 325,
+    "symbols": 25,
+    "cutoff_ms": 1798206060000,
+    "bars_duckdb_table": 181960,
+    "bars_parquet": 319960,
+    "bars_raw_rows": 501920,
+    "bars_deduplicated_identical": 0,
+    "bars_conflicting_keys": 0,
+    "bars_total_deduped": 501920,
+    "bars_reference_expected": 501920,
+    "bars_match_reference": true,
+    "required_window_events_with_gaps": 0,
+    "required_window_missing_bars": 0,
+    "funding_rows": 1689,
+    "funding_window_gaps": 0,
+    "instrument_rows_total": 57,
+    "instrument_rows_matching_universe": 17
+  },
+  "bit_exact_all_metrics_all_variants": true,
+  "per_variant_metrics": {
+    "A": {
+      "entered": {
+        "replay": 72,
+        "reference": 72,
+        "bit_exact": true
+      },
+      "closed": {
+        "replay": 65,
+        "reference": 65,
+        "bit_exact": true
+      },
+      "open_positions": {
+        "replay": 7,
+        "reference": 7,
+        "bit_exact": true
+      },
+      "closed_net_pnl": {
+        "replay": "0x1.f4940e17beffap+6",
+        "reference": "0x1.f4940e17beffap+6",
+        "bit_exact": true
+      },
+      "avg_r": {
+        "replay": "0x1.5de6274446f01p-5",
+        "reference": "0x1.5de6274446f01p-5",
+        "bit_exact": true
+      },
+      "win_rate": {
+        "replay": "0x1.e000000000000p+5",
+        "reference": "0x1.e000000000000p+5",
+        "bit_exact": true
+      },
+      "profit_factor": {
+        "replay": "0x1.1de9077fda318p+0",
+        "reference": "0x1.1de9077fda318p+0",
+        "bit_exact": true
+      },
+      "balance": {
+        "replay": "0x1.3c2eeda71ac82p+13",
+        "reference": "0x1.3c2eeda71ac82p+13",
+        "bit_exact": true
+      },
+      "equity": {
+        "replay": "0x1.3c3e7d00acdeap+13",
+        "reference": "0x1.3c3e7d00acdeap+13",
+        "bit_exact": true
+      },
+      "funding_signed": {
+        "replay": "-0x1.0fd83ea819bd0p+4",
+        "reference": "-0x1.0fd83ea819bd0p+4",
+        "bit_exact": true
+      },
+      "max_equity_dd_pct": {
+        "replay": "0x1.a23da3692f601p+2",
+        "reference": "0x1.a23da3692f601p+2",
+        "bit_exact": true
+      },
+      "max_balance_dd_pct": {
+        "replay": "0x1.3a1dc6b2afee8p+2",
+        "reference": "0x1.3a1dc6b2afee8p+2",
+        "bit_exact": true
+      },
+      "max_open": {
+        "replay": 12,
+        "reference": 12,
+        "bit_exact": true
+      },
+      "max_gross_exposure_pct": {
+        "replay": "0x1.f0a89ddcb8bd0p+5",
+        "reference": "0x1.f0a89ddcb8bd0p+5",
+        "bit_exact": true
+      },
+      "expired": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "pending_at_cutoff": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "delayed_timeouts": {
+        "replay": 1,
+        "reference": 1,
+        "bit_exact": true
+      }
+    },
+    "B": {
+      "entered": {
+        "replay": 87,
+        "reference": 87,
+        "bit_exact": true
+      },
+      "closed": {
+        "replay": 83,
+        "reference": 83,
+        "bit_exact": true
+      },
+      "open_positions": {
+        "replay": 4,
+        "reference": 4,
+        "bit_exact": true
+      },
+      "closed_net_pnl": {
+        "replay": "0x1.2c4dcdfffddf1p+8",
+        "reference": "0x1.2c4dcdfffddf1p+8",
+        "bit_exact": true
+      },
+      "avg_r": {
+        "replay": "0x1.f1aeb5831f61dp-3",
+        "reference": "0x1.f1aeb5831f61dp-3",
+        "bit_exact": true
+      },
+      "win_rate": {
+        "replay": "0x1.3e12818acb90fp+5",
+        "reference": "0x1.3e12818acb90fp+5",
+        "bit_exact": true
+      },
+      "profit_factor": {
+        "replay": "0x1.630a8613c0837p+0",
+        "reference": "0x1.630a8613c0837p+0",
+        "bit_exact": true
+      },
+      "balance": {
+        "replay": "0x1.41db62665e67ap+13",
+        "reference": "0x1.41db62665e67ap+13",
+        "bit_exact": true
+      },
+      "equity": {
+        "replay": "0x1.4246c10163f5ep+13",
+        "reference": "0x1.4246c10163f5ep+13",
+        "bit_exact": true
+      },
+      "funding_signed": {
+        "replay": "-0x1.85e11ab167950p+3",
+        "reference": "-0x1.85e11ab167950p+3",
+        "bit_exact": true
+      },
+      "max_equity_dd_pct": {
+        "replay": "0x1.c474f629849fcp+1",
+        "reference": "0x1.c474f629849fcp+1",
+        "bit_exact": true
+      },
+      "max_balance_dd_pct": {
+        "replay": "0x1.0443f5af23f7bp+1",
+        "reference": "0x1.0443f5af23f7bp+1",
+        "bit_exact": true
+      },
+      "max_open": {
+        "replay": 9,
+        "reference": 9,
+        "bit_exact": true
+      },
+      "max_gross_exposure_pct": {
+        "replay": "0x1.6cc6c01124563p+5",
+        "reference": "0x1.6cc6c01124563p+5",
+        "bit_exact": true
+      },
+      "expired": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "pending_at_cutoff": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "delayed_timeouts": {
+        "replay": 1,
+        "reference": 1,
+        "bit_exact": true
+      }
+    },
+    "C": {
+      "entered": {
+        "replay": 84,
+        "reference": 84,
+        "bit_exact": true
+      },
+      "closed": {
+        "replay": 82,
+        "reference": 82,
+        "bit_exact": true
+      },
+      "open_positions": {
+        "replay": 2,
+        "reference": 2,
+        "bit_exact": true
+      },
+      "closed_net_pnl": {
+        "replay": "0x1.50b0dc913de91p+8",
+        "reference": "0x1.50b0dc913de91p+8",
+        "bit_exact": true
+      },
+      "avg_r": {
+        "replay": "0x1.50b96afe5837ap-4",
+        "reference": "0x1.50b96afe5837ap-4",
+        "bit_exact": true
+      },
+      "win_rate": {
+        "replay": "0x1.a3831f3831f38p+5",
+        "reference": "0x1.a3831f3831f38p+5",
+        "bit_exact": true
+      },
+      "profit_factor": {
+        "replay": "0x1.8247ec7b4dc51p+0",
+        "reference": "0x1.8247ec7b4dc51p+0",
+        "bit_exact": true
+      },
+      "balance": {
+        "replay": "0x1.42e2ce4a84c5ep+13",
+        "reference": "0x1.42e2ce4a84c5ep+13",
+        "bit_exact": true
+      },
+      "equity": {
+        "replay": "0x1.42ecde4ef366ep+13",
+        "reference": "0x1.42ecde4ef366ep+13",
+        "bit_exact": true
+      },
+      "funding_signed": {
+        "replay": "-0x1.e0cf1c7ee6b5ap+2",
+        "reference": "-0x1.e0cf1c7ee6b5ap+2",
+        "bit_exact": true
+      },
+      "max_equity_dd_pct": {
+        "replay": "0x1.9d7bd92b44d90p+1",
+        "reference": "0x1.9d7bd92b44d90p+1",
+        "bit_exact": true
+      },
+      "max_balance_dd_pct": {
+        "replay": "0x1.06370a7de7542p+1",
+        "reference": "0x1.06370a7de7542p+1",
+        "bit_exact": true
+      },
+      "max_open": {
+        "replay": 8,
+        "reference": 8,
+        "bit_exact": true
+      },
+      "max_gross_exposure_pct": {
+        "replay": "0x1.550743a6d42b4p+5",
+        "reference": "0x1.550743a6d42b4p+5",
+        "bit_exact": true
+      },
+      "expired": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "pending_at_cutoff": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "delayed_timeouts": {
+        "replay": 2,
+        "reference": 2,
+        "bit_exact": true
+      }
+    },
+    "D": {
+      "entered": {
+        "replay": 94,
+        "reference": 94,
+        "bit_exact": true
+      },
+      "closed": {
+        "replay": 93,
+        "reference": 93,
+        "bit_exact": true
+      },
+      "open_positions": {
+        "replay": 1,
+        "reference": 1,
+        "bit_exact": true
+      },
+      "closed_net_pnl": {
+        "replay": "0x1.20a22da835439p+8",
+        "reference": "0x1.20a22da835439p+8",
+        "bit_exact": true
+      },
+      "avg_r": {
+        "replay": "0x1.a902c8dc49cd7p-3",
+        "reference": "0x1.a902c8dc49cd7p-3",
+        "bit_exact": true
+      },
+      "win_rate": {
+        "replay": "0x1.4f7bdef7bdef8p+5",
+        "reference": "0x1.4f7bdef7bdef8p+5",
+        "bit_exact": true
+      },
+      "profit_factor": {
+        "replay": "0x1.775dba92527bap+0",
+        "reference": "0x1.775dba92527bap+0",
+        "bit_exact": true
+      },
+      "balance": {
+        "replay": "0x1.4184a3736e318p+13",
+        "reference": "0x1.4184a3736e318p+13",
+        "bit_exact": true
+      },
+      "equity": {
+        "replay": "0x1.417e37e41e98ep+13",
+        "reference": "0x1.417e37e41e98ep+13",
+        "bit_exact": true
+      },
+      "funding_signed": {
+        "replay": "-0x1.45e6b1ff8e13ap+1",
+        "reference": "-0x1.45e6b1ff8e13ap+1",
+        "bit_exact": true
+      },
+      "max_equity_dd_pct": {
+        "replay": "0x1.3e65220d7c60dp+1",
+        "reference": "0x1.3e65220d7c60dp+1",
+        "bit_exact": true
+      },
+      "max_balance_dd_pct": {
+        "replay": "0x1.8d61990ddf36dp+0",
+        "reference": "0x1.8d61990ddf36dp+0",
+        "bit_exact": true
+      },
+      "max_open": {
+        "replay": 7,
+        "reference": 7,
+        "bit_exact": true
+      },
+      "max_gross_exposure_pct": {
+        "replay": "0x1.1b070608a380ap+5",
+        "reference": "0x1.1b070608a380ap+5",
+        "bit_exact": true
+      },
+      "expired": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "pending_at_cutoff": {
+        "replay": 0,
+        "reference": 0,
+        "bit_exact": true
+      },
+      "delayed_timeouts": {
+        "replay": 2,
+        "reference": 2,
+        "bit_exact": true
+      }
+    }
+  }
+}

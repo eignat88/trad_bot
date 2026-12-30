@@ -1,0 +1,75 @@
+{
+ "uid": "me-inverse-short-non-crypto-oos-v1",
+ "title": "ME Inverse SHORT — NON_CRYPTO OOS V1",
+ "schemaVersion": 39,
+ "rows": 13,
+ "data_panels": 170,
+ "row_titles": [
+  "01 — Experiment Overview",
+  "02 — A/B/C/D Scorecard",
+  "03 — Equity & Portfolio Performance",
+  "04 — Open Positions",
+  "05 — Closed Positions",
+  "06 — Asset Class Performance",
+  "07 — Source & Admission",
+  "08 — Funding & Trading Costs",
+  "09 — Risk & Exposure",
+  "10 — Candle Coverage & Exit Integrity",
+  "11 — Runtime & API Health",
+  "12 — Prospective OOS Evaluation",
+  "13 — Canonical Source & Session Health"
+ ],
+ "datasources": [
+  "trad_bot_postgres"
+ ],
+ "stats": {
+  "panels_with_sql": 170,
+  "panels_without_sql": 0,
+  "forbidden_hits": [],
+  "pit_dual_filter_panels": 32,
+  "pit_missing_on_observation_panels": [
+   [
+    19,
+    "Source Coverage / Overall Health"
+   ],
+   [
+    812,
+    "Missing Settlement Valuation Price"
+   ],
+   [
+    1121,
+    "Database Growth / Write Volume"
+   ]
+  ],
+  "nan_guard_panels": 32,
+  "awaiting_backend_metric_panels": [
+   1108,
+   1109,
+   1116,
+   1117,
+   1118,
+   1119,
+   1120,
+   1121
+  ],
+  "time_macro_panels": 170
+ },
+ "valuation_panels": [
+  "Valuation Coverage",
+  "Valuation Price Age Distribution",
+  "Incomplete Valuation",
+  "Missing Settlement Valuation Price",
+  "Exit Evaluation Lag",
+  "Stale Valuation Prices",
+  "Incomplete Equity Valuation",
+  "Evaluation Readiness / Research Verdict",
+  "Incomplete Portfolio Valuation"
+ ],
+ "mark_price_titles": [
+  "Latest Market Observation / Data Freshness",
+  "Time in Market"
+ ],
+ "title_posting_claim": "Non-Crypto OOS V1",
+ "title_actual": "ME Inverse SHORT — NON_CRYPTO OOS V1",
+ "a1_title_mismatch": true
+}

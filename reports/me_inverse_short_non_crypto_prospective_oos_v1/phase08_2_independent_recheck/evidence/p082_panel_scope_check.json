@@ -1,0 +1,126 @@
+{
+  "dashboard": "D:\\py_pro\\trad_bot_issue373\\app\\research\\me_inverse_short_non_crypto_prospective_oos_v1\\grafana\\me_inverse_short_non_crypto_oos_v1.json",
+  "panels_total_incl_rows": 183,
+  "data_panels": 170,
+  "panels_with_rawsql": 170,
+  "rawsql_statements": 170,
+  "panels_referencing_upstream_schema": [],
+  "non_readonly_panels": {
+    "1111": [
+      {
+        "keyword": "CALL",
+        "sql": "WITH params AS (SELECT LEAST($__timeTo, NOW()) AS as_of, GREATEST($__timeFrom, COALESCE((SELECT freeze_ts FROM research_me_inverse_short_non_crypto_prospective_oos.activation WHERE experiment_id = 'ME"
+      }
+    ],
+    "1112": [
+      {
+        "keyword": "CALL",
+        "sql": "WITH params AS (SELECT LEAST($__timeTo, NOW()) AS as_of, GREATEST($__timeFrom, COALESCE((SELECT freeze_ts FROM research_me_inverse_short_non_crypto_prospective_oos.activation WHERE experiment_id = 'ME"
+      }
+    ],
+    "1113": [
+      {
+        "keyword": "CALL",
+        "sql": "WITH params AS (SELECT LEAST($__timeTo, NOW()) AS as_of, GREATEST($__timeFrom, COALESCE((SELECT freeze_ts FROM research_me_inverse_short_non_crypto_prospective_oos.activation WHERE experiment_id = 'ME"
+      }
+    ],
+    "1114": [
+      {
+        "keyword": "CALL",
+        "sql": "WITH params AS (SELECT LEAST($__timeTo, NOW()) AS as_of, GREATEST($__timeFrom, COALESCE((SELECT freeze_ts FROM research_me_inverse_short_non_crypto_prospective_oos.activation WHERE experiment_id = 'ME"
+      }
+    ],
+    "1115": [
+      {
+        "keyword": "CALL",
+        "sql": "WITH params AS (SELECT LEAST($__timeTo, NOW()) AS as_of, GREATEST($__timeFrom, COALESCE((SELECT freeze_ts FROM research_me_inverse_short_non_crypto_prospective_oos.activation WHERE experiment_id = 'ME"
+      }
+    ]
+  },
+  "external_relations": {
+    "monitoring.api_metric_sec": [
+      1111,
+      1112,
+      1113,
+      1114,
+      1115
+    ]
+  },
+  "external_relations_allowlisted": true,
+  "external_relations_outside_allowlist": [],
+  "panels_1300_1302_semantics": {
+    "1300": {
+      "title": "Canonical Source State",
+      "statements": 1,
+      "states_present": {
+        "SOURCE_UNKNOWN": true,
+        "SOURCE_UNAVAILABLE": true,
+        "SOURCE_STALE": true,
+        "SOURCE_IDLE_VALID": true,
+        "SOURCE_HEALTHY": true,
+        "SOURCE_COVERAGE_DEGRADED": true
+      },
+      "all_six_states": true,
+      "threshold_30min": true,
+      "threshold_120min": true,
+      "interval_30_minutes": true,
+      "interval_120_minutes": true,
+      "recorded_verdict_precedence": true,
+      "cursor_row_excluded": true,
+      "null_not_zero_for_unknown": true
+    },
+    "1301": {
+      "title": "Source Heartbeat Age",
+      "statements": 1,
+      "states_present": {
+        "SOURCE_UNKNOWN": false,
+        "SOURCE_UNAVAILABLE": false,
+        "SOURCE_STALE": false,
+        "SOURCE_IDLE_VALID": false,
+        "SOURCE_HEALTHY": false,
+        "SOURCE_COVERAGE_DEGRADED": false
+      },
+      "all_six_states": false,
+      "threshold_30min": false,
+      "threshold_120min": false,
+      "interval_30_minutes": false,
+      "interval_120_minutes": false,
+      "recorded_verdict_precedence": false,
+      "cursor_row_excluded": false,
+      "null_not_zero_for_unknown": false
+    },
+    "1302": {
+      "title": "Source Coverage",
+      "statements": 1,
+      "states_present": {
+        "SOURCE_UNKNOWN": false,
+        "SOURCE_UNAVAILABLE": false,
+        "SOURCE_STALE": false,
+        "SOURCE_IDLE_VALID": false,
+        "SOURCE_HEALTHY": false,
+        "SOURCE_COVERAGE_DEGRADED": false
+      },
+      "all_six_states": false,
+      "threshold_30min": false,
+      "threshold_120min": false,
+      "interval_30_minutes": false,
+      "interval_120_minutes": false,
+      "recorded_verdict_precedence": false,
+      "cursor_row_excluded": true,
+      "null_not_zero_for_unknown": false
+    }
+  },
+  "panel_812": {
+    "title": "Missing Settlement Valuation Price",
+    "has_observed_at_bound": true,
+    "has_received_at_bound": true,
+    "received_at_bound_sql": [
+      "AND o.received_at <= (SELECT as_of FROM params)"
+    ],
+    "observed_at_bound_sql": [
+      "AND o.observed_at <= (SELECT as_of FROM params)",
+      "AND o.observed_at <= fo.funding_timestamp",
+      "ORDER BY o.observed_at DESC LIMIT 1"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+=== SOLO RUNS (each funding test alone) ===
+--- tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py::test_funding_settlement_posts_all_rows_atomically
+1 passed in 1.79s
+--- tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py::test_settlement_failure_rolls_back_balance_and_status
+1 passed in 0.97s
+--- tests\test_me_inverse_short_non_crypto_phase07_pg_acceptance_v1.py::test_concurrent_funding_settlement_single_posting
+1 passed in 1.28s

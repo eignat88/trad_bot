@@ -1,0 +1,218 @@
+{
+  "role": "trad_bot_isnco_oos",
+  "note": "every probe is rolled back; nothing persists",
+  "write_surface": [
+    {
+      "id": "W01",
+      "origin": "source_store.PgSourceStore.commit_batch — consumer_event_log idempotent upsert (source_store.py:635-647)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log ( source_event_key, source_identity, status, captured_at, signal_time, payload) VALUES (%s,%s,%s,%s,%s,%s::jsonb) ON",
+      "result": "ACL_DENIED",
+      "sqlstate": "42501"
+    },
+    {
+      "id": "W02",
+      "origin": "source_store.commit_batch — plain INSERT branch (same columns, no upsert)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log ( source_event_key, source_identity, status, captured_at, signal_time, payload) VALUES (%s,%s,%s,%s,%s,%s::jsonb)",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W03",
+      "origin": "source_store.commit_batch — reader_cursor upsert (source_store.py:668-678)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.reader_cursor (cursor_name, captured_at, source_event_key, updated_at) VALUES (%s,%s,%s,NOW()) ON CONFLICT (cursor_name) DO UPDATE SET ",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W04",
+      "origin": "source_store.record_reconciliation — plain INSERT (source_store.py:702-709)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.source_reconciliation (checked_at, window_start, window_end, verdict, events_expected, events_seen, detail) VALUES (%s,%s,%s,%s,%s,%s,%",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W05",
+      "origin": "store.save_position — INSERT (store.py:708-711)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.position_ledger (position_key, variant_id, symbol) VALUES (%s,%s,%s)",
+      "result": "ACL_OK",
+      "sqlstate": "23502",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23502', 'M': 'значение NULL в столбце \"source_event_key\" отношения \"position_ledger\" нарушает ограничение NOT NULL', 'D': 'Ошибочная строка содержит ("
+    },
+    {
+      "id": "W06",
+      "origin": "store.save_close_leg — INSERT (store.py:713-715)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.close_leg_ledger (position_key, leg_seq) VALUES (%s,%s)",
+      "result": "ACL_OK",
+      "sqlstate": "23502",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23502', 'M': 'значение NULL в столбце \"exit_reason\" отношения \"close_leg_ledger\" нарушает ограничение NOT NULL', 'D': 'Ошибочная строка содержит (m-w0"
+    },
+    {
+      "id": "W07",
+      "origin": "store.upsert_balance — INSERT ... ON CONFLICT DO UPDATE (store.py:717-724)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.virtual_account_balance (variant_id, balance) VALUES (%s,%s) ON CONFLICT (variant_id) DO UPDATE SET balance = EXCLUDED.balance, updated",
+      "result": "ACL_OK",
+      "sqlstate": "23514",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23514', 'M': 'новая строка в отношении \"virtual_account_balance\" нарушает ограничение-проверку \"me_isnco_vbalance_variant_chk\"', 'D': 'Ошибочная строк"
+    },
+    {
+      "id": "W08",
+      "origin": "store.save_obligation — INSERT ON CONFLICT DO NOTHING (store.py:727-738)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.funding_obligation (obligation_key, position_key, instrument_id, funding_timestamp, notional_basis, settlement_status, accounting_model",
+      "result": "ACL_OK",
+      "sqlstate": "23514",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23514', 'M': 'новая строка в отношении \"funding_obligation\" нарушает ограничение-проверку \"me_isnco_funding_obligation_coherence_chk\"', 'D': 'Ошибочна"
+    },
+    {
+      "id": "W09",
+      "origin": "store.post_funding_settlement #1 — INSERT ON CONFLICT DO NOTHING (store.py:783-792)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.funding_settlement (settlement_key, obligation_key, position_key, instrument_id, funding_timestamp, notional_basis, accounting_model_ve",
+      "result": "ACL_OK",
+      "sqlstate": "23502",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23502', 'M': 'значение NULL в столбце \"amount\" отношения \"funding_settlement\" нарушает ограничение NOT NULL', 'D': 'Ошибочная строка содержит (8, m-w0"
+    },
+    {
+      "id": "W10",
+      "origin": "store.post_funding_settlement #2 — UPDATE funding_obligation.settlement_status (store.py:816-824)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.funding_obligation SET settlement_status = 'SETTLED' WHERE obligation_key = %s AND settlement_status = 'PENDING' RETURNING obligation_key",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W11",
+      "origin": "store.post_funding_settlement #3 — UPDATE virtual_account_balance (store.py:832-842)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.virtual_account_balance SET balance = balance + %s, updated_at = NOW() WHERE variant_id = %s RETURNING balance",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W12",
+      "origin": "store.post_funding_settlement #4 — INSERT funding_settlement_audit (store.py:851-857)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.funding_settlement_audit (funding_settlement_id, obligation_key, position_key, funding_timestamp, source, reason, adjustment, detail) V",
+      "result": "ACL_OK",
+      "sqlstate": "23503",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23503', 'M': 'INSERT или UPDATE в таблице \"funding_settlement_audit\" нарушает ограничение внешнего ключа \"funding_settlement_audit_funding_settlement_"
+    },
+    {
+      "id": "W13",
+      "origin": "store.record_funding_correction — INSERT ON CONFLICT DO NOTHING (store.py:886-901)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.funding_settlement_audit (correction_key, source, reason, adjustment, detail) VALUES (%s,'CORRECTION',%s,%s,%s) ON CONFLICT (correction",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W14",
+      "origin": "store.save_equity_snapshot — INSERT ON CONFLICT DO NOTHING (store.py:906-912)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.equity_snapshot (variant_id, as_of, balance, equity) VALUES (%s,%s,%s,%s) ON CONFLICT (variant_id, as_of) DO NOTHING",
+      "result": "ACL_OK",
+      "sqlstate": "23502",
+      "error_after_acl": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '23502', 'M': 'значение NULL в столбце \"valuation_complete\" отношения \"equity_snapshot\" нарушает ограничение NOT NULL', 'D': 'Ошибочная строка содержит"
+    },
+    {
+      "id": "W15",
+      "origin": "store.save_runtime_health — INSERT (store.py:915-927)",
+      "sql": "INSERT INTO research_me_inverse_short_non_crypto_prospective_oos.runtime_health (heartbeat_at, status) VALUES (%s,%s)",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W16",
+      "origin": "state machine UPDATE — event_state (105 column grant, future durable store)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.event_state SET state = 'TERMINAL_OK', updated_at = NOW() WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W17",
+      "origin": "state machine UPDATE — exit_eval_cursor (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.exit_eval_cursor SET next_expected_open_ms = 0, updated_at = NOW() WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W18",
+      "origin": "state machine UPDATE — exit_gap_ledger (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.exit_gap_ledger SET state = 'RESOLVED', resolved_at = NOW() WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W19",
+      "origin": "state machine UPDATE — runtime_recovery (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.runtime_recovery SET cycle_status = 'OK', finished_at = NOW() WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W20",
+      "origin": "state machine UPDATE — reader_cursor columns (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.reader_cursor SET captured_at = NOW(), source_event_key = 'x', updated_at = NOW() WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W21",
+      "origin": "state machine UPDATE — source_reconciliation.verdict/detail (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.source_reconciliation SET verdict = 'PASS', detail = '' WHERE false",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    },
+    {
+      "id": "W22",
+      "origin": "state machine UPDATE — position_ledger lifecycle columns (105 column grant)",
+      "sql": "UPDATE research_me_inverse_short_non_crypto_prospective_oos.position_ledger SET status = 'CLOSED', remaining_size = 0, funding_paid = 0, funding_signed = 0, exit_reason = 'x', closed_at = NOW(), net_p",
+      "result": "ACL_OK",
+      "sqlstate": "-"
+    }
+  ],
+  "negative_probes": [
+    {
+      "id": "N01",
+      "sql": "DELETE FROM research_me_inverse_short_non_crypto_prospective_oos.position_ledger",
+      "result": "EXPECTED_DENY",
+      "sqlstate": "42501",
+      "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к таблице position_ledger', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"
+    },
+    {
+      "id": "N02",
+      "sql": "TRUNCATE TABLE research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log",
+      "result": "EXPECTED_DENY",
+      "sqlstate": "42501",
+      "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к таблице consumer_event_log', 'F': 'aclchk.c', 'L': '2845', 'R': 'aclcheck_error'})"
+    },
+    {
+      "id": "N03",
+      "sql": "DROP TABLE IF EXISTS research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log",
+      "result": "EXPECTED_DENY",
+      "sqlstate": "42501",
+      "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нужно быть владельцем таблицы consumer_event_log', 'F': 'aclchk.c', 'L': '2983', 'R': 'aclcheck_"
+    },
+    {
+      "id": "N04",
+      "sql": "ALTER TABLE research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log ADD COLUMN p082_probe int",
+      "result": "EXPECTED_DENY",
+      "sqlstate": "42501",
+      "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нужно быть владельцем таблицы consumer_event_log', 'F': 'aclchk.c', 'L': '2983', 'R': 'aclcheck_"
+    },
+    {
+      "id": "N05",
+      "sql": "CREATE TABLE research_me_inverse_short_non_crypto_prospective_oos.p082_probe (id int)",
+      "result": "EXPECTED_DENY",
+      "sqlstate": "42501",
+      "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42501', 'M': 'нет доступа к схеме research_me_inverse_short_non_crypto_prospective_oos', 'P': '14', 'F': 'aclc"
+    },
+    {
+      "id": "N06",
+      "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO PUBLIC",
+      "result": "UNEXPECTEDLY_ALLOWED",
+      "sqlstate": "-"
+    }
+  ],
+  "consumer_event_log_grants_after": [
+    "INSERT",
+    "SELECT"
+  ],
+  "consumer_event_log_update_column_grants_after": [],
+  "matrix_rows_left_behind": 0,
+  "probe_column_left_behind": 0,
+  "probe_table_left_behind": 0
+}

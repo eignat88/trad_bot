@@ -1,0 +1,96 @@
+{
+  "F01_business_key_unique": {
+    "pass": true,
+    "detail": {
+      "obligation_key_prefix": "d5f8589eb278a5b8",
+      "settlement_key_prefix": "6896a97acbc09ac6",
+      "duplicate_blocked": true
+    }
+  },
+  "F02_intervals_60_240_480": {
+    "pass": true,
+    "detail": {
+      "EQUITY": {
+        "interval_min": 60,
+        "points": 4,
+        "expected": 4
+      },
+      "ETF": {
+        "interval_min": 60,
+        "points": 4,
+        "expected": 4
+      },
+      "COMMODITY": {
+        "interval_min": 240,
+        "points": 1,
+        "expected": 1
+      },
+      "CRYPTO_PROXY": {
+        "interval_min": 480,
+        "points": 0,
+        "expected": 0
+      }
+    }
+  },
+  "F03_unresolved_forever_vs_late_rate_13_3": {
+    "pass": true,
+    "detail": {
+      "planned_unresolved_none_amount": true,
+      "late_rate_settle_blocked": true,
+      "replan_reuses_unresolved": true,
+      "zero_amount_construction_blocked": true,
+      "determination": "UNRESOLVED-forever is RATIFIED design (doc21 R3), not a contradiction"
+    }
+  },
+  "F04_late_verified_rate_settles_pending": {
+    "pass": true,
+    "detail": {
+      "period": 1800007140000,
+      "pending_count": 1,
+      "settle_outcome": "POSTED"
+    }
+  },
+  "F05_future_rate_pit_refused": {
+    "pass": true,
+    "detail": {
+      "FutureRateError": true
+    }
+  },
+  "F06_rate_reuse_refused": {
+    "pass": true,
+    "detail": {
+      "RateReuseError": true
+    }
+  },
+  "F07_signed_amount_arithmetic": {
+    "pass": true,
+    "detail": {
+      "short": 1.0,
+      "long": -1.0,
+      "antisymmetric": true,
+      "formula": "amount == notional_basis * rate (signed by direction)"
+    }
+  },
+  "F08_settlement_idempotent": {
+    "pass": true,
+    "detail": {
+      "first": "POSTED",
+      "again": "ALREADY_POSTED",
+      "postings": 1
+    }
+  },
+  "F09_obligation_invariants": {
+    "pass": true,
+    "detail": {
+      "unresolved_with_amount_rejected": true,
+      "pending_without_amount_rejected": true,
+      "unknown_status_rejected": true
+    }
+  },
+  "F10_pit_processed_at_guard": {
+    "pass": true,
+    "detail": {
+      "processed_at_guard": true
+    }
+  }
+}

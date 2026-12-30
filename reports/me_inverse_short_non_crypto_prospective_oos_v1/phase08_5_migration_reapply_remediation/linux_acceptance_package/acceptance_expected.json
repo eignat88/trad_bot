@@ -1,0 +1,15 @@
+{
+  "targeted_battery": {"tests": 95, "failures": 0, "errors": 0, "skipped": 0},
+  "first_apply_runtime_acl": "f|f|f",
+  "reapply_runtime_acl": "f|f|f",
+  "migration_reapply_probe": "MIGRATION_REAPPLY_ACL_PASS",
+  "full_regression_forward": 691,
+  "full_regression_reversed": 691,
+  "replay_tests": 42,
+  "replay_parity": {
+    "A": 125.144585009606,
+    "B": 300.30392456005126,
+    "C": 336.6908655906819,
+    "D": 288.6335091714896
+  }
+}

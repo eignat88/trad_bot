@@ -1,0 +1,48 @@
+[Unit]
+Description=ME Inverse SHORT NON_CRYPTO Prospective OOS V1 (research only, disabled by default)
+After=postgresql.service
+Wants=postgresql.service
+# Bounded crash-loop protection for transient failures.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=tradbot_mesnco_oos
+Group=tradbot_mesnco_oos
+
+WorkingDirectory=/opt/trad_bot_mesnco_oos_release
+
+Environment=PYTHONPATH=/opt/trad_bot_mesnco_oos_release
+Environment=PYTHONDONTWRITEBYTECODE=1
+# Research runtime configuration (deploy/env/me-inverse-short-non-crypto-oos-v1.env.example)
+EnvironmentFile=/opt/trad_bot_mesnco_oos_release/deploy/env/me-inverse-short-non-crypto-oos-v1.env
+
+ExecStart=/opt/trad_bot_mesnco_oos_release/.venv/bin/python -B -m app.research.me_inverse_short_non_crypto_prospective_oos_v1.cli run-runtime
+
+Restart=on-failure
+# 3: runtime disabled / not activated (operator action).
+SuccessExitStatus=3
+RestartSec=60
+TimeoutStopSec=30
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+# Resource limits proposal (Phase 06.9; baseline measurement required before
+# these become binding — see deploy/me_inverse_short_non_crypto_oos_v1/RESOURCE_LIMITS.md).
+#MemoryMax=768M
+#CPUQuota=50%
+#IOWeight=50
+
+[Install]
+WantedBy=multi-user.target
+
+# NOTE: this unit is a TEMPLATE ONLY (Issue #373 Phase 06.9).  It must NOT be
+# installed or enabled on the VPS without a separate explicit GO.  The runtime
+# is research-only: it never generates real orders, never opens trades and
+# never touches paper/live state.  ACTIVATION IS DISABLED BY DEFAULT and the
+# protocol fingerprint stays unfrozen.

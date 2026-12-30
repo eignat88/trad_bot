@@ -1,0 +1,25 @@
+{
+  "grant_to_undefined_role": {
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO p082_no_such_role",
+    "current_user": "trad_bot_isnco_oos",
+    "result": "ERROR",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42704', 'M': 'роль \"p082_no_such_role\" не существует', 'F': 'acl.c', 'L': '5429', 'R': 'get_role_oid'})"
+  },
+  "grant_on_undefined_table": {
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.p082_no_such_table TO PUBLIC",
+    "current_user": "trad_bot_isnco_oos",
+    "result": "ERROR",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42P01', 'M': 'отношение \"research_me_inverse_short_non_crypto_prospective_oos.p082_no_such_table\" не существует', 'F': 'namespace.c', 'L': '634', 'R': 'RangeVarGetRelidExtended'})"
+  },
+  "grant_syntax_error": {
+    "sql": "GRANT SELECT ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO",
+    "current_user": "trad_bot_isnco_oos",
+    "result": "ERROR",
+    "error": "DatabaseError({'S': 'ОШИБКА', 'V': 'ERROR', 'C': '42601', 'M': 'ошибка синтаксиса в конце', 'P': '91', 'F': 'scan.l', 'L': '1240', 'R': 'scanner_yyerror'})"
+  },
+  "grant_update_to_self_again": {
+    "sql": "GRANT UPDATE ON research_me_inverse_short_non_crypto_prospective_oos.consumer_event_log TO trad_bot_isnco_oos",
+    "current_user": "trad_bot_isnco_oos",
+    "result": "NO_ERROR"
+  }
+}

@@ -1,0 +1,22 @@
+=== CONCURRENCY TEST 20 RUNS ===
+run 1 : 1 passed in 1.42s
+run 2 : 1 passed in 1.85s
+run 3 : 1 passed in 1.22s
+run 4 : 1 passed in 1.18s
+run 5 : 1 passed in 1.20s
+run 6 : 1 passed in 1.27s
+run 7 : 1 passed in 1.13s
+run 8 : 1 passed in 1.21s
+run 9 : 1 passed in 1.43s
+run 10 : 1 passed in 3.71s
+run 11 : 1 passed in 1.78s
+run 12 : 1 passed in 2.64s
+run 13 : 1 passed in 1.36s
+run 14 : 1 passed in 1.06s
+run 15 : 1 passed in 1.23s
+run 16 : 1 passed in 1.29s
+run 17 : 1 passed in 1.21s
+run 18 : 1 passed in 1.14s
+run 19 : 1 passed in 1.56s
+run 20 : 1 passed in 7.38s
+RESULT: 20 / 20 passed
